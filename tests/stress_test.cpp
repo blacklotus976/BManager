@@ -173,9 +173,11 @@ int main(int argc, char** argv) {
     // 2. no money is allocated beyond its amount; every amount is whole cents
     CHECK(Q1(db, "SELECT COUNT(*) FROM payments m WHERE COALESCE((SELECT SUM(CAST(ROUND(a.amount*100) AS INTEGER)) FROM allocations a WHERE a.payment_id = m.id),0) > CAST(ROUND(m.amount*100) AS INTEGER)") == 0);
     CHECK(Q1(db, "SELECT COUNT(*) FROM charges WHERE ABS(amount_due*100 - ROUND(amount_due*100)) > 1e-6 OR ABS(amount_paid*100 - ROUND(amount_paid*100)) > 1e-6") == 0);
-    // 3. an issued receipt totals exactly the money on it; money is on at most one issued receipt by construction
+    // 3. (v40: receipts belong to charges) an issued receipt totals exactly its lines, and no charge is on two issued receipts
     CHECK(Q1(db, "SELECT COUNT(*) FROM receipts r WHERE r.status = 'issued' AND CAST(ROUND(r.total*100) AS INTEGER) != "
-                 "(SELECT SUM(CAST(ROUND(m.amount*100) AS INTEGER)) FROM payments m WHERE m.receipt_id = r.id)") == 0);
+                 "COALESCE((SELECT SUM(CAST(ROUND(l.amount*100) AS INTEGER)) FROM receipt_lines l WHERE l.receipt_id = r.id), -1)") == 0);
+    CHECK(Q1(db, "SELECT COUNT(*) FROM (SELECT l.charge_id FROM receipt_lines l JOIN receipts r ON r.id = l.receipt_id "
+                 "WHERE r.status = 'issued' AND l.charge_id IS NOT NULL GROUP BY l.charge_id HAVING COUNT(*) > 1)") == 0);
     // 4. receipt numbers never repeat
     CHECK(Q1(db, "SELECT COUNT(*) FROM (SELECT series, number FROM receipts GROUP BY series, number HAVING COUNT(*) > 1)") == 0);
     // 5. joint charges: shares add up to the total; no apartment twice in one charge
@@ -185,12 +187,17 @@ int main(int argc, char** argv) {
     CHECK(Q1(db, "SELECT COUNT(*) FROM charges c WHERE c.apartment_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM residencies r WHERE r.user_id = c.user_id "
                  "AND r.apartment_id = c.apartment_id AND r.from_date <= c.charge_date AND (r.to_date IS NULL OR r.to_date = '' OR r.to_date >= c.charge_date)) "
                  "AND EXISTS (SELECT 1 FROM residencies r2 WHERE r2.user_id = c.user_id AND r2.from_date <= c.charge_date)") == 0);
-    // 7. a fully paid "one receipt at the end" plan has its receipt
-    CHECK(Q1(db, "SELECT COUNT(*) FROM payment_plans pl WHERE pl.receipt_mode = 'end' "
-                 "AND NOT EXISTS (SELECT 1 FROM charges c WHERE c.batch_id = pl.batch_id AND (c.status = 'future' OR CAST(ROUND(c.balance*100) AS INTEGER) > 0)) "
-                 "AND EXISTS (SELECT 1 FROM charges c WHERE c.batch_id = pl.batch_id) "
-                 "AND EXISTS (SELECT 1 FROM payments m JOIN allocations a ON a.payment_id = m.id JOIN charges c ON c.id = a.charge_id "
-                 "            WHERE c.batch_id = pl.batch_id AND m.direction = 'in' AND m.receipt_id IS NULL)") == 0);   // (a voided receipt is re-issued by hand)
+    // 7. every client charge paid in full has a receipt (a voided one counts: it is re-issued by hand) -- except a
+    //    κοινόχρηστο share, and a plan's charges while the plan is not paid in full (the plan gets one at the end)
+    CHECK(Q1(db, "SELECT COUNT(*) FROM charges c WHERE c.direction = 'in' AND c.status != 'future' "
+                 "AND CAST(ROUND(c.amount_due*100) AS INTEGER) > 0 AND CAST(ROUND(c.balance*100) AS INTEGER) <= 0 "
+                 "AND NOT EXISTS (SELECT 1 FROM joint_ops o WHERE o.batch_id = c.batch_id) "
+                 "AND NOT EXISTS (SELECT 1 FROM payment_plans pl WHERE pl.batch_id = c.batch_id AND EXISTS (SELECT 1 FROM charges c2 WHERE c2.batch_id = pl.batch_id "
+                 "                AND c2.direction = 'in' AND (c2.status = 'future' OR CAST(ROUND(c2.balance*100) AS INTEGER) > 0))) "
+                 "AND NOT EXISTS (SELECT 1 FROM receipt_lines l WHERE l.charge_id = c.id)") == 0);
+    //    (receipted charges are not locked since v40, so an edit afterwards can make one owe again: counted, not refused)
+    std::printf("receipted charges that owe again after an edit: %lld\n", Q1(db, "SELECT COUNT(*) FROM charges c JOIN receipt_lines l ON l.charge_id = c.id "
+                "JOIN receipts r ON r.id = l.receipt_id WHERE r.status = 'issued' AND CAST(ROUND(c.balance*100) AS INTEGER) > 0"));
     // 8. offer uses are real discounts
     CHECK(Q1(db, "SELECT COUNT(*) FROM offer_uses WHERE discount <= 0 OR discount > list_price") == 0);
     CHECK(Q1(db, "SELECT COUNT(*) FROM offer_uses") > 0);

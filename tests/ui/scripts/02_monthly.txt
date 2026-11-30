@@ -2,6 +2,7 @@
 wait 10
 log ---- B1. this month's costs: lines owed to the building's partners; the shortcuts are remembered
 click Διαχείριση | win=##nav
+wait 6
 click ##row
 wait 5
 click Ενεργά έξοδα
@@ -84,7 +85,8 @@ shot B3_payment_dialog
 click Καταχώριση | win=Νέα είσπραξη
 click Επιβεβαίωση
 wait 5
-check SELECT COUNT(*) FROM receipts => 1
+check SELECT COUNT(*) FROM receipts => 0
+# (v40: a resident's κοινόχρηστο share gets no receipt)
 check SELECT printf('%.2f', SUM(amount)) FROM payments WHERE direction = 'in' => 45.30
 
 log ---- B4. paying the first month's cost: the partners get paid, the deposit covers what the residents still owe
@@ -153,4 +155,52 @@ click Αποδείξεις | win=pagecontent
 click Συνεργάτες πολυκατοικιών | n=1
 wait 3
 shot B8_receipts_bpartners
+
+log ---- B9. a month for the whole building as one (no split to the residents): one charge on the building, no shares
+click Διαχείριση | win=##nav
+wait 6
+click Ενεργά έξοδα
+click + Καταχώριση εξόδων μήνα
+wait 3
+click ##bym1 | win=Μηνιαία έξοδα
+click ##bym1 | win=Μηνιαία έξοδα
+field ##w | win=Μηνιαία έξοδα = Βλάβη ανελκυστήρα
+field ##a | win=Μηνιαία έξοδα = 250
+log a second line owed to one of the building's partners: the whole-building choice keeps it
+click + Προσθήκη εξόδου
+field ##w | win=Μηνιαία έξοδα | n=2 = ΔΕΗ κοινοχρήστων
+field ##a | win=Μηνιαία έξοδα | n=2 = 30
+click ##p | win=Μηνιαία έξοδα | n=2
+click ΔΕΗ  ·  ρεύμα κοινοχρήστων | win=##Combo
+click Όλη η πολυκατοικία (ένα σύνολο) | win=Μηνιαία έξοδα
+wait 2
+shot B9_whole_building_popup
+scrollto Καταχώριση και χρέωση πολυκατοικίας | win=Μηνιαία έξοδα
+click Καταχώριση και χρέωση πολυκατοικίας
+wait 5
+check SELECT COUNT(*) FROM monthly_bills WHERE whole = 1 => 1
+check SELECT printf('%.2f', total) FROM monthly_bills WHERE whole = 1 => 280.00
+check SELECT COUNT(*) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id WHERE b.whole = 1 => 2
+check SELECT p.name || ' ' || printf('%.2f', r.amount) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id JOIN building_partners p ON p.id = r.partner_id WHERE b.whole = 1 => ΔΕΗ 30.00
+check SELECT COUNT(*) FROM joint_shares s JOIN monthly_bills b ON b.op_id = s.op_id WHERE b.whole = 1 => 0
+check SELECT COUNT(*) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id JOIN monthly_bills b ON b.op_id = o.id JOIN users u ON u.id = c.user_id WHERE b.whole = 1 AND u.client_building_id = b.building_id AND c.apartment_id IS NULL => 1
+check SELECT COUNT(*) FROM monthly_bills WHERE whole = 0 => 2
+shot B9_whole_building_active
+log the partner's card counts it as owed while the month is open
+click Συνεργάτες πολυκατοικίας | win=mgwindow
+wait 3
+shot B9_partner_owed
+log the cost is paid (the fund covers it, nothing was collected): the partner's line turns paid
+click Ενεργά έξοδα | win=mgwindow
+click Πληρωμή κόστους… | n=1
+wait 3
+click Πληρωμή κόστους | win=###billwin
+wait 2
+click Πληρωμή με χρήση αποθεματικού
+wait 4
+check SELECT status FROM monthly_bills WHERE whole = 1 => resolved
+check SELECT printf('%.2f', covered) FROM monthly_bills WHERE whole = 1 => 280.00
+click Συνεργάτες πολυκατοικίας | win=mgwindow
+wait 3
+shot B9_partner_paid
 quit

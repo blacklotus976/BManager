@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
         CHECK(ToCents(c.getFundBalance(bid)) == 7000);                         // 130 - 60
         mv = c.pageFundMoves(bid, 0, 1);
         CHECK(mv.size() == 1 && mv[0].kind == "expense" && mv[0].partner_id == pid && mv[0].who == "Κεραιάς" && mv[0].joint_op_id == opJ);
-        // a resident pays part of his share, later the rest; each payment its own receipt, each a move in
+        // a resident pays part of his share, later the rest; each payment a move in (a κοινόχρηστο share gets no receipt, v40)
         auto open = c.getOpenCharges(U1);
         int share = -1; for (auto& ch : open) if (ch.joint_op_id == opJ) share = ch.id;
         CHECK(share > 0);
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
         CHECK(c.recordPayment(m, {{-1, share, 30}}, &r) > 0);
         CHECK(ToCents(c.getFundBalance(bid)) == 12000);
         mv = c.pageFundMoves(bid, 0, 2);
-        CHECK(mv.size() == 2 && mv[0].kind == "collection" && mv[0].receipt_id > 0 && mv[1].receipt_id > 0 && mv[0].receipt_id != mv[1].receipt_id);
+        CHECK(mv.size() == 2 && mv[0].kind == "collection" && mv[0].receipt_id < 0 && mv[1].receipt_id < 0);
 
         // an expense straight from the fund (no κοινόχρηστο): ΔΕΗ
         CHECK(c.fundExpense(bid, 45.5, "2026-10-15", "ΔΕΗ κοινοχρήστων", -1, "ΔΕΗ") > 0);
@@ -335,7 +335,7 @@ int main(int argc, char** argv) {
         int rid = payUser(U1, sh[0].charges[0], 150, "2026-09-10"); CHECK(rid > 0);
         CHECK(ToCents(c.getFundBalance(bid)) == 20000);
         double in = -1; ours(in); CHECK(ToCents(in) == 0);
-        DataConn::ReceiptQuery mq; mq.kind = "managed"; CHECK(c.countReceipts(mq) == 1);
+        DataConn::ReceiptQuery mq; mq.kind = "managed"; CHECK(c.countReceipts(mq) == 0);   // a resident's share gets no receipt (v40)
         bill = c.getMonthlyBills(bid, "2026-09").at(0); CHECK(ToCents(bill.collected) == 15000 && ToCents(bill.owed) == 15000);
         // the second delays: the cost is paid, 150 of it from the deposit; his debt stays
         CHECK(c.resolveMonthlyBill(mb, "2026-09-30"));
@@ -476,7 +476,7 @@ int main(int argc, char** argv) {
         DataConn::PaymentFilter fa; fa.direction = "in"; CHECK(c.paymentTotals(fa).count == 16);    // 1 service + 12 installments + 1 fee + 2 shares
         fa.joint = 7; CHECK(c.paymentTotals(fa).count == 12);
         DataConn::ReceiptQuery rm; rm.kind = "managed"; DataConn::ReceiptQuery rc; rc.kind = "clients"; DataConn::ReceiptQuery rk; rk.kind = "contracts";
-        CHECK(c.countReceipts(rm) == 2 && c.countReceipts(rc) == 2 && c.countReceipts(rk) == 1 && c.countReceipts(DataConn::ReceiptQuery{}) == 5);
+        CHECK(c.countReceipts(rm) == 0 && c.countReceipts(rc) == 0 && c.countReceipts(rk) == 1 && c.countReceipts(DataConn::ReceiptQuery{}) == 1);   // v40: shares and part-paid charges get none; only the paid installment
         { std::vector<std::string> cols; std::vector<std::vector<std::string>> rows; std::string err;
           c.executeRawQuery("SELECT COUNT(*) FROM (SELECT receipt_id FROM payments WHERE receipt_id IS NOT NULL GROUP BY receipt_id HAVING COUNT(*) > 1)", cols, rows, err); CHECK(!rows.empty() && rows[0][0] == "0");
           c.executeRawQuery("SELECT COUNT(*) FROM (SELECT allocation_id FROM fund_moves WHERE allocation_id IS NOT NULL GROUP BY allocation_id HAVING COUNT(*) > 1)", cols, rows, err); CHECK(!rows.empty() && rows[0][0] == "0");
@@ -501,11 +501,12 @@ int main(int argc, char** argv) {
         CHECK(pay(C1, ch, 40, "2026-10-20", true) > 0);
         Payment done = c.getPaymentById(ch); CHECK(done.status == "paid" && ToCents(done.balance) == 0);
         CHECK(one("SELECT completed_on FROM charges WHERE id=" + std::to_string(ch)) == "2026-10-20"); CHECK(one("SELECT charge_date FROM charges WHERE id=" + std::to_string(ch)) == "2026-10-01");
-        long long sumRec = 0; for (auto& r : c.getReceiptsForUser(C1)) { long long lines = 0; for (auto& l : c.getReceiptLines(r.id)) lines += ToCents(l.amount); CHECK(lines == ToCents(r.total)); sumRec += ToCents(r.total); CHECK(r.issue_date == "2026-12-24"); }
+        long long sumRec = 0; for (auto& r : c.getReceiptsForUser(C1)) { long long lines = 0; for (auto& l : c.getReceiptLines(r.id)) lines += ToCents(l.amount); CHECK(lines == ToCents(r.total)); sumRec += ToCents(r.total); CHECK(r.issue_date == one("SELECT date('now','localtime')")); }   // dated the day it is issued
         CHECK(sumRec == 10000);
-        // more money than charges: no receipt that says otherwise
+        // more money than charges: the receipt still says only what the charge billed (it belongs to the charge, v40)
         p.amount_due = 60; int ch2 = c.addPaymentsWithReceipt({p}, "", nullptr);
-        { MoneyPayment m; m.user_id = C1; m.pay_date = "2026-10-05"; m.amount = 100; m.method = "cash"; m.direction = "in"; Allocation al; al.charge_id = ch2; al.amount = 60; Receipt r; r.user_id = C1; r.method = "cash"; CHECK(c.recordPayment(m, {al}, &r) <= 0); c.takeLastError(); }
+        { MoneyPayment m; m.user_id = C1; m.pay_date = "2026-10-05"; m.amount = 100; m.method = "cash"; m.direction = "in"; Allocation al; al.charge_id = ch2; al.amount = 60; Receipt r; r.user_id = C1; r.method = "cash"; CHECK(c.recordPayment(m, {al}, &r) > 0);
+          const int rr2 = c.getReceiptIdForPayment(ch2); CHECK(rr2 > 0 && ToCents(c.getReceiptById(rr2).total) == 6000); }
         // a charge's date moves, the money's date does not; and it can't ask less than was paid
         p.amount_due = 50; int ch3 = c.addPaymentsWithReceipt({p}, "", nullptr); CHECK(pay(C1, ch3, 50, "2026-10-11", false) > 0);
         Payment e3 = c.getPaymentById(ch3); e3.month = 3; e3.amount_paid = 50; CHECK(c.editPayment(ch3, e3)); CHECK(one("SELECT MAX(m.pay_date) FROM allocations a JOIN payments m ON m.id=a.payment_id WHERE a.charge_id=" + std::to_string(ch3)) == "2026-10-11");
@@ -529,7 +530,7 @@ int main(int argc, char** argv) {
         p.amount_due = 75; int ch5 = c.addPaymentsWithReceipt({p}, "", nullptr); CHECK(ch5 > 0);
         CHECK(c.removeUser(C1)); CHECK(ToCents(c.getPaymentById(ch5).balance) == 7500);
         CHECK(c.countUsers("ΚΑΝΟΝΑΣ", 0, {}) == 0 && c.countUsers("ΚΑΝΟΝΑΣ", 0, {}, 7 | 8) == 1);
-        { bool still = false; for (auto& q : c.clientQuality(0, "", "")) if (q.user_id == C1 && ToCents(q.openClient) == 13500) still = true; CHECK(still); }
+        { bool still = false; for (auto& q : c.clientQuality(0, "", "")) if (q.user_id == C1 && ToCents(q.openClient) == 7500) still = true; CHECK(still); }
         JointShare s1; s1.apartment_id = a1; s1.user_id = U; s1.amount = 90; int mb = c.addMonthlyBill(bid, "2026-10", "", {{"ΔΕΗ", 90}}, {s1}); CHECK(mb > 0);
         CHECK(c.removeUser(U)); CHECK(c.getResidents(bid, false).empty()); CHECK(c.getResidents(bid, true).size() == 1 && ToCents(c.getResidents(bid, true)[0].exit_owed) == 9000);
         auto ow = c.residentOwingsByMonth(); CHECK(ow.size() == 1 && ow[0].user_id == U && ow[0].to == "cost" && ToCents(ow[0].owed) == 9000);
@@ -561,6 +562,40 @@ int main(int argc, char** argv) {
         CHECK(!c.removePayment(sh[0].charges[0])); c.takeLastError();
         Payment e = c.getPaymentById(sh[0].charges[0]); e.amount_due = 10; CHECK(!c.editPayment(e.id, e)); c.takeLastError();
         CHECK(c.cancelMonthlyBill(mb)); CHECK(one("SELECT COUNT(*) FROM record_deletions WHERE snapshot_json LIKE '%ΔΕΗ%'") == "1");
+        {   // a month charged to the whole building as one (no shares): one charge on the building's own client, no apartment;
+            // the next month splits to the residents again - each month chooses
+            CHECK(c.buildingClientId(bid) == bc);
+            int wm = c.addMonthlyBill(bid, "2026-11", "", {{"Ασανσέρ", 120}, {"Νερό", 30}}, {}); CHECK(wm > 0);
+            DataConn::MonthlyBill w; for (auto& x : c.getMonthlyBills(bid, "2026-11")) if (x.id == wm) w = x;
+            CHECK(w.whole && ToCents(w.total) == 15000 && ToCents(w.owed) == 15000);
+            auto ws = c.getBillShares(wm); CHECK(ws.size() == 1 && ws[0].user_id == bc && ws[0].apartment_id <= 0 && ws[0].apartment == "Όλη η πολυκατοικία" && ToCents(ws[0].balance) == 15000);
+            CHECK(one("SELECT COUNT(*) FROM joint_shares WHERE op_id = " + std::to_string(w.op_id)) == "0");
+            int rm = c.addMonthlyBill(bid, "2026-12", "", {{"ΔΕΗ", 40}}, {s1}); CHECK(rm > 0);
+            DataConn::MonthlyBill r; for (auto& x : c.getMonthlyBills(bid, "2026-12")) if (x.id == rm) r = x;
+            CHECK(!r.whole && c.getBillShares(rm).size() == 1 && c.getBillShares(rm)[0].user_id == U);
+            JointShare bad; bad.user_id = U; bad.apartment_id = 0; bad.amount = 5; CHECK(c.addMonthlyBill(bid, "2026-12", "", {{"Χ", 5}}, {bad}) < 0); c.takeLastError();   // only the building itself goes without an apartment
+            // the lists' sums over every page come from the database and equal the sum of every row of the same query
+            auto near = [](double a, double b) { return ToCents(a) == ToCents(b); };
+            {   auto rows = c.pageShares(U, -1, "", "", false, {}, 0, 100000); double sh = 0, pd = 0;
+                for (auto& x : rows) { sh += x.amount; pd += std::min(x.paid, x.amount); }
+                auto v = c.sumShares(U, -1, "", "", false); CHECK(v.size() == 3 && near(v[0], sh) && near(v[1], pd) && near(v[2], sh - pd) && ToCents(sh) > 0); }
+            {   auto rows = c.pageShareRows(-1, {U}, {}, 0, 100000); double sh = 0; for (auto& x : rows) sh += x.amount;
+                auto v = c.sumShareRows(-1, {U}); CHECK(v.size() == 3 && near(v[0], sh)); }
+            {   auto rows = c.partnerJobs(0, "", "", {}, 0, 100000, 0); double a = 0, p = 0, b = 0; for (auto& j : rows) { a += j.amount; p += j.paid; b += j.balance; }
+                auto v = c.sumPartnerJobs(0, "", "", 0, false, false); CHECK(v.size() == 3 && near(v[0], a) && near(v[1], p) && near(v[2], b)); }
+            {   std::vector<int> svcs = {svc}; auto rows = c.pageClientCharges(0, "", "", {}, 0, 100000, svcs); double d = 0, p = 0; for (auto& r : rows) { d += r.due; p += r.paid; }
+                auto v = c.sumClientCharges(0, "", "", svcs); CHECK(v.size() == 6 && near(v[0], d) && near(v[1], p) && ToCents(d) > 0);
+                auto e = c.entityClients(svcs, "", "", {}, 0, 100000); double ed = 0; for (auto& r : e) ed += r.due;
+                auto ev = c.sumEntityClients(svcs, "", ""); CHECK(ev.size() == 6 && near(ev[1], ed) && near(ev[1], d)); }
+            {   auto rows = c.pageAptResidents(bid, false, "", {}, 0, 100000); double o = 0; for (auto& r : rows) o += r.owed;
+                auto v = c.sumAptResidents(bid, false, ""); CHECK(v.size() == 1 && near(v[0], o)); }
+            {   auto rows = c.pagePartnerRows("", {}, 0, 100000); double o = 0, n = 0; for (auto& r : rows) { o += r.owed; n += r.jobs; }
+                auto v = c.sumPartnerRows(""); CHECK(v.size() == 2 && near(v[1], o) && (long long)v[0] == (long long)n); }
+            {   auto rows = c.pagePackages("", {}, 0, 100000); double t = 0; for (auto& r : rows) t += r.total;
+                auto v = c.sumPackages(""); CHECK(v.size() == 3 && near(v[1], t)); }
+            {   auto v = c.sumStoreItems("", false, false); CHECK(v.size() == 4); }
+            CHECK(c.cancelMonthlyBill(wm) && c.cancelMonthlyBill(rm));
+        }
         { Building pb; pb.address = "ΑΠΛΗ 1"; int pid = c.addBuilding(pb); CHECK(pid > 0 && c.removeBuilding(pid)); CHECK(!c.removeBuilding(bid)); c.takeLastError(); CHECK(c.getBuildingById(bid).id == bid); }
         CHECK(one("SELECT COUNT(*) FROM pragma_foreign_key_check") == "0");
         auto chk = c.verifyAuditLog(); for (auto& pr : chk.problems) std::printf("audit: %s\n", pr.c_str()); CHECK(chk.ok);
@@ -583,9 +618,9 @@ int main(int argc, char** argv) {
         int costLine = -1; for (auto& j : c.partnerJobs(pid, "", "", {}, 0, 10, 1, true)) costLine = j.charge_id; CHECK(costLine > 0);
         CHECK(!c.payOutWithDoc(costLine, 10, "2026-10-10", "bank", "invoice", "T1", "", "")); c.takeLastError();    // a document needs its date
         CHECK(ToCents(c.getPaymentById(costLine).balance) == 4000);
-        CHECK(c.payOutWithDoc(costLine, 25, "2026-10-10", "bank", "invoice", "ΤΙΜ-1", "2026-10-09", "σημ"));
-        CHECK(c.payOutWithDoc(costLine, 15, "2026-10-12", "cash", "receipt", "ΑΠ-2", "2026-10-12", ""));
-        auto docs = c.getPartnerDocs(pid, "", ""); CHECK(docs.size() == 2); if (docs.size() == 2) { CHECK(docs[1].type == "invoice" && docs[1].number == "ΤΙΜ-1" && ToCents(docs[1].amount) == 2500 && docs[1].partner == "ΗΛΕΚΤΡΟΛΟΓΟΣ" && docs[1].what == "Α" && docs[1].method == "bank"); }
+        CHECK(!c.payOutWithDoc(costLine, 25, "2026-10-10", "bank", "invoice", "ΤΙΜ-1", "2026-10-09", "σημ")); c.takeLastError();   // a document only with the full settlement
+        CHECK(c.payOutWithDoc(costLine, 40, "2026-10-10", "bank", "invoice", "ΤΙΜ-1", "2026-10-09", "σημ"));
+        auto docs = c.getPartnerDocs(pid, "", ""); CHECK(docs.size() == 1); if (docs.size() == 1) { CHECK(docs[0].type == "invoice" && docs[0].number == "ΤΙΜ-1" && ToCents(docs[0].amount) == 4000 && docs[0].partner == "ΗΛΕΚΤΡΟΛΟΓΟΣ" && docs[0].what == "Α" && docs[0].method == "bank"); }
         CHECK(c.getPaymentById(costLine).status == "paid");
         auto chk = c.verifyAuditLog(); for (auto& pr2 : chk.problems) std::printf("audit: %s\n", pr2.c_str()); CHECK(chk.ok);
     }

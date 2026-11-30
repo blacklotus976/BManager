@@ -4,7 +4,7 @@
 //   scrollto <target>   waitfor <target>   expect <target>   expectno <target>   wait <frames>   shot <name>
 //   check <sql> => <expected first value>              log <text>                   quit
 // <target> = a widget's label (the part before ##, or the whole label), "~text" = contains; options after " | ":
-//   win=<part of the window name>   n=<which match, 1 = first>
+//   win=<part of the window name>   n=<which match, 1 = first>   at=<0..1: where across the item to click, e.g. 0.02 = its left end>
 // Every frame waits for the previous step's input to land. A target that does not show up within a few seconds fails the step
 // (logged with a screenshot) and the script goes on. The log and the screenshots go to BM_UI_OUT.
 #include "UiTest.h"
@@ -55,7 +55,7 @@ void Log(const char* fmt, ...) {
 void Pass(const std::string& what) { g_pass++; Log("OK    %s", what.c_str()); }
 void Fail(const std::string& what) { g_fail++; Log("FAIL  %s", what.c_str()); char n[32]; std::snprintf(n, sizeof n, "fail_%02d", g_fail); g_shot = n; }
 
-struct Target { std::string label, win; int n = 1; bool contains = false; };
+struct Target { std::string label, win; int n = 1; bool contains = false; float atX = -1.0f; };   // atX: where across the item to click (0..1), else its centre
 Target ParseTarget(const std::string& spec) {
     Target t; std::vector<std::string> parts; size_t a = 0;
     while (true) { size_t b = spec.find(" | ", a); parts.push_back(Trim(spec.substr(a, b == std::string::npos ? std::string::npos : b - a))); if (b == std::string::npos) break; a = b + 3; }
@@ -64,6 +64,7 @@ Target ParseTarget(const std::string& spec) {
     for (size_t i = 1; i < parts.size(); i++) {
         if (parts[i].rfind("win=", 0) == 0) t.win = parts[i].substr(4);
         else if (parts[i].rfind("n=", 0) == 0) t.n = std::max(1, std::atoi(parts[i].c_str() + 2));
+        else if (parts[i].rfind("at=", 0) == 0) t.atX = (float)std::atof(parts[i].c_str() + 3);
     }
     return t;
 }
@@ -216,7 +217,8 @@ bool Step(const std::string& rawLine) {
         const Target t = ParseTarget(rest); const Item* it = nullptr;
         { const int r = need(t, it); if (r != 1) return r == 2; }
         if (it->disabled) { if (++g_tries < 60) return false; Fail(cmd + " '" + t.label + "': disabled"); return true; }
-        const ImVec2 c = Centre(*it);
+        ImVec2 c = Centre(*it);
+        if (t.atX >= 0.0f) c.x = std::floor(it->bb.Min.x + 4.0f + (it->bb.GetWidth() - 8.0f) * std::min(1.0f, t.atX));
         if (cmd == "hover") { MoveTo(c); Idle(3); }
         else Click(c, cmd == "rclick" ? 1 : 0, cmd == "dclick" ? 2 : 1);
         Pass(cmd + " '" + t.label + "' at " + std::to_string((int)c.x) + "," + std::to_string((int)c.y) + " in " + it->window);

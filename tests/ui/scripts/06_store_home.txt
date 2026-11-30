@@ -1,0 +1,50 @@
+# Αποθήκη on the home page (fresh database): a product with a warning limit, below it -> counted on the home tab, bought back up -> fine
+wait 10
+log ---- S1. a product with a warning limit of 5
+click Αποθήκη | win=##nav
+wait 5
+click + Νέο προϊόν
+wait 3
+field Προϊόν | win=Προϊόν αποθήκης = Φίλτρο νερού
+field Όριο ειδοποίησης (τεμάχια) | win=Προϊόν αποθήκης = 5
+shot S1_form
+click Αποθήκευση | win=Προϊόν αποθήκης
+wait 5
+check SELECT min_stock FROM store_items WHERE name='Φίλτρο νερού' => 5.0
+shot S1b_store_low
+log ---- S2. the home page: the tab says 1 low, the list shows it
+click Αρχική | win=##nav
+wait 5
+click ~Αποθήκη (1 χαμηλά)
+wait 5
+shot S2_home_store_tab
+log ---- S3. bought 6 from the home tab -> no longer low
+click Αγορά | win=pagecontent | n=1
+wait 3
+field Πόσα τεμάχια; | win=Αγορά για την αποθήκη = 6
+click Καταχώριση | win=Αγορά για την αποθήκη
+wait 5
+check SELECT SUM(qty) FROM store_moves WHERE kind='in' => 6.0
+shot S3_home_store_ok
+log ---- S4. the product card, then deleted -> «Παλιά προϊόντα», its card from there, back again
+click Αποθήκη | win=##nav
+wait 5
+click Φίλτρο νερού | win=pagecontent
+wait 5
+shot S4_card
+click Κλείσιμο | win=Καρτέλα προϊόντος
+click Διαγραφή | win=pagecontent
+click Επιβεβαίωση
+wait 5
+check SELECT active FROM store_items WHERE name='Φίλτρο νερού' => 0
+click ~Παλιά προϊόντα
+wait 5
+shot S4b_old_products
+click Φίλτρο νερού | win=pagecontent
+wait 5
+shot S4c_old_card
+click Κλείσιμο | win=Καρτέλα προϊόντος
+click Επαναφορά | win=pagecontent | n=1
+wait 5
+check SELECT active FROM store_items WHERE name='Φίλτρο νερού' => 1
+quit

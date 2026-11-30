@@ -25,7 +25,8 @@ add_executable(PM_uitest WIN32
     ${IMGUI_SRC}/backends/imgui_impl_glfw.cpp ${IMGUI_SRC}/backends/imgui_impl_opengl3.cpp)
 target_include_directories(PM_uitest PRIVATE ${IMGUI_SRC} ${IMGUI_SRC}/backends ${BM}/src ${BM}/src/models ${BM}/src/ui
     ${BM}/third_party/sqlite3 ${BM}/third_party/stb ${BM}/tests/ui)
-target_compile_definitions(PM_uitest PRIVATE IMGUI_ENABLE_TEST_ENGINE BM_UI_TEST)
+option(BM_RECEIPTS "Receipts in the UI (the scripts test them: ON)" ON)
+target_compile_definitions(PM_uitest PRIVATE IMGUI_ENABLE_TEST_ENGINE BM_UI_TEST BM_RECEIPTS=$<IF:$<BOOL:${BM_RECEIPTS}>,1,0>)
 if(WIN32)
     target_compile_definitions(PM_uitest PRIVATE _UNICODE UNICODE _CRT_SECURE_NO_WARNINGS NOMINMAX)
     set_target_properties(PM_uitest PROPERTIES LINK_FLAGS "/SUBSYSTEM:WINDOWS")

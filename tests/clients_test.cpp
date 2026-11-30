@@ -90,7 +90,7 @@ int main() {
             CHECK(ToCents(kk.collected) == ToCents(in[0].due) + ToCents(in[11].due));
             CHECK(ToCents(kk.owedNow) == ToCents(in[1].due) + ToCents(in[2].due));
             CHECK(ToCents(kk.scheduled) == 18001 - ToCents(kk.collected) - ToCents(kk.owedNow));
-            CHECK(c.getContractReceipts(cid).size() == 2);
+            CHECK(c.getContractReceipts(cid).size() == 4);      // v40: one receipt per charge paid in full; this contract has 2 items, so 2 charges per installment
             auto after = c.getContractInstallments(cid); CHECK(!after[11].future && ToCents(after[11].balance) == 0);
             // any duration, any number of payments, on chosen dates; dates outside it or doubled are refused
             {   DataConn::Contract d = k; d.label = "ΕΞΑΜΗΝΟ"; d.start_date = "2030-01-15"; d.months = 6; d.installments = 3;
@@ -120,7 +120,7 @@ int main() {
             Receipt ownR; ownR.user_id = su; ownR.method = "cash"; CHECK(c.addPaymentsWithReceipt({own}, "", &ownR) > 0);
             DataConn::PaymentFilter svcF; svcF.userId = su; svcF.direction = "in"; svcF.joint = 4; CHECK(c.paymentTotals(svcF).count == 1);
             DataConn::PaymentFilter ctF = svcF; ctF.joint = 7; CHECK(c.paymentTotals(ctF).count == 35);
-            DataConn::ReceiptQuery rqC; rqC.kind = "contracts"; DataConn::ReceiptQuery rqS; rqS.kind = "clients"; CHECK(c.countReceipts(rqC) == 5 && c.countReceipts(rqS) == 1);
+            DataConn::ReceiptQuery rqC; rqC.kind = "contracts"; DataConn::ReceiptQuery rqS; rqS.kind = "clients"; CHECK(c.countReceipts(rqC) == 7 && c.countReceipts(rqS) == 1);   // 2 installments x 2 items + the 3 one-item ones
             auto sp = c.incomeSplit("", ""); CHECK(ToCents(sp.contracts) == ToCents(kk.collected) + 3000 && ToCents(sp.fees) == 0 && ToCents(sp.contractsOwed) == ToCents(kk.owedNow) && ToCents(sp.contractsScheduled) == ToCents(kk.scheduled) + 15000 && ToCents(sp.servicesOwed) == 0);
             auto co = c.contractOwings(); CHECK(co.size() == 1 && co[0].user_id == su && ToCents(co[0].owed) == ToCents(kk.owedNow));
             CHECK(!c.getPaymentById(in[1].charges[0]).created_at.empty() && !c.getReceiptById(r1).created_at.empty());

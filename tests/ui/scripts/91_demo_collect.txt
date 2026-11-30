@@ -22,7 +22,8 @@ click Επιβεβαίωση
 wait 10
 check SELECT printf('%.2f', SUM(balance)) FROM charges c JOIN users u ON u.id=c.user_id WHERE u.full_name='ΑΘΗΝΑΪΚΗ ΕΣΤΙΑΣΗ ΑΕ' AND c.direction='in' AND c.contract_id IS NULL => 0.00
 check SELECT printf('%.2f', SUM(balance)) FROM charges c JOIN users u ON u.id=c.user_id WHERE u.full_name='ΑΘΗΝΑΪΚΗ ΕΣΤΙΑΣΗ ΑΕ' AND c.direction='in' AND c.contract_id IS NOT NULL AND c.status != 'future' => 125.00
-check SELECT COUNT(*) FROM receipts r JOIN users u ON u.id=r.user_id WHERE u.full_name='ΑΘΗΝΑΪΚΗ ΕΣΤΙΑΣΗ ΑΕ' AND r.issue_date = date('now','localtime') => 1
+# (v40: one receipt per charge paid in full: his 13 open services, 13 receipts)
+check SELECT COUNT(*) FROM receipts r JOIN users u ON u.id=r.user_id WHERE u.full_name='ΑΘΗΝΑΪΚΗ ΕΣΤΙΑΣΗ ΑΕ' AND r.issue_date = date('now','localtime') => 13
 log ---- H2. one bill of the next client, only 10 € of it
 click ▼ Χρεώσεις | n=1
 wait 3
@@ -102,13 +103,7 @@ click Όλες οι ημερομηνίες
 click Χωρίς απόδειξη | win=pagecontent
 wait 5
 shot L1_no_receipt
-click Απόδειξη | win=pagecontent | n=1
-wait 3
-shot L1b_late_receipt
-click Έκδοση τώρα | win=Απόδειξη για όσα πληρώθηκαν
-wait 5
-check SELECT COUNT(*) >= 2 FROM receipts WHERE issue_date = date('now','localtime') AND status = 'issued' => 1
-click Κλείσιμο | win=Απόδειξη Α
+# (v40: every charge paid in full gets its receipt by itself, so this list is empty: no late receipt to issue)
 log ---- P1. a partner's card: what we owe him (any date), «Πληρωμή» from there
 click Συνεργάτες | win=##nav
 wait 5
@@ -134,9 +129,11 @@ wait 3
 click Καταχώριση | win=Νέα είσπραξη
 click Επιβεβαίωση
 wait 10
-click ~Είσπραξη όλων | win=Καρτέλα πελάτη
+click + Νέα είσπραξη | win=Καρτέλα πελάτη
 wait 3
 shot K1b_collect_all
+click Όλες | win=Νέα είσπραξη
+wait 3
 click Καταχώριση | win=Νέα είσπραξη
 click Επιβεβαίωση
 wait 10

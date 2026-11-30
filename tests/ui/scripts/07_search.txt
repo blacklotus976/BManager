@@ -1,0 +1,51 @@
+# Search (after 01-06, same database): the new kinds (building partners, monthly expenses in Διαχείριση, contracts, store),
+# their advanced filters, and the sums of a result list (typed, all results from the database)
+wait 10
+log ---- Q1. «ΔΕΗ» finds the building's partner and the months whose expenses name it
+click Αναζήτηση | win=##nav
+wait 4
+field ##sqall = ΔΕΗ
+wait 4
+expect ~Συνεργάτες πολυκατοικιών
+shot Q1_all_dei
+click ~Συνεργάτες πολυκατοικιών | win=pagecontent
+wait 4
+shot Q1_bpartners
+log the advanced filter: only the ones we owe
+click Μόνο όσοι τους χρωστάμε
+wait 4
+shot Q1b_bpartners_owed
+log ---- Q2. Διαχείριση narrowed to monthly expenses: each month with its reasons
+click ~Διαχείριση | win=pagecontent
+wait 3
+wait 4
+shot Q2_mgmt_monthly
+log the sums of the list: both ways, every result
+click ##excel | n=1
+wait 3
+click Όλα (γραμμή κάτω και στήλη δεξιά)
+click Και οι σελίδες που δεν φαίνονται
+click Κλείσιμο | win=##Popup
+wait 6
+shot Q2b_mgmt_sums
+log ---- Q3. the store from the search, low stock only
+field ##sqall = Φίλτρο
+wait 4
+click ~Αποθήκη | win=pagecontent
+wait 3
+click Μόνο χαμηλό απόθεμα
+wait 4
+shot Q3_store
+log ---- Q4. payments: the sums over every result come from the database
+field ##sqall = Μηνιαία
+wait 4
+click ~Πληρωμές | win=pagecontent
+wait 15
+click ##excel | n=1
+wait 3
+click Όλα (γραμμή κάτω και στήλη δεξιά)
+click Και οι σελίδες που δεν φαίνονται
+click Κλείσιμο | win=##Popup
+wait 6
+shot Q4_payments_sums
+quit

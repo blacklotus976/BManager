@@ -4,8 +4,25 @@ log ---- E1. the clients list (one page: no question, straight to the file)
 click Πελάτες | win=##nav
 wait 3
 shot E1_clients_with_excel
-click ##excelh
+click ##excel | n=1
+wait 3
+click Εξαγωγή σε Excel…
+wait 3
+click Εξαγωγή…
 wait 10
+log ---- E1b. the ⋯ menu of a list: sums both ways, over all pages, then off again
+click ##excel | n=1
+wait 3
+click Όλα (γραμμή κάτω και στήλη δεξιά)
+click Και οι σελίδες που δεν φαίνονται
+click Κλείσιμο | win=##Popup
+wait 8
+shot E1b_clients_sums
+click ##excel | n=1
+wait 3
+click Όχι
+click Κλείσιμο | win=##Popup
+wait 3
 log ---- E2. the charges list
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 click Χρεώσεις | win=pagecontent
@@ -13,20 +30,46 @@ click Πελάτες | win=pagecontent
 wait 3
 shot E2_charges_with_excel
 click ##excel | n=1
+wait 3
+click Όλα (γραμμή κάτω και στήλη δεξιά)
+click Κλείσιμο | win=##Popup
+wait 6
+shot E2b_charges_sums
+click ##excel | n=1
+wait 3
+click Εξαγωγή σε Excel…
+wait 3
+shot E2c_export_question
+click Ναι
+click Εξαγωγή…
+wait 10
+click ##excel | n=1
+wait 3
+click Όχι | win=##Popup
+click Κλείσιμο | win=##Popup
 wait 10
 log ---- E3. receipts
 click Αποδείξεις | win=pagecontent
 wait 3
 click ##excel | n=1
+wait 3
+click Εξαγωγή σε Excel…
+wait 3
+click Εξαγωγή…
 wait 10
 log ---- E4. a building's fund moves and its partners (lists inside the building window)
 click Διαχείριση | win=##nav
+wait 6
 click ##row
 wait 5
 click Συνεργάτες πολυκατοικίας | win=mgwindow
 wait 3
 shot E4_partners_excel
-click ##excelh | win=mgwindow
+click ##excel | win=mgwindow
+wait 3
+click Εξαγωγή σε Excel…
+wait 3
+click Εξαγωγή…
 wait 10
 click ##mgback
 log ---- E5. the cube's two tables, with their sums
@@ -38,14 +81,18 @@ click ##cubex
 wait 10
 log ---- E6. a client's usage panel and its export
 click Πελάτες | win=##nav
-wait 3
-click 5 | win=userstable
+wait 8
+click 5 | win=userstable | at=0.02
 wait 10
 shot E6_client_usage
 scrollto ##excel | win=Καρτέλα πελάτη
 wait 3
 shot E6b_client_usage_table
 click ##excel | win=Καρτέλα πελάτη
+wait 3
+click Εξαγωγή σε Excel…
+wait 3
+click Εξαγωγή…
 wait 10
 log ---- E7. the profit split by state (collected or not × cost paid or not), a box's charges in the list
 scrollto ##psplit0 | win=Καρτέλα πελάτη

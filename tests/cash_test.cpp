@@ -26,23 +26,25 @@ int main() {
         int cost = bill + 1;
         CHECK(bill > 0);
 
-        // part of it: a receipt for the 40, the bill stays open with 60 owed
+        // part of it: no receipt yet (receipts are for charges paid in full), the bill stays open with 60 owed
         MoneyPayment m; m.user_id = 1; m.pay_date = "2026-10-10"; m.amount = 40; m.method = "cash";
         Receipt r; r.method = "cash";
         int m1 = c.recordPayment(m, {{-1, bill, 40}}, &r);
         CHECK(m1 > 0);
         Payment b = c.getPaymentById(bill);
         CHECK(ToCents(b.amount_paid) == 4000 && ToCents(b.balance) == 6000);
+        CHECK(c.getReceiptIdForPayment(bill) < 0);
         // more than is owed cannot go on the bill
         MoneyPayment big = m; big.amount = 70;
         CHECK(c.recordPayment(big, {{-1, bill, 70}}, nullptr) < 0);
-        // the rest: a second receipt, the bill is paid
+        // the rest: the bill is paid, and now gets its one receipt for all 100
         m.pay_date = "2026-10-20"; m.amount = 60;
         int m2 = c.recordPayment(m, {{-1, bill, 60}}, &r);
         CHECK(m2 > 0);
-        {   auto money = c.getMoneyForCharge(bill);            // two payments, each with its own receipt
-            CHECK(money.size() == 2 && money[0].receipt_id > 0 && money[1].receipt_id > 0 && money[0].receipt_id != money[1].receipt_id);
-            CHECK(money.size() == 2 && ToCents(c.getReceiptById(money[0].receipt_id).total) == 4000 && ToCents(c.getReceiptById(money[1].receipt_id).total) == 6000); }
+        {   auto money = c.getMoneyForCharge(bill);            // two payments, both under the charge's one receipt
+            const int rid = c.getReceiptIdForPayment(bill);
+            CHECK(rid > 0 && ToCents(c.getReceiptById(rid).total) == 10000);
+            CHECK(money.size() == 2 && money[0].receipt_id == rid && money[1].receipt_id == rid); }
         CHECK(ToCents(c.getPaymentById(bill).balance) == 0);
 
         // we pay the partner

@@ -49,12 +49,16 @@ click Πελάτες | win=pagecontent
 wait 5
 shot G9_long_list
 click ##excel | n=1
+wait 3
+click Εξαγωγή σε Excel…
 wait 5
 shot G10_pages_question
 click Εξαγωγή…
 wait 10
 log ---- only the page on screen
 click ##excel | n=1
+wait 3
+click Εξαγωγή σε Excel…
 wait 5
 click Μόνο η σελίδα που φαίνεται
 click Εξαγωγή…

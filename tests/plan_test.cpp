@@ -56,11 +56,11 @@ int main() {
         CHECK(ToCents(r.total) == 10000 && r.status == "issued" && r.method == "bank");
         for (auto& mm : c.getMoneyForUser(1)) CHECK(mm.receipt_id == pl.receipt_id);
 
-        // "each": the first installment's receipt now, later ones on their own
+        // "each": since v40 a plan gets ONE receipt when it is paid in full, whatever its mode: none for the first installment
         int plan2 = c.addInstallmentPlan(Plan(1, svc, 50.00, 2, true), "Β", 2, "week", "each", &first);
         CHECK(plan2 > 0);
         int withReceipt = 0; for (auto& mm : c.getMoneyForUser(1)) if (mm.receipt_id > 0 && mm.receipt_id != pl.receipt_id) withReceipt++;
-        CHECK(withReceipt == 1);
+        CHECK(withReceipt == 0);
         CHECK(c.addInstallmentPlan(Plan(1, svc, 10.00, 1, false), "x", 1, "month", "end", nullptr) == -1); c.takeLastError();
         CHECK(c.verifyAuditLog().ok);
     }

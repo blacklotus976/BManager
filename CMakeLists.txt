@@ -86,6 +86,8 @@ target_include_directories(PropertyManager PRIVATE third_party/stb)
 # ---- Optional in-app video playback (FFmpeg). Without it the app still builds and opens videos with the
 #      system's player. Linux: apt install libavformat-dev libavcodec-dev libswscale-dev libavutil-dev.
 #      Windows: vcpkg install ffmpeg:x64-windows-static (then find_package(FFMPEG) below finds it). ----
+option(BM_RECEIPTS "Receipts and partners' documents in the UI (off: never drawn; the data stays)" OFF)
+target_compile_definitions(PropertyManager PRIVATE BM_RECEIPTS=$<IF:$<BOOL:${BM_RECEIPTS}>,1,0>)
 option(BMANAGER_VIDEO "In-app video playback with FFmpeg" ON)
 if(BMANAGER_VIDEO)
     if(WIN32)

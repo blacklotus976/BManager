@@ -781,9 +781,13 @@ public:
         int id = -1, building_id = -1, op_id = -1;
         std::string ym, status = "open", resolved_date, note, created_at;
         double total = 0.0, covered = 0.0, collected = 0.0, owed = 0.0;
+        bool whole = false;               // charged to the whole building as one (no split to the residents): one share, the building itself
     };
     struct BillShare { int user_id = -1, apartment_id = -1; std::string name, apartment; std::vector<int> charges; double amount = 0.0, paid = 0.0, balance = 0.0; };
+    // shares empty = the whole building as one: a single charge on the building's own client (users.client_building_id), no
+    // split to the residents. Each month chooses for itself.
     virtual int addMonthlyBill(int buildingId, const std::string& ym, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) = 0;
+    virtual int buildingClientId(int buildingId) = 0;        // the users row that stands for the building (-1 none)
     // ym "" = every month; openOnly: not resolved, or resolved with residents still owing
     virtual std::vector<MonthlyBill> getMonthlyBills(int buildingId, const std::string& ym, bool openOnly = false) = 0;
     virtual std::vector<BillReason> getBillReasons(int billId) = 0;
@@ -907,6 +911,11 @@ public:
                                                const std::string& status, const std::string& direction,
                                                int offset, int limit, const SortSpec& sort = {},
                                                bool missingReceiptOnly = false, int joint = 0) = 0;
+    // the list's sums over every page, from the database (same filters as countPayments): {SUM(amount_due), SUM(amount_paid)}
+    virtual std::pair<double, double> sumPayments(const std::string& startDate, const std::string& endDate,
+                               int userId, int serviceId,
+                               const std::string& status, const std::string& direction,
+                               bool missingReceiptOnly = false, int joint = 0) = 0;
     virtual int countPayments(const std::string& startDate, const std::string& endDate,
                                int userId, int serviceId,
                                const std::string& status, const std::string& direction,
@@ -918,14 +927,19 @@ public:
         int id = -1;
         std::string name, code, notes;
         double suggested_cost = 0.0;           // suggested cost per piece (only a suggestion when buying)
+        double min_stock = 0.0;                // warn when the stock falls below this (0 = never warn)
+        bool active = true;                    // false: deleted (kept, listed under «Παλιά προϊόντα», can come back)
+        bool low() const { return min_stock > 0.0 && stock < min_stock - 1e-9; }
         std::vector<int> partner_ids;          // its suppliers (usually one)
         std::string partners;                  // their names, for lists
+        std::string services;                  // the services that use it today, for lists ("ΣΥΝΤΗΡΗΣΗ ×2, ΚΑΘΑΡΙΣΜΟΣ")
         double bought = 0.0, used = 0.0, stock = 0.0;
         double spent = 0.0;                    // what all its purchases cost us
         std::string last_move;                 // date of the latest purchase or use
     };
     struct StoreMove {
         int id = -1, item_id = -1, partner_id = -1, charge_id = -1;
+        int service_id = -1, user_id = -1;     // a use: the service charged and its client
         std::string kind;                      // "in" bought, "use" used by a service charge
         std::string date, partner, service, client, notes;
         double qty = 0.0, unit_cost = 0.0, total = 0.0;
@@ -934,8 +948,27 @@ public:
     struct ServiceItem { int item_id = -1; std::string name, code; double qty = 1.0; double unit_cost = 0.0; };   // unit_cost: the item's suggested cost, shown only (never charged)
     virtual int saveStoreItem(const StoreItem& item) = 0;                     // new (id < 0) or edit; returns the id
     virtual StoreItem getStoreItem(int id) = 0;
-    virtual std::vector<StoreItem> pageStoreItems(const std::string& query, int offset, int limit) = 0;
-    virtual int countStoreItems(const std::string& query) = 0;
+    // lowOnly: just the items below their warning limit; the low ones always come first
+    virtual std::vector<StoreItem> pageStoreItems(const std::string& query, int offset, int limit, bool lowOnly = false, bool deleted = false) = 0;
+    virtual int countStoreItems(const std::string& query, bool lowOnly = false, bool deleted = false) = 0;
+    // ---- a list's sums over EVERY page, straight from the database (same filters as its page / count query): only the
+    // totals travel, in the order written next to each. Money in euros, counts and quantities as numbers.
+    virtual std::vector<double> sumShares(int userId, int apartmentId, const std::string& fromDate, const std::string& toDate, bool onlyOpen) = 0;   // share, paid, owed
+    virtual std::vector<double> sumShareRows(int opId, const std::vector<int>& userIds) = 0;                                                       // share, paid, owed
+    virtual std::vector<double> sumPartnerJobs(int partnerId, const std::string& fromDate, const std::string& toDate, int kind, bool owedOnly, bool noDocOnly) = 0;  // amount, paid, balance
+    virtual std::vector<double> sumEntityClients(const std::vector<int>& serviceIds, const std::string& fromDate, const std::string& toDate) = 0;   // charges, due, paid, owed, cost, profit
+    virtual std::vector<double> sumClientCharges(int userId, const std::string& fromDate, const std::string& toDate, const std::vector<int>& serviceIds) = 0;  // due, paid, owed, cost, cost paid, profit
+    virtual std::vector<double> sumStoreItems(const std::string& query, bool lowOnly, bool deleted) = 0;                                          // bought, used, stock, spent
+    virtual std::vector<double> sumPartnerRows(const std::string& text) = 0;                                                                     // jobs, owed
+    virtual std::vector<double> sumPackages(const std::string& text) = 0;                                                                        // services, total, cost
+    virtual std::vector<double> sumAptResidents(int buildingId, bool previous, const std::string& text) = 0;                                     // owed
+    // deleting a product only hides it (its moves and history stay); it comes back with restoreStoreItem
+    virtual bool removeStoreItem(int id) = 0;
+    virtual bool restoreStoreItem(int id) = 0;
+    // the services (services = true) or the suppliers a product is tied to: today's ties and every one seen in its moves,
+    // with what went through each (used / bought, money for purchases, how many moves, the latest)
+    struct StoreLink { int id = -1; std::string name; bool current = false; double qtyPerUse = 0.0, qty = 0.0, money = 0.0; int moves = 0; std::string last; };
+    virtual std::vector<StoreLink> storeItemLinks(int itemId, bool services) = 0;
     // a purchase: qty pieces for `total`; with a partner it is also a cost owed to him (paid now with his document, if given)
     virtual int addStorePurchase(int itemId, double qty, double unitCost, double total, int partnerId, const std::string& date,
                                  const std::string& notes, bool paidNow, const std::string& method,

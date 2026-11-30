@@ -112,6 +112,45 @@ int main(int argc, char** argv) {
         if (!ins.empty()) for (int ch : ins[0].charges) { Payment pc = c.getPaymentById(ch); if (pc.direction == "in" && ToCents(pc.balance) > 0) pay(cA, ch, ins[0].date, pc.balance); }
     }
 
+    // the store: products bought from suppliers and used by the services; one below its warning limit, one old (deleted)
+    {
+        Partner sup; sup.name = "Χημικά Αττικής Α.Ε."; sup.trade = "Χημικά"; sup.phone = "210 555 0400"; sup.active = true;
+        const int pChem = c.savePartner(sup); Need(pChem > 0, c, "supplier");
+        auto item = [&](const char* name, const char* code, double cost, double minStock, std::vector<int> partners) {
+            DataConn::StoreItem it; it.name = name; it.code = code; it.suggested_cost = cost; it.min_stock = minStock; it.partner_ids = partners;
+            const int id = c.saveStoreItem(it); Need(id > 0, c, name); return id; };
+        const int iSpray = item("Εντομοκτόνο σπρέι 500ml", "ΑΠ-01", 6.5, 5, { pChem });
+        const int iFilter = item("Φίλτρο καυστήρα", "ΚΣ-01", 12, 3, { pTech });
+        const int iNozzle = item("Μπεκ καυστήρα", "ΚΣ-02", 18, 0, { pTech });
+        const int iChlor = item("Χλώριο δεξαμενής 5L", "ΔΧ-01", 9, 4, { pChem });
+        const int iOld = item("Παλιό απολυμαντικό", "ΑΠ-00", 4, 0, { pChem });
+        auto buy = [&](int it, double qty, double unit, int partner, int daysAgo, bool paid) {
+            if (c.addStorePurchase(it, qty, unit, qty * unit, partner, Ago(daysAgo), "", paid, "cash", "", "", "") <= 0) { std::printf("buy: %s\n", c.takeLastError().c_str()); g_fail++; } };
+        buy(iSpray, 12, 6.5, pChem, 110, true);   buy(iSpray, 6, 6.2, pChem, 40, false);
+        buy(iFilter, 6, 12, pTech, 100, true);    buy(iNozzle, 4, 18, pTech, 100, true);
+        buy(iChlor, 10, 9, pChem, 95, true);      buy(iChlor, 3, 9.5, pTech, 30, false);   // once from another supplier
+        buy(iOld, 8, 4, pChem, 160, true);
+        // which products each service uses today (the pest control used the old disinfectant until it was dropped)
+        Need(c.setServiceItems(sPest, { { iOld, "", "", 1.0, 0.0 } }), c, "old tie");
+        // a use for every charge of each service (the newest charges: the service's items as they are now)
+        for (auto& [svc, used] : std::vector<std::pair<int, std::vector<DataConn::ServiceItem>>>{
+                 { sPest, { { iOld, "", "", 1.0, 0.0 } } }, { sBoiler, { { iFilter, "", "", 1.0, 0.0 }, { iNozzle, "", "", 1.0, 0.0 } } }, { sTank, { { iChlor, "", "", 2.0, 0.0 } } } }) {
+            int n = 0;
+            for (auto& ch : c.pageClientCharges(0, "", "", {}, 0, 100, { svc })) {
+                if (ch.contract) continue;                                        // a contract's installments use nothing by themselves
+                if (svc == sPest && n >= 2) break;                                // only the two oldest used the old disinfectant
+                Need(c.logStoreUse(ch.charge_id, used, ch.date), c, "use"); n++;
+            }
+        }
+        // the pest control now uses the spray (and the old disinfectant is gone: an old product, history kept)
+        Need(c.setServiceItems(sPest, { { iSpray, "", "", 2.0, 0.0 } }), c, "spray tie");
+        Need(c.setServiceItems(sBoiler, { { iFilter, "", "", 1.0, 0.0 }, { iNozzle, "", "", 1.0, 0.0 } }), c, "boiler ties");
+        Need(c.setServiceItems(sTank, { { iChlor, "", "", 2.0, 0.0 } }), c, "tank ties");
+        int k = 0;
+        for (auto& ch : c.pageClientCharges(0, "", "", {}, 0, 100, { sPest })) if (!ch.contract && k++ >= 2) Need(c.logStoreUse(ch.charge_id, c.getServiceItems(sPest), ch.date), c, "spray use");
+        Need(c.removeStoreItem(iOld), c, "old product");
+    }
+
     auto chk = c.verifyAuditLog();
     for (auto& p : chk.problems) std::printf("audit: %s\n", p.c_str());
     std::printf("small.db: %s\n", g_fail == 0 && chk.ok ? "ok" : "PROBLEMS");

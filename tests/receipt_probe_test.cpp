@@ -32,13 +32,14 @@ int main() {
         auto charges = c.getJointOpCharges(opId);
         CHECK(!charges.empty());
 
-        // later the resident pays his share: a payment recorded afterwards, with a receipt
+        // later the resident pays his share: a payment recorded afterwards (v40: a κοινόχρηστο share gets no receipt)
         MoneyPayment m; m.user_id = pid; m.pay_date = "2026-10-05"; m.amount = 100; m.direction = "in"; m.method = "cash";
         Receipt r1; r1.user_id = pid; r1.method = "cash";
         std::vector<Allocation> al; for (int cid : charges) { Allocation a; a.charge_id = cid; a.amount = 100; al.push_back(a); }
         int rid1 = c.recordPayment(m, al, &r1);
         if (rid1 <= 0) std::printf("recordPayment refused: %s\n", c.takeLastError().c_str());
-        CHECK(rid1 > 0);
+        CHECK(rid1 > 0);                                     // (the money's id: the share itself gets no receipt)
+        for (int cid : charges) CHECK(c.getReceiptIdForPayment(cid) < 0);
 
         // the namesake pays for his own service
         Payment own; own.user_id = qid; own.service_id = svc; own.year = 2026; own.month = 10; own.day = 6; own.amount_due = 20; own.amount_paid = 20; own.status = "paid"; own.direction = "in"; own.apartment_id = 0;
@@ -51,21 +52,20 @@ int main() {
         DataConn::ReceiptQuery managed; managed.kind = "managed";
         DataConn::ReceiptQuery clients; clients.kind = "clients";
         auto mg = c.searchReceipts(managed, 0, 100), cl = c.searchReceipts(clients, 0, 100);
-        // the joint-share receipt is a managed one, whatever batch the money itself was recorded under
-        CHECK(Has(mg, rid1) && !Has(cl, rid1));
-        CHECK(!Has(mg, rid2) && Has(cl, rid2));
+        // the namesake's receipt is a client's one; nothing under the managed buildings (the share has none)
+        CHECK(mg.empty());
+        CHECK(Has(cl, rid2));
 
         // by client id: each namesake sees only his own receipt
         DataConn::ReceiptQuery byP; DataConn::ReceiptCond cp; cp.field = DataConn::ReceiptCond::Client; cp.id = pid; byP.conds.push_back(cp);
         DataConn::ReceiptQuery byQ; DataConn::ReceiptCond cq; cq.field = DataConn::ReceiptCond::Client; cq.id = qid; byQ.conds.push_back(cq);
         auto rp = c.searchReceipts(byP, 0, 100), rq = c.searchReceipts(byQ, 0, 100);
-        CHECK(Has(rp, rid1) && !Has(rp, rid2));
-        CHECK(Has(rq, rid2) && !Has(rq, rid1));
-        CHECK(Has(c.getReceiptsForUser(pid), rid1) && !Has(c.getReceiptsForUser(pid), rid2));
+        CHECK(rp.empty());
+        CHECK(Has(rq, rid2) && rq.size() == 1);
+        CHECK(c.getReceiptsForUser(pid).empty() && Has(c.getReceiptsForUser(qid), rid2));
 
         // the "kind" shown on each receipt row
         for (auto& r : c.searchReceipts(DataConn::ReceiptQuery{}, 0, 100)) {
-            if (r.id == rid1) CHECK(r.kind == "joint");
             if (r.id == rid2) CHECK(r.kind == "personal");
         }
     }

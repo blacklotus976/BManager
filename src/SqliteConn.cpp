@@ -2117,6 +2117,38 @@ SqliteConn::SqliteConn(const std::string& dbPath) {
         if (ok) { ensureAuditTriggers(); ok = executeQuery("PRAGMA user_version = 41; COMMIT;"); }
         if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v41) απέτυχε: " + why; }
     }
+    // --- v42: each store item can have a warning limit: when its stock falls below it, the home page says so ---
+    if (UserVersion(db) < 42) {
+        bool ok = executeQuery("BEGIN;") && (!TableExists(db, "store_items") || ColumnExists(db, "store_items", "min_stock") ||
+                                             executeQuery("ALTER TABLE store_items ADD COLUMN min_stock REAL NOT NULL DEFAULT 0 CHECK (min_stock >= 0);"));
+        if (ok) {
+            ensureAuditTriggers();
+            for (const char* t : kAuditedTables) {          // rows were reshaped (a new column): a new baseline generation for the integrity check
+                if (!ok || !TableExists(db, t)) continue;
+                ok = executeQuery(std::string("INSERT INTO audit_log (table_name, record_id, action_type, old_data, new_data, category, actor, reason) "
+                             "SELECT '") + t + "', rowid, 'BASELINE', NULL, " + JsonRowExpr(db, t, "") + ", 'db', 'migration v42', "
+                             "'Όριο ειδοποίησης αποθέματος στα προϊόντα' FROM " + t + ";");
+            }
+        }
+        if (ok) ok = executeQuery("PRAGMA user_version = 42; COMMIT;");
+        if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v42) απέτυχε: " + why; }
+    }
+    // --- v43: a month's expenses can be charged to the whole building as one (no split to the residents), chosen per month ---
+    if (UserVersion(db) < 43) {
+        bool ok = executeQuery("BEGIN;") && (!TableExists(db, "monthly_bills") || ColumnExists(db, "monthly_bills", "whole") ||
+                                             executeQuery("ALTER TABLE monthly_bills ADD COLUMN whole INTEGER NOT NULL DEFAULT 0 CHECK (whole IN (0,1));"));
+        if (ok) {
+            ensureAuditTriggers();
+            for (const char* t : { "monthly_bills" }) {          // the rows were reshaped (a new column): a new baseline for the integrity check
+                if (!ok || !TableExists(db, t)) continue;
+                ok = executeQuery(std::string("INSERT INTO audit_log (table_name, record_id, action_type, old_data, new_data, category, actor, reason) "
+                             "SELECT '") + t + "', rowid, 'BASELINE', NULL, " + JsonRowExpr(db, t, "") + ", 'db', 'migration v43', "
+                             "'Μηνιαία έξοδα: επιλογή ανάλυσης στους ενοίκους ή όλη η πολυκατοικία' FROM " + t + ";");
+            }
+        }
+        if (ok) ok = executeQuery("PRAGMA user_version = 43; COMMIT;");
+        if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v43) απέτυχε: " + why; }
+    }
     setupReceiptWatch();
     // Every REFERENCES in the schema is enforced from here on (after the migrations, which reshape tables).
     executeQuery("PRAGMA foreign_keys = ON;");
@@ -3869,6 +3901,24 @@ std::vector<Payment> SqliteConn::pagePayments(const std::string& startDate, cons
     return results;
 }
 
+std::pair<double, double> SqliteConn::sumPayments(const std::string& startDate, const std::string& endDate,
+                               int userId, int serviceId,
+                               const std::string& status, const std::string& direction, bool missingReceiptOnly, int joint) {
+    std::vector<std::string> textBinds;
+    std::vector<int> intBinds;
+    std::string where = BuildPaymentPageWhere(startDate, endDate, userId, serviceId, status, direction,
+                                               textBinds, intBinds, missingReceiptOnly, joint);
+    std::string sql = "SELECT COALESCE(SUM(amount_due),0), COALESCE(SUM(amount_paid),0) FROM charges p" + where;
+    sqlite3_stmt* stmt;
+    sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+    int idx = 1;
+    for (auto& b : textBinds) sqlite3_bind_text(stmt, idx++, b.c_str(), -1, SQLITE_TRANSIENT);
+    for (auto i : intBinds)   sqlite3_bind_int (stmt, idx++, i);
+    std::pair<double, double> r{ 0.0, 0.0 };
+    if (sqlite3_step(stmt) == SQLITE_ROW) r = { sqlite3_column_double(stmt, 0), sqlite3_column_double(stmt, 1) };
+    sqlite3_finalize(stmt);
+    return r;
+}
 int SqliteConn::countPayments(const std::string& startDate, const std::string& endDate,
                                int userId, int serviceId,
                                const std::string& status, const std::string& direction, bool missingReceiptOnly, int joint) {
@@ -4572,7 +4622,7 @@ int SqliteConn::issueChargeReceipt(const std::vector<int>& chargeIds, const std:
     if (receiptTemplate_) r = *receiptTemplate_;
     r.id = -1; r.status = "issued";
     r.series = r.series.empty() ? "A" : r.series;
-    if (r.method.empty() || r.method == "unspecified") r.method = methods.size() == 1 ? *methods.begin() : "cash";
+    if (!receiptTemplate_ || r.method.empty() || r.method == "unspecified") r.method = methods.size() == 1 ? *methods.begin() : "cash";
     static const char* kMethods[] = {"cash", "collector", "bank", "ebanking", "card", "iris", "other"};
     if (std::find(std::begin(kMethods), std::end(kMethods), r.method) == std::end(kMethods)) r.method = "other";
     if (r.bank_ref.empty()) r.bank_ref = bankRef;
@@ -5570,12 +5620,19 @@ int SqliteConn::addMonthlyBill(int buildingId, const std::string& ym, const std:
     if (svc <= 0) return fail();
     JointOp op; op.building_id = buildingId; op.source_type = "service"; op.source_id = svc; op.kind = "monthly"; op.label = "Έξοδα " + ym; op.total = FromCents(total); op.op_date = date;
     JointLine line; line.service_id = svc; line.total = FromCents(total);
-    int opId = chargeJoint(op, {line}, shares);
+    const bool whole = shares.empty();
+    std::vector<JointShare> sh = shares;
+    if (whole) {               // the whole building as one: one share, the building's own client, no apartment
+        JointShare w; w.user_id = buildingClientId(buildingId); w.apartment_id = 0; w.amount = FromCents(total);
+        if (w.user_id <= 0) { lastError_ = "Η πολυκατοικία δεν έχει δική της καρτέλα πελάτη."; return fail(); }
+        sh.push_back(w);
+    }
+    int opId = chargeJoint(op, {line}, sh);
     if (opId <= 0) return fail();
     sqlite3_stmt* st = nullptr;
-    sqlite3_prepare_v2(db, "INSERT INTO monthly_bills (building_id, ym, op_id, total, note) VALUES (?,?,?,?,?)", -1, &st, nullptr);
+    sqlite3_prepare_v2(db, "INSERT INTO monthly_bills (building_id, ym, op_id, total, note, whole) VALUES (?,?,?,?,?,?)", -1, &st, nullptr);
     sqlite3_bind_int(st, 1, buildingId); sqlite3_bind_text(st, 2, ym.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_int(st, 3, opId);
-    sqlite3_bind_double(st, 4, FromCents(total)); sqlite3_bind_text(st, 5, note.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_double(st, 4, FromCents(total)); sqlite3_bind_text(st, 5, note.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_int(st, 6, whole ? 1 : 0);
     int rc = sqlite3_step(st); sqlite3_finalize(st);
     if (rc != SQLITE_DONE) { lastError_ = sqlite3_errmsg(db); return fail(); }
     const int id = (int)sqlite3_last_insert_rowid(db);
@@ -5590,13 +5647,22 @@ int SqliteConn::addMonthlyBill(int buildingId, const std::string& ym, const std:
     return id;
 }
 
+int SqliteConn::buildingClientId(int buildingId) {
+    int id = -1; sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "SELECT id FROM users WHERE client_building_id = ?", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, buildingId);
+    if (sqlite3_step(st) == SQLITE_ROW) id = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return id;
+}
+
 std::vector<DataConn::MonthlyBill> SqliteConn::getMonthlyBills(int buildingId, const std::string& ym, bool openOnly) {
     std::vector<MonthlyBill> out; sqlite3_stmt* st = nullptr;
     std::string sql =
         "SELECT * FROM (SELECT b.id AS id, b.building_id, b.ym AS ym, b.op_id, b.status AS status, COALESCE(b.resolved_date,''), COALESCE(b.note,''), b.total, b.covered, "
         "  COALESCE((SELECT SUM(CAST(ROUND(c.amount_paid*100) AS INTEGER)) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id WHERE o.id = b.op_id AND c.direction = 'in'),0), "
         "  COALESCE((SELECT SUM(CAST(ROUND(c.balance*100) AS INTEGER)) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id WHERE o.id = b.op_id AND c.direction = 'in'),0) AS owed, "
-        "  COALESCE(datetime(b.created_at,'localtime'),'') "
+        "  COALESCE(datetime(b.created_at,'localtime'),''), COALESCE(b.whole,0) "
         "  FROM monthly_bills b WHERE b.building_id = ?1) t WHERE (?2 = '' OR t.ym = ?2)";
     if (openOnly) sql += " AND (t.status = 'open' OR t.owed > 0)";
     sql += " ORDER BY t.id DESC";
@@ -5605,7 +5671,7 @@ std::vector<DataConn::MonthlyBill> SqliteConn::getMonthlyBills(int buildingId, c
     while (sqlite3_step(st) == SQLITE_ROW) {
         MonthlyBill b; b.id = sqlite3_column_int(st, 0); b.building_id = sqlite3_column_int(st, 1); b.ym = ColText(st, 2); b.op_id = sqlite3_column_int(st, 3);
         b.status = ColText(st, 4); b.resolved_date = ColText(st, 5); b.note = ColText(st, 6); b.total = RoundMoney(sqlite3_column_double(st, 7)); b.covered = RoundMoney(sqlite3_column_double(st, 8));
-        b.collected = FromCents(sqlite3_column_int64(st, 9)); b.owed = FromCents(sqlite3_column_int64(st, 10)); b.created_at = ColText(st, 11);
+        b.collected = FromCents(sqlite3_column_int64(st, 9)); b.owed = FromCents(sqlite3_column_int64(st, 10)); b.created_at = ColText(st, 11); b.whole = sqlite3_column_int(st, 12) != 0;
         out.push_back(b);
     }
     sqlite3_finalize(st);
@@ -5625,7 +5691,7 @@ std::vector<DataConn::BillReason> SqliteConn::getBillReasons(int billId) {
 std::vector<DataConn::BillShare> SqliteConn::getBillShares(int billId) {
     std::vector<BillShare> out; sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db, "SELECT c.user_id, c.apartment_id, COALESCE((SELECT r.full_name FROM residents r WHERE r.user_id = c.user_id ORDER BY r.start_date DESC LIMIT 1), u.full_name, ''), "
-                           "COALESCE(a.label,''), c.id, CAST(ROUND(c.amount_due*100) AS INTEGER), CAST(ROUND(c.amount_paid*100) AS INTEGER), CAST(ROUND(c.balance*100) AS INTEGER) "
+                           "CASE WHEN a.id IS NULL AND u.client_building_id IS NOT NULL THEN 'Όλη η πολυκατοικία' ELSE COALESCE(a.label,'') END, c.id, CAST(ROUND(c.amount_due*100) AS INTEGER), CAST(ROUND(c.amount_paid*100) AS INTEGER), CAST(ROUND(c.balance*100) AS INTEGER) "
                            "FROM monthly_bills b JOIN joint_ops o ON o.id = b.op_id JOIN charges c ON c.batch_id = o.batch_id AND c.direction = 'in' "
                            "LEFT JOIN users u ON u.id = c.user_id LEFT JOIN apartments a ON a.id = c.apartment_id WHERE b.id = ? ORDER BY a.label, c.id", -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return out; }
     sqlite3_bind_int(st, 1, billId);
@@ -6419,8 +6485,10 @@ int SqliteConn::chargeJoint(const JointOp& opIn, const std::vector<JointLine>& l
     if (lines.empty() || linesSum != total) return refuse("Οι γραμμές της χρέωσης δεν αθροίζουν στο σύνολο.");
     long long sharesSum = 0; int nIncluded = 0;
     std::set<std::pair<int,int>> seen;
+    const int wholeUser = op.building_id > 0 ? buildingClientId(op.building_id) : -1;      // the building itself, as one payer
+    auto isWhole = [&](const JointShare& sh) { return sh.apartment_id <= 0 && wholeUser > 0 && sh.user_id == wholeUser; };
     for (auto& sh : shares) {
-        if (sh.apartment_id <= 0) return refuse("Κάθε μερίδιο χρειάζεται διαμέρισμα.");
+        if (sh.apartment_id <= 0 && !isWhole(sh)) return refuse("Κάθε μερίδιο χρειάζεται διαμέρισμα.");
         if (!seen.insert({sh.apartment_id, sh.user_id}).second) return refuse("Το ίδιο διαμέρισμα/ένοικος εμφανίζεται δύο φορές.");
         if (sh.included) {
             if (sh.user_id <= 0) return refuse("Μερίδιο χωρίς ένοικο δεν μπορεί να χρεωθεί.");
@@ -6485,6 +6553,7 @@ int SqliteConn::chargeJoint(const JointOp& opIn, const std::vector<JointLine>& l
 
     int y = std::atoi(op.op_date.substr(0, 4).c_str()), m = std::atoi(op.op_date.substr(5, 2).c_str()), d = std::atoi(op.op_date.substr(8, 2).c_str());
     for (auto& sh : shares) {
+      if (!isWhole(sh)) {          // the building as one has no apartment: only its charges, no joint_shares row
         sqlite3_prepare_v2(db, "INSERT INTO joint_shares (op_id, apartment_id, user_id, amount, included, exclude_reason) VALUES (?,?,?,?,?,?)", -1, &st, nullptr);
         sqlite3_bind_int(st, 1, opId);
         sqlite3_bind_int(st, 2, sh.apartment_id);
@@ -6494,6 +6563,7 @@ int SqliteConn::chargeJoint(const JointOp& opIn, const std::vector<JointLine>& l
         if (sh.included || sh.exclude_reason.empty()) sqlite3_bind_null(st, 6); else sqlite3_bind_text(st, 6, sh.exclude_reason.c_str(), -1, SQLITE_TRANSIENT);
         rc = sqlite3_step(st); sqlite3_finalize(st);
         if (rc != SQLITE_DONE) { lastError_ = sqlite3_errmsg(db); return fail(); }
+      }
         if (!sh.included) continue;
 
         // the share is spread over the lines in proportion to their totals, in cents, remainder to the first lines
@@ -7410,7 +7480,13 @@ int SqliteConn::addInstallmentPlan(const std::vector<Payment>& lines, const std:
 // no receipt yet. Called inside the caller's transaction after money is allocated.
 bool SqliteConn::closePlanIfPaid(int batchId) {
     // v40: a plan's one receipt is issued by issueDueReceipts when its last installment is paid (any receipt mode).
-    if (batchId > 0) return true;
+    // Its last open installment can also go away (removed) instead of being paid: then the paid ones are handed to the
+    // same check, which issues the plan's receipt when the operation is released (nothing happens if it is still open).
+    if (batchId > 0) {
+        if (getPlanForBatch(batchId).id < 0) return true;
+        return executeQuery("INSERT OR IGNORE INTO temp.receipt_due (charge_id) SELECT id FROM charges WHERE batch_id = " + std::to_string(batchId) +
+                            " AND direction = 'in' AND status != 'future' AND CAST(ROUND(balance*100) AS INTEGER) <= 0;");
+    }
     PaymentPlan plan = getPlanForBatch(batchId);
     if (plan.id < 0 || plan.receipt_mode != "end" || plan.receipt_id > 0) return true;
     sqlite3_stmt* st = nullptr; int open = 0;
@@ -8853,13 +8929,21 @@ static const char* kStoreItemCols =
     "COALESCE((SELECT SUM(qty) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'in'),0), "
     "COALESCE((SELECT SUM(qty) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'use'),0), "
     "COALESCE((SELECT MAX(move_date) FROM store_moves m WHERE m.item_id = i.id),''), "
-    "COALESCE((SELECT SUM(CAST(ROUND(total*100) AS INTEGER)) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'in'),0) ";
+    "COALESCE((SELECT SUM(CAST(ROUND(total*100) AS INTEGER)) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'in'),0), "
+    "i.min_stock, i.active, "
+    "COALESCE((SELECT group_concat(x, ', ') FROM (SELECT s.label || CASE WHEN si.qty != 1 THEN ' ×' || REPLACE(RTRIM(RTRIM(printf('%.2f', si.qty), '0'), '.'), '.', ',') ELSE '' END AS x "
+    "          FROM service_items si JOIN services s ON s.id = si.service_id WHERE si.item_id = i.id ORDER BY s.label)),'') ";
+// the stock of item i (bought - used), for WHERE / ORDER BY
+static const char* kStoreStockSql =
+    "(COALESCE((SELECT SUM(qty) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'in'),0) - "
+    " COALESCE((SELECT SUM(qty) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'use'),0))";
 
 static DataConn::StoreItem ReadStoreItem(sqlite3_stmt* st) {
     DataConn::StoreItem it;
     it.id = sqlite3_column_int(st, 0); it.name = ColText(st, 1); it.code = ColText(st, 2); it.suggested_cost = RoundMoney(sqlite3_column_double(st, 3));
     it.notes = ColText(st, 4); it.partners = ColText(st, 5); it.bought = sqlite3_column_double(st, 6); it.used = sqlite3_column_double(st, 7);
     it.stock = it.bought - it.used; it.last_move = ColText(st, 8); it.spent = FromCents(sqlite3_column_int64(st, 9));
+    it.min_stock = sqlite3_column_double(st, 10); it.active = sqlite3_column_int(st, 11) != 0; it.services = ColText(st, 12);
     return it;
 }
 
@@ -8869,8 +8953,10 @@ int SqliteConn::saveStoreItem(const StoreItem& in) {
     if (!savepoint("store_item")) return -1;
     auto fail = [&]() { rollbackTo("store_item"); return -1; };
     sqlite3_stmt* st = nullptr;
-    sqlite3_prepare_v2(db, in.id > 0 ? "UPDATE store_items SET name=?1, code=NULLIF(?2,''), suggested_cost=?3, notes=NULLIF(?4,'') WHERE id=?5"
-                                     : "INSERT INTO store_items (name, code, suggested_cost, notes) VALUES (?1, NULLIF(?2,''), ?3, NULLIF(?4,''))", -1, &st, nullptr);
+    if (in.min_stock < 0) { lastError_ = "Το όριο ειδοποίησης δεν μπορεί να είναι αρνητικό."; return fail(); }
+    sqlite3_prepare_v2(db, in.id > 0 ? "UPDATE store_items SET name=?1, code=NULLIF(?2,''), suggested_cost=?3, notes=NULLIF(?4,''), min_stock=?6 WHERE id=?5"
+                                     : "INSERT INTO store_items (name, code, suggested_cost, notes, min_stock) VALUES (?1, NULLIF(?2,''), ?3, NULLIF(?4,''), ?6)", -1, &st, nullptr);
+    sqlite3_bind_double(st, 6, in.min_stock);
     sqlite3_bind_text(st, 1, name.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_text(st, 2, in.code.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_double(st, 3, RoundMoney(in.suggested_cost)); sqlite3_bind_text(st, 4, in.notes.c_str(), -1, SQLITE_TRANSIENT);
     if (in.id > 0) sqlite3_bind_int(st, 5, in.id);
@@ -8902,25 +8988,66 @@ DataConn::StoreItem SqliteConn::getStoreItem(int id) {
 }
 
 static const char* kStoreWhere =
-    " WHERE i.active = 1 AND (?1 = '' OR instr(fold(i.name || ' ' || COALESCE(i.code,'') || ' ' || COALESCE(i.notes,'') || ' ' || "
+    " WHERE i.active = ?4 AND (?1 = '' OR instr(fold(i.name || ' ' || COALESCE(i.code,'') || ' ' || COALESCE(i.notes,'') || ' ' || "
     "COALESCE((SELECT group_concat(p.name, ' ') FROM store_item_partners sp JOIN partners p ON p.id = sp.partner_id WHERE sp.item_id = i.id),'')), fold(?1)) > 0)";
 
-std::vector<DataConn::StoreItem> SqliteConn::pageStoreItems(const std::string& query, int offset, int limit) {
+static std::string StoreLowSql() { return std::string("(i.min_stock > 0 AND ") + kStoreStockSql + " < i.min_stock)"; }
+std::vector<DataConn::StoreItem> SqliteConn::pageStoreItems(const std::string& query, int offset, int limit, bool lowOnly, bool deleted) {
     std::vector<StoreItem> out; sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, (std::string("SELECT ") + kStoreItemCols + "FROM store_items i" + kStoreWhere + " ORDER BY fold(i.name), i.id LIMIT ?2 OFFSET ?3").c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return out; }
-    sqlite3_bind_text(st, 1, query.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_int(st, 2, limit); sqlite3_bind_int(st, 3, offset);
+    const std::string sql = std::string("SELECT ") + kStoreItemCols + "FROM store_items i" + kStoreWhere + (lowOnly ? " AND " + StoreLowSql() : std::string()) +
+                            " ORDER BY " + StoreLowSql() + " DESC, fold(i.name), i.id LIMIT ?2 OFFSET ?3";      // what runs low first
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return out; }
+    sqlite3_bind_text(st, 1, query.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_int(st, 2, limit); sqlite3_bind_int(st, 3, offset); sqlite3_bind_int(st, 4, deleted ? 0 : 1);
     while (sqlite3_step(st) == SQLITE_ROW) out.push_back(ReadStoreItem(st));
     sqlite3_finalize(st);
     return out;
 }
 
-int SqliteConn::countStoreItems(const std::string& query) {
+int SqliteConn::countStoreItems(const std::string& query, bool lowOnly, bool deleted) {
     int n = 0; sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, (std::string("SELECT COUNT(*) FROM store_items i") + kStoreWhere).c_str(), -1, &st, nullptr) != SQLITE_OK) return 0;
-    sqlite3_bind_text(st, 1, query.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_prepare_v2(db, (std::string("SELECT COUNT(*) FROM store_items i") + kStoreWhere + (lowOnly ? " AND " + StoreLowSql() : std::string())).c_str(), -1, &st, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_text(st, 1, query.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_int(st, 4, deleted ? 0 : 1);
     if (sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int(st, 0);
     sqlite3_finalize(st);
     return n;
+}
+
+bool SqliteConn::removeStoreItem(int id) {
+    if (getStoreItem(id).id <= 0) { lastError_ = "Το προϊόν δεν υπάρχει."; return false; }
+    return executeQuery("UPDATE store_items SET active = 0 WHERE id = " + std::to_string(id) + ";");
+}
+bool SqliteConn::restoreStoreItem(int id) {
+    if (getStoreItem(id).id <= 0) { lastError_ = "Το προϊόν δεν υπάρχει."; return false; }
+    return executeQuery("UPDATE store_items SET active = 1 WHERE id = " + std::to_string(id) + ";");
+}
+
+std::vector<DataConn::StoreLink> SqliteConn::storeItemLinks(int itemId, bool services) {
+    std::vector<StoreLink> out; sqlite3_stmt* st = nullptr;
+    const char* sql = services
+        ? "WITH u AS (SELECT c.service_id AS id, m.qty, m.move_date FROM store_moves m JOIN charges c ON c.id = m.charge_id WHERE m.item_id = ?1 AND m.kind = 'use' AND c.service_id IS NOT NULL), "
+          "     ids AS (SELECT service_id AS id FROM service_items WHERE item_id = ?1 UNION SELECT id FROM u) "
+          "SELECT ids.id, COALESCE(s.label,'#' || ids.id), EXISTS (SELECT 1 FROM service_items si WHERE si.item_id = ?1 AND si.service_id = ids.id), "
+          "  COALESCE((SELECT qty FROM service_items si WHERE si.item_id = ?1 AND si.service_id = ids.id),0), "
+          "  COALESCE((SELECT SUM(qty) FROM u WHERE u.id = ids.id),0), 0, (SELECT COUNT(*) FROM u WHERE u.id = ids.id), COALESCE((SELECT MAX(move_date) FROM u WHERE u.id = ids.id),'') "
+          "FROM ids LEFT JOIN services s ON s.id = ids.id"
+        : "WITH b AS (SELECT partner_id AS id, qty, total, move_date FROM store_moves WHERE item_id = ?1 AND kind = 'in' AND partner_id IS NOT NULL), "
+          "     ids AS (SELECT partner_id AS id FROM store_item_partners WHERE item_id = ?1 UNION SELECT id FROM b) "
+          "SELECT ids.id, COALESCE(p.name,'#' || ids.id), EXISTS (SELECT 1 FROM store_item_partners sp WHERE sp.item_id = ?1 AND sp.partner_id = ids.id), 0, "
+          "  COALESCE((SELECT SUM(qty) FROM b WHERE b.id = ids.id),0), COALESCE((SELECT SUM(CAST(ROUND(total*100) AS INTEGER)) FROM b WHERE b.id = ids.id),0), "
+          "  (SELECT COUNT(*) FROM b WHERE b.id = ids.id), COALESCE((SELECT MAX(move_date) FROM b WHERE b.id = ids.id),'') "
+          "FROM ids LEFT JOIN partners p ON p.id = ids.id";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return out; }
+    sqlite3_bind_int(st, 1, itemId);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        StoreLink l; l.id = sqlite3_column_int(st, 0); l.name = ColText(st, 1); l.current = sqlite3_column_int(st, 2) != 0;
+        l.qtyPerUse = sqlite3_column_double(st, 3); l.qty = sqlite3_column_double(st, 4); l.money = FromCents(sqlite3_column_int64(st, 5));
+        l.moves = sqlite3_column_int(st, 6); l.last = ColText(st, 7);
+        out.push_back(l);
+    }
+    sqlite3_finalize(st);
+    // today's ties first, then the old ones; within each the busiest first
+    std::stable_sort(out.begin(), out.end(), [](const StoreLink& a, const StoreLink& b) { if (a.current != b.current) return a.current; if (a.moves != b.moves) return a.moves > b.moves; return a.name < b.name; });
+    return out;
 }
 
 int SqliteConn::addStorePurchase(int itemId, double qty, double unitCost, double total, int partnerId, const std::string& date,
@@ -8974,7 +9101,7 @@ std::vector<DataConn::StoreMove> SqliteConn::getStoreMoves(int itemId, int limit
     if (sqlite3_prepare_v2(db,
         "SELECT m.id, m.item_id, COALESCE(m.partner_id,-1), COALESCE(m.charge_id,-1), m.kind, m.move_date, COALESCE(p.name,''), "
         "  CASE WHEN m.kind = 'use' THEN COALESCE(s.label,'') ELSE '' END, CASE WHEN m.kind = 'use' THEN COALESCE(u.full_name,'') ELSE '' END, "
-        "  COALESCE(m.notes,''), m.qty, m.unit_cost, m.total "
+        "  COALESCE(m.notes,''), m.qty, m.unit_cost, m.total, CASE WHEN m.kind = 'use' THEN COALESCE(c.service_id,-1) ELSE -1 END, CASE WHEN m.kind = 'use' THEN COALESCE(c.user_id,-1) ELSE -1 END "
         "FROM store_moves m LEFT JOIN partners p ON p.id = m.partner_id LEFT JOIN charges c ON c.id = m.charge_id "
         "LEFT JOIN services s ON s.id = c.service_id LEFT JOIN users u ON u.id = c.user_id "
         "WHERE m.item_id = ? ORDER BY m.move_date DESC, m.id DESC LIMIT ?", -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return out; }
@@ -8983,6 +9110,7 @@ std::vector<DataConn::StoreMove> SqliteConn::getStoreMoves(int itemId, int limit
         StoreMove m; m.id = sqlite3_column_int(st, 0); m.item_id = sqlite3_column_int(st, 1); m.partner_id = sqlite3_column_int(st, 2); m.charge_id = sqlite3_column_int(st, 3);
         m.kind = ColText(st, 4); m.date = ColText(st, 5); m.partner = ColText(st, 6); m.service = ColText(st, 7); m.client = ColText(st, 8); m.notes = ColText(st, 9);
         m.qty = sqlite3_column_double(st, 10); m.unit_cost = RoundMoney(sqlite3_column_double(st, 11)); m.total = RoundMoney(sqlite3_column_double(st, 12));
+        m.service_id = sqlite3_column_int(st, 13); m.user_id = sqlite3_column_int(st, 14);
         out.push_back(m);
     }
     sqlite3_finalize(st);
@@ -9041,4 +9169,109 @@ bool SqliteConn::logStoreUse(int chargeId, const std::vector<ServiceItem>& used,
     }
     if (!release("store_use")) { rollbackTo("store_use"); return false; }
     return true;
+}
+
+// ---- the lists' sums over every page (see DataConn.h): one SUM query each, the same filters as the list's own query ----
+namespace {
+// runs `sql` (one row of SUMs); cents columns (mask bit set) come back as euros
+std::vector<double> RunSums(sqlite3* db, sqlite3_stmt* st, int n, unsigned centsMask) {
+    std::vector<double> v(n, 0.0);
+    if (st && sqlite3_step(st) == SQLITE_ROW)
+        for (int i = 0; i < n; i++) { const double x = sqlite3_column_double(st, i); v[i] = (centsMask >> i & 1u) ? FromCents((long long)std::llround(x)) : x; }
+    sqlite3_finalize(st); (void)db;
+    return v;
+}
+}
+std::vector<double> SqliteConn::sumShares(int userId, int apartmentId, const std::string& fromDate, const std::string& toDate, bool onlyOpen) {
+    std::string sql = std::string("SELECT TOTAL(sc), TOTAL(MIN(paidc, sc)), TOTAL(sc - MIN(paidc, sc)) FROM (SELECT CAST(ROUND(q.amount*100) AS INTEGER) AS sc, q.paidc FROM (") + kJointShareSql +
+        "WHERE (?1 <= 0 OR s.user_id = ?1) AND (?2 <= 0 OR s.apartment_id = ?2) AND s.included = 1 AND (?3 = '' OR o.op_date >= ?3) AND (?4 = '' OR o.op_date <= ?4) "
+        "AND (?5 = 0 OR (CAST(ROUND(s.amount*100) AS INTEGER) - paidc) > 0 OR costowc > 0)) q)";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    sqlite3_bind_int(st, 1, userId); sqlite3_bind_int(st, 2, apartmentId); BindText(st, 3, fromDate); BindText(st, 4, toDate); sqlite3_bind_int(st, 5, onlyOpen ? 1 : 0);
+    return RunSums(db, st, 3, 7u);
+}
+std::vector<double> SqliteConn::sumShareRows(int opId, const std::vector<int>& userIds) {
+    if (opId <= 0 && userIds.empty()) return { 0, 0, 0 };
+    std::string sql = std::string("SELECT TOTAL(sc), TOTAL(MIN(paidc, sc)), TOTAL(sc - MIN(paidc, sc)) FROM (SELECT CAST(ROUND(q.amount*100) AS INTEGER) AS sc, q.paidc FROM (") +
+        kJointShareSql + ShareRowsWhere(opId, userIds) + ") q)";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    return RunSums(db, st, 3, 7u);
+}
+std::vector<double> SqliteConn::sumPartnerJobs(int partnerId, const std::string& fromDate, const std::string& toDate, int kind, bool owedOnly, bool noDocOnly) {
+    std::string sql = std::string("SELECT TOTAL(") + C("c.amount_due") + "), TOTAL(" + C("c.amount_paid") + "), TOTAL(" + C("c.balance") + ") "
+        "FROM charges c LEFT JOIN partner_costs pc ON pc.charge_id = c.id "
+        "LEFT JOIN (SELECT CAST(json_extract(o.params_json,'$.cost_batch') AS INTEGER) AS cb, o.id AS opid FROM joint_ops o WHERE json_extract(o.params_json,'$.cost_batch') IS NOT NULL) jo ON jo.cb = c.batch_id "
+        "WHERE c.direction = 'out' AND (?1 = 0 OR COALESCE(pc.partner_id, -1) = ?1) AND (?2 = '' OR c.charge_date >= ?2) AND (?3 = '' OR c.charge_date <= ?3) "
+        "AND (?4 = 0 OR (?4 = 1 AND jo.opid IS NULL) OR (?4 = 2 AND jo.opid IS NOT NULL))" + std::string(owedOnly ? " AND c.balance > 0.005" : "") +
+        std::string(noDocOnly ? " AND EXISTS (SELECT 1 FROM allocations a JOIN payments m ON m.id = a.payment_id WHERE a.charge_id = c.id AND m.direction = 'out' AND NOT EXISTS (SELECT 1 FROM partner_docs d WHERE d.payment_id = m.id OR d.charge_id = c.id))" : "");
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    sqlite3_bind_int(st, 1, partnerId); BindText(st, 2, fromDate); BindText(st, 3, toDate); sqlite3_bind_int(st, 4, kind);
+    return RunSums(db, st, 3, 7u);
+}
+namespace {
+const char* kSameCostLines = " c.batch_id IS NOT NULL AND x.batch_id = c.batch_id AND x.direction = 'out' AND x.service_id = c.service_id AND x.user_id IS c.user_id ";
+std::string CostOf(const char* col) { return std::string("(SELECT COALESCE(SUM(CAST(ROUND(x.") + col + "*100) AS INTEGER)), 0) FROM charges x WHERE" + kSameCostLines + ")"; }
+}
+std::vector<double> SqliteConn::sumEntityClients(const std::vector<int>& serviceIds, const std::string& fromDate, const std::string& toDate) {
+    if (serviceIds.empty()) return { 0, 0, 0, 0, 0, 0 };
+    std::string sql = std::string("SELECT COUNT(*), TOTAL(") + C("c.amount_due") + "), TOTAL(" + C("c.amount_paid") + "), TOTAL(CASE WHEN c.balance > 0.005 THEN " + C("c.balance") + " ELSE 0 END), "
+        "TOTAL(" + CostOf("amount_due") + "), TOTAL(" + C("c.amount_due") + " - " + CostOf("amount_due") + ") "
+        "FROM charges c WHERE c.direction = 'in' AND NOT " + kIsJointCharge + " AND c.service_id IN (" + IdListSql(serviceIds) + ") "
+        "AND (?1 = '' OR c.charge_date >= ?1) AND (?2 = '' OR c.charge_date <= ?2)";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    BindText(st, 1, fromDate); BindText(st, 2, toDate);
+    return RunSums(db, st, 6, 0x3Eu);
+}
+std::vector<double> SqliteConn::sumClientCharges(int userId, const std::string& fromDate, const std::string& toDate, const std::vector<int>& serviceIds) {
+    std::string sql = std::string("SELECT TOTAL(") + C("c.amount_due") + "), TOTAL(" + C("c.amount_paid") + "), TOTAL(" + C("c.balance") + "), TOTAL(" + CostOf("amount_due") + "), TOTAL(" +
+        CostOf("amount_paid") + "), TOTAL(" + C("c.amount_due") + " - " + CostOf("amount_due") + ") FROM charges c WHERE (?1 = 0 OR c.user_id = ?1) AND c.direction = 'in' AND NOT " + kIsJointCharge +
+        (serviceIds.empty() ? std::string() : " AND c.service_id IN (" + IdListSql(serviceIds) + ")") + " AND (?2 = '' OR c.charge_date >= ?2) AND (?3 = '' OR c.charge_date <= ?3)";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    sqlite3_bind_int(st, 1, userId); BindText(st, 2, fromDate); BindText(st, 3, toDate);
+    return RunSums(db, st, 6, 0x3Fu);
+}
+std::vector<double> SqliteConn::sumStoreItems(const std::string& query, bool lowOnly, bool deleted) {
+    std::string sql = std::string("SELECT TOTAL((SELECT SUM(qty) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'in')), "
+        "TOTAL((SELECT SUM(qty) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'use')), TOTAL(") + kStoreStockSql + "), "
+        "TOTAL((SELECT SUM(CAST(ROUND(total*100) AS INTEGER)) FROM store_moves m WHERE m.item_id = i.id AND m.kind = 'in')) "
+        "FROM store_items i" + kStoreWhere + (lowOnly ? " AND " + StoreLowSql() : std::string());
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    BindText(st, 1, query); sqlite3_bind_int(st, 4, deleted ? 0 : 1);
+    return RunSums(db, st, 4, 8u);
+}
+std::vector<double> SqliteConn::sumPartnerRows(const std::string& text) {
+    const std::string owed = "CAST(TOTAL(CASE WHEN c.balance > 0.005 THEN CAST(ROUND(c.balance*100) AS INTEGER) END) AS INTEGER)";
+    std::string sql = std::string("SELECT TOTAL(jobs), TOTAL(owedc) FROM ("
+        "SELECT p.name AS pname, COALESCE(p.trade,'') AS ptrade, COALESCE(p.phone,'') AS pphone, COALESCE(p.email,'') AS pemail, COALESCE(p.notes,'') AS pnotes, COUNT(c.id) AS jobs, ") + owed + " AS owedc "
+        "FROM partners p LEFT JOIN partner_costs pc ON pc.partner_id = p.id LEFT JOIN charges c ON c.id = pc.charge_id "
+        "WHERE " + NotHiddenSql("partner", "p.id") + " GROUP BY p.id "
+        "UNION ALL "
+        "SELECT '#-1 Χωρίς συνεργάτη', 'πληρωμές χωρίς καταχωρημένο συνεργάτη', '', '', '', COUNT(*), " + owed + " "
+        "FROM charges c LEFT JOIN partner_costs pc ON pc.charge_id = c.id WHERE c.direction = 'out' AND pc.charge_id IS NULL HAVING COUNT(*) > 0"
+        ") WHERE (?1 = '' OR instr(fold(pname || ' ' || ptrade || ' ' || pphone || ' ' || pemail || ' ' || pnotes), fold(?1)) > 0)";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    BindText(st, 1, text);
+    return RunSums(db, st, 2, 2u);
+}
+std::vector<double> SqliteConn::sumPackages(const std::string& text) {
+    std::string sql = std::string("SELECT TOTAL(n), TOTAL(tc), TOTAL(cc) FROM (SELECT COUNT(s.id) AS n, COALESCE(SUM(CAST(ROUND(s.suggested_price*100) AS INTEGER)), 0) AS tc, "
+        "COALESCE(SUM(CAST(ROUND(sc.cost*100) AS INTEGER)), 0) AS cc") + kPkgFrom + ")";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    BindText(st, 1, text);
+    return RunSums(db, st, 3, 6u);
+}
+std::vector<double> SqliteConn::sumAptResidents(int buildingId, bool previous, const std::string& text) {
+    std::string sql = std::string("SELECT TOTAL(") + kOwedInBuildingSql + ")" + AptResidentsFrom(previous) + kAptResidentsText;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
+    sqlite3_bind_int(st, 1, buildingId); BindText(st, 2, text);
+    return RunSums(db, st, 1, 1u);
 }

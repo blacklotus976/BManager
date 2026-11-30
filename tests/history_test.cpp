@@ -68,15 +68,16 @@ int main() {
         int a3 = db.addApartment(bid, "Γ3");
         CHECK(db.removeApartment(a3));                       // an apartment with no payments can go
 
-        // a receipted payment's apartment is frozen
+        // v40: a charge paid in full got its receipt by itself (a second one is refused); receipted charges are not
+        // locked, so a wrong apartment can still be corrected, and re-deriving the history moves it too
         Receipt r; r.user_id = u1;
-        int rid = db.issueReceipt(r, {pOld});
+        int rid = db.getReceiptIdForPayment(pOld);
         CHECK(rid > 0);
+        CHECK(db.issueReceipt(r, {pOld}) == -1); db.takeLastError();
         Payment e = db.getPaymentById(pOld); e.apartment_id = a2;
-        CHECK(!db.editPayment(pOld, e)); db.takeLastError();
-        // re-deriving u1's history leaves the receipted payment alone instead of failing
+        CHECK(db.editPayment(pOld, e) && db.getPaymentById(pOld).apartment_id == a2);
         CHECK(db.setResidencyHistory(u1, {{-1, u1, a2, "2026-01-01", ""}}));
-        CHECK(db.getPaymentById(pOld).apartment_id == a1);
+        CHECK(db.getPaymentById(pOld).apartment_id == a2);
 
         // dates outside every stay: before the first stay -> the first stay's apartment; in a gap or after the
         // last stay ended -> no apartment (never the one the client lives in today)

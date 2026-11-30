@@ -269,6 +269,7 @@ public:
                                  const std::vector<std::string>& letters,
                                  int offset, int limit, const SortSpec& sort = {}, int kinds = 7, const ColFilters* cf = nullptr) override;
     int addMonthlyBill(int buildingId, const std::string& ym, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) override;
+    int buildingClientId(int buildingId) override;
     std::vector<MonthlyBill> getMonthlyBills(int buildingId, const std::string& ym, bool openOnly = false) override;
     std::vector<BillReason> getBillReasons(int billId) override;
     std::vector<BillShare> getBillShares(int billId) override;
@@ -323,6 +324,20 @@ public:
                                        const std::string& status, const std::string& direction,
                                        int offset, int limit, const SortSpec& sort = {},
                                        bool missingReceiptOnly = false, int joint = 0) override;
+    std::vector<double> sumShares(int userId, int apartmentId, const std::string& fromDate, const std::string& toDate, bool onlyOpen) override;   // share, paid, owed
+    std::vector<double> sumShareRows(int opId, const std::vector<int>& userIds) override;                                                       // share, paid, owed
+    std::vector<double> sumPartnerJobs(int partnerId, const std::string& fromDate, const std::string& toDate, int kind, bool owedOnly, bool noDocOnly) override;  // amount, paid, balance
+    std::vector<double> sumEntityClients(const std::vector<int>& serviceIds, const std::string& fromDate, const std::string& toDate) override;   // charges, due, paid, owed, cost, profit
+    std::vector<double> sumClientCharges(int userId, const std::string& fromDate, const std::string& toDate, const std::vector<int>& serviceIds) override;  // due, paid, owed, cost, cost paid, profit
+    std::vector<double> sumStoreItems(const std::string& query, bool lowOnly, bool deleted) override;                                          // bought, used, stock, spent
+    std::vector<double> sumPartnerRows(const std::string& text) override;                                                                     // jobs, owed
+    std::vector<double> sumPackages(const std::string& text) override;                                                                        // services, total, cost
+    std::vector<double> sumAptResidents(int buildingId, bool previous, const std::string& text) override;                                     // owed
+
+    std::pair<double, double> sumPayments(const std::string& startDate, const std::string& endDate,
+                               int userId, int serviceId,
+                               const std::string& status, const std::string& direction,
+                               bool missingReceiptOnly, int joint) override;
     int countPayments(const std::string& startDate, const std::string& endDate,
                        int userId, int serviceId,
                        const std::string& status, const std::string& direction,
@@ -381,8 +396,11 @@ public:
     int pickerServicesCount(const std::string& nameSearch) override;
     int saveStoreItem(const StoreItem& item) override;
     StoreItem getStoreItem(int id) override;
-    std::vector<StoreItem> pageStoreItems(const std::string& query, int offset, int limit) override;
-    int countStoreItems(const std::string& query) override;
+    std::vector<StoreItem> pageStoreItems(const std::string& query, int offset, int limit, bool lowOnly = false, bool deleted = false) override;
+    int countStoreItems(const std::string& query, bool lowOnly = false, bool deleted = false) override;
+    bool removeStoreItem(int id) override;
+    bool restoreStoreItem(int id) override;
+    std::vector<StoreLink> storeItemLinks(int itemId, bool services) override;
     int addStorePurchase(int itemId, double qty, double unitCost, double total, int partnerId, const std::string& date,
                          const std::string& notes, bool paidNow, const std::string& method,
                          const std::string& docType, const std::string& docNo, const std::string& docDate) override;
