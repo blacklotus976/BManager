@@ -9723,6 +9723,49 @@ std::vector<DataConn::Settlement> SqliteConn::getSettlements(int partnerId) {
     return out;
 }
 
+std::map<int, std::pair<int, int>> SqliteConn::settleOpenCounts() {
+    std::map<int, std::pair<int, int>> out;
+    sqlite3_stmt* st = nullptr;
+    // «ready» = the same rule as settleRows' fullyPaid: not future, nothing left to pay, something was charged
+    sqlite3_prepare_v2(db, "SELECT t.partner_id, "
+                           "SUM(CASE WHEN c.status != 'future' AND CAST(ROUND(c.balance*100) AS INTEGER) <= 0 AND CAST(ROUND(c.amount_due*100) AS INTEGER) > 0 THEN 1 ELSE 0 END), "
+                           "SUM(CASE WHEN c.status != 'future' AND CAST(ROUND(c.balance*100) AS INTEGER) <= 0 AND CAST(ROUND(c.amount_due*100) AS INTEGER) > 0 THEN 0 ELSE 1 END) "
+                           "FROM settle_terms t JOIN charges c ON c.id = t.charge_id "
+                           "WHERE NOT EXISTS (SELECT 1 FROM settlement_lines l WHERE l.charge_id = t.charge_id) GROUP BY t.partner_id", -1, &st, nullptr);
+    while (sqlite3_step(st) == SQLITE_ROW) out[sqlite3_column_int(st, 0)] = { sqlite3_column_int(st, 1), sqlite3_column_int(st, 2) };
+    sqlite3_finalize(st);
+    return out;
+}
+
+DataConn::SettleTotals SqliteConn::settleTotals(const std::string& fromDate, const std::string& toDate) {
+    SettleTotals t;
+    sqlite3_stmt* st = nullptr;
+    auto C = [](const char* col) { return std::string("COALESCE(SUM(CAST(ROUND(l.") + col + "*100) AS INTEGER)),0)"; };
+    std::string sql = "SELECT COUNT(l.id), " + C("gross") + "," + C("vat") + "," + C("partner_vat") + "," + C("partner_share") + "," +
+                      C("payable") + "," + C("our_profit") + "," + C("ded_before_vat") + "+" + C("ded_before_split") + "+" + C("ded_after_split") + " FROM settlement_lines l JOIN settlements se ON se.id = l.settlement_id "
+                      "WHERE (?1 = '' OR se.settle_date >= ?1) AND (?2 = '' OR se.settle_date <= ?2)";
+    sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr);
+    sqlite3_bind_text(st, 1, fromDate.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_text(st, 2, toDate.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        t.settled = sqlite3_column_int(st, 0);
+        t.gross = FromCents(sqlite3_column_int64(st, 1)); t.vat = FromCents(sqlite3_column_int64(st, 2));
+        t.partnerVat = FromCents(sqlite3_column_int64(st, 3)); t.partnerShare = FromCents(sqlite3_column_int64(st, 4));
+        t.payable = FromCents(sqlite3_column_int64(st, 5)); t.profit = FromCents(sqlite3_column_int64(st, 6));
+        t.vatToState = FromCents(sqlite3_column_int64(st, 2) - sqlite3_column_int64(st, 3));
+        t.deductions = FromCents(sqlite3_column_int64(st, 7));
+    }
+    sqlite3_finalize(st);
+    sqlite3_prepare_v2(db, "SELECT COUNT(c.id), COALESCE(SUM(CAST(ROUND(c.amount_due*100) AS INTEGER)),0), COALESCE(SUM(CAST(ROUND(c.amount_paid*100) AS INTEGER)),0) "
+                           "FROM settle_terms s JOIN charges c ON c.id = s.charge_id "
+                           "WHERE NOT EXISTS (SELECT 1 FROM settlement_lines l WHERE l.charge_id = s.charge_id)", -1, &st, nullptr);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        t.waiting = sqlite3_column_int(st, 0);
+        t.waitingGross = FromCents(sqlite3_column_int64(st, 1)); t.waitingPaid = FromCents(sqlite3_column_int64(st, 2));
+    }
+    sqlite3_finalize(st);
+    return t;
+}
+
 bool SqliteConn::closeSettlement(int id) {
     sqlite3_stmt* st = nullptr;
     sqlite3_prepare_v2(db, "UPDATE settlements SET status = 'closed', closed_at = datetime('now') WHERE id = ?", -1, &st, nullptr);

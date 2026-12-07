@@ -140,6 +140,8 @@ SettleTerms getSettleTerms(int chargeId) override { if (fallback_) return fallba
 std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) override { if (fallback_) return fallback_->settleRows(partnerId, includeSettled); notPorted("settleRows"); return {}; }
 int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override { if (fallback_) return fallback_->applySettlement(partnerId, chargeIds, settleDate, cutoffRule, notes); notPorted("applySettlement"); return {}; }
 std::vector<Settlement> getSettlements(int partnerId) override { if (fallback_) return fallback_->getSettlements(partnerId); notPorted("getSettlements"); return {}; }
+std::map<int, std::pair<int, int>> settleOpenCounts() override { if (fallback_) return fallback_->settleOpenCounts(); notPorted("settleOpenCounts"); return {}; }
+SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) override { if (fallback_) return fallback_->settleTotals(fromDate, toDate); notPorted("settleTotals"); return {}; }
 bool closeSettlement(int id) override { if (fallback_) return fallback_->closeSettlement(id); notPorted("closeSettlement"); return {}; }
 std::vector<DeletionRow> pageDeletions(const std::string& text, const SortSpec& sort, int offset, int limit) override { if (fallback_) return fallback_->pageDeletions(text, sort, offset, limit); notPorted("pageDeletions"); return {}; }
 int countDeletions(const std::string& text) override { if (fallback_) return fallback_->countDeletions(text); notPorted("countDeletions"); return {}; }

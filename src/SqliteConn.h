@@ -189,6 +189,8 @@ public:
     std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) override;
     int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override;
     std::vector<Settlement> getSettlements(int partnerId) override;
+    SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) override;
+    std::map<int, std::pair<int, int>> settleOpenCounts() override;
     bool closeSettlement(int id) override;
     std::vector<DeletionRow> pageDeletions(const std::string& text, const SortSpec& sort, int offset, int limit) override;
     int countDeletions(const std::string& text) override;

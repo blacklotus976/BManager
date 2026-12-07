@@ -149,7 +149,12 @@ void SetTextScale(float s) {
     if (!haveBase) { base = ImGui::GetStyle(); haveBase = true; }
     g_textScale = std::clamp(std::round(s * 20.0f) / 20.0f, kTextScaleMin, kTextScaleMax);
     ImGuiStyle& st = ImGui::GetStyle();
-    st = base; st.ScaleAllSizes(g_textScale); st.FontScaleMain = g_textScale;
+    st = base; st.ScaleAllSizes(g_textScale); 
+#if IMGUI_VERSION_NUM >= 19200
+    st.FontScaleMain = g_textScale;
+#else
+    ImGui::GetIO().FontGlobalScale = g_textScale;   // ImGui 1.91: no style font scale
+#endif
 }
 void TextScaleKeys() {
     const ImGuiIO& io = ImGui::GetIO();

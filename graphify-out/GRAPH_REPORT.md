@@ -1,79 +1,77 @@
-# Graph Report - BManager  (2026-11-27)
+# Graph Report - PropertyManager  (2026-12-07)
 
 ## Corpus Check
-- 72 files · ~294,332 words
+- 145 files · ~362,736 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 9 file(s) not represented in the graph (top: .bat 3, (none) 2, .zip 2)
+- Unclassified: 10 file(s) not represented in the graph (top: (none) 3, .bat 3, .zip 2)
 
 ## Summary
-- 3175 nodes · 8440 edges · 181 communities (161 shown, 20 thin omitted)
-- Extraction: 86% EXTRACTED · 14% INFERRED · 0% AMBIGUOUS · INFERRED: 1159 edges (avg confidence: 0.85)
+- 4752 nodes · 11947 edges · 240 communities (198 shown, 42 thin omitted)
+- Extraction: 76% EXTRACTED · 24% INFERRED · 0% AMBIGUOUS · INFERRED: 2884 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f4ac0158`
+- Built from commit: `1eab43e3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - DataConn
 - string
-- App.cpp
-- Style
-- FromCents
-- find
+- PrefsLoad
+- ToCents
+- vector
+- ListView.cpp
 - SqliteConn
-- CellText
-- .executeQuery
+- ListView
+- main
 - UiTest.cpp
 - XlsxWriter.h
 - ToCents
 - main
 - Money.h
-- SqARow
 - MonthlyBill
-- ListExportCtx
+- BManagerDb
 - Payment
-- JointChargeState
+- Task
 - impl_
 - MonthPerson
-- DrawHistoryScreen
+- IActionResult
 - SqliteConn.cpp
 - QualityRow
 - string
 - Contract
-- Pager
+- Tx.Run
 - MonthFund
 - PaymentFilter
-- Axes
+- Dtos.cs
 - main.cpp
-- CubeCell
+- SqliteConn.cpp
 - Resident
 - PartnerJob
 - FundMove
 - User
 - ImVec2
-- Face
+- CellText
 - MediaViewer.cpp
 - BuildingPartner
 - ReceiptQuery
 - ResidentQualityRow
 - Receipt
-- Page
+- ResidentsService
 - BManager — Architecture Review & Roadmap
-- JointShare
-- ListModel
-- NavIcon
-- SqResults
+- JointOp
+- UserDto
+- Scenario
+- AppCore.cpp
 - Partner
 - Residency
 - StoreMove
 - Offer
-- DrawBuildingPartnersTab
 - Sha256
-- UserColId
-- DatePicker.cpp
-- Cached
+- AuthService
+- ListModel
+- CubeKey
 - AppState
 - ManageScore
 - MoneyPayment
@@ -81,73 +79,69 @@
 - ClientChargeRow
 - CubeHit
 - JointServiceSummary
-- AptAgg
+- ListView::Table
 - StoreItem
 - 1. Showing an edited payment (crucial)
 - PartnerDoc
 - Attachment
 - Seed.cpp
 - ImageView
-- BuildingFund
-- FundAction
-- ProfileState
+- HttpConn
+- DrawSearchScreen
 - BuildingPartnerLine
 - FundActionRow
 - MoneyTotals
-- ModeState
-- RowScreenRect
+- Clients.cpp
 - BManager — Roadmap / TODO
 - PaymentPlan
 - ProfitRow
-- SqContext
-- SqMRow
-- cstdlib
+- SettleRow
+- Rf.h
 - EntityClientRow
 - HomeFigures
 - ManagedRow
-- PackageRow
-- StatTile
-- BuildingAgg
-- VideoView
+- MasterService
+- DrawPager
+- Buildings.cpp
+- SqARow
 - Κοινόχρηστα — joint charges
-- PendingConfirm
-- CubeKey
+- History.cpp
+- CubeCell
 - ExpenseShortcut
 - PartnerStat
-- RunApp
-- QcPages
+- DrawPaymentDialog
+- HttpConn.cpp
 - ServiceItem
 - DeletionRow
 - ResidentOwing
 - Service
-- Blob
-- QualityView
+- Face
+- ReceiptsService
 - seed_demo.cpp
-- .Heat
+- .call
 - MoneyQuery
-- CubeProf
-- EntityState
-- GraphNode
-- TableGeo
+- BuildingAgg
+- ProfileState
+- BManager.Api.Contracts
+- PRow
 - Promotions, offers and contracts — design (not implemented yet)
-- UserColDef
 - BillSuggestion
 - CashNow
-- ColFilters
+- AuditRow
 - DebtRow
 - FundTotals
 - IncomeSplit
 - PackageBuyer
 - PayGroup
 - StoreMonth
-- ColGroup
-- OpenOwingRow
-- ReceiptForm
+- GraphNode
+- ScenarioMoney
+- Page
 - BManager — PropertyManager
 - ClientOwing
 - Note
-- UsageState
-- vector
+- SqResults
+- ContractInstallment
 - Installments (Πληρωμή σε δόσεις)
 - BillReason
 - ClientMix
@@ -155,136 +149,178 @@
 - ContractOwing
 - MethodTotal
 - ShareTotals
-- HoveredRowLinks
-- StaySeg
-- main
+- ServerLink.cpp
+- NavIcon
+- DrawCube
 - PayOrder
-- BillWin
-- NavItem
-- SheetState
-- JointRow
-- ListMeasure
+- AuthService.cs
+- UserRow
+- ChargeRow
+- JointChargeState
+- ScenarioServices
 - UI tests (PM_uitest)
 - run.sh
 - build_linux.sh
-- StoreLink
-- main
-- SqliteConn::SqliteConn
-- ListTableFrame
-- Sheet
+- XlsxWriter.h
+- DrawJointChargeDialog
+- Residency
+- SqlBinds
+- Story.cpp
 - JointLine
-- Zip
-- BuildBlobs
-- ListTableInfo
-- OfferDiscount
-- JointDraft
-- Cell
-- ReceiptLine
-- Has
-- Plan
-- Has
-- TextBuf
+- GridState
+- UserColId
+- ReceiptRow
+- Settings.cpp
+- JointShare
+- MoneyDto
+- PaymentSearchBody
+- CurrentDateString
+- Search.cpp
+- Axes
+- Settlement
+- Nav.cpp
+- Pager
+- FundAction
+- SqContext
+- MoneyRow
+- MRow
+- gen_httpconn_stubs.py
+- SettleTotals
+- SqMRow
+- DrawSubject
+- SqlFunctionsInterceptor
+- QcPages
+- SqlFunctions.cs
+- json
+- ToJson
+- SettleNumbers
+- ModeState
+- SqARow
+- Subject
+- ReceiptLineRow
+- Blob
+- How the database works
+- Account
+- CubeProf
+- TableGeo
+- ColGroup
+- EntityState
+- BManager.Api.csproj
+- DontCrashMiddleware
+- PaidRow
+- JointService
+- UserColDef
+- OpenOwingRow
+- BuildingFund
+- EditState
+- DueInfo
+- LineSrc
+- UsageState
+- Action
+- Allocation
+- NavItem
+- SheetState
+- ListNumKind
+- StoryCat
+- Resolved
+- Equal
 
 ## God Nodes (most connected - your core abstractions)
-1. `SqliteConn` - 368 edges
-2. `DataConn` - 344 edges
-3. `FromCents()` - 134 edges
-4. `ToCents()` - 130 edges
-5. `Eur()` - 121 edges
-6. `CellText()` - 113 edges
-7. `ColText()` - 83 edges
-8. `main()` - 80 edges
-9. `RunApp()` - 71 edges
-10. `Payment` - 64 edges
+1. `SqliteConn` - 399 edges
+2. `DataConn` - 365 edges
+3. `ImVec2` - 153 edges
+4. `FromCents()` - 142 edges
+5. `ToCents()` - 139 edges
+6. `Eur()` - 127 edges
+7. `CellText()` - 119 edges
+8. `HttpConn` - 115 edges
+9. `main()` - 96 edges
+10. `ColText()` - 87 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Cost / risk` --references--> `ListModel`  [INFERRED]
-  docs/SCAN_2026-11-25.md → src/ui/App.cpp
-- `1. Bugs (confirmed)` --references--> `DrawReceiptForm()`  [INFERRED]
-  docs/SCAN_2026-11-25.md → src/ui/App.cpp
-- `1. Bugs (confirmed)` --references--> `DrawPartnerDialogs()`  [INFERRED]
-  docs/SCAN_2026-11-25.md → src/ui/App.cpp
-- `10. Money handling (implemented)` --references--> `FromCents()`  [INFERRED]
-  docs/ARCHITECTURE_REVIEW.md → src/Money.h
-- `10. Money handling (implemented)` --references--> `RoundMoney()`  [INFERRED]
-  docs/ARCHITECTURE_REVIEW.md → src/Money.h
+- `Εκκαθάριση με συνεργάτη (partner settlement)` --references--> `ComputeSettle()`  [INFERRED]
+  README.md → src/Settle.h
+- `Parity test (backend must answer exactly like SqliteConn)` --references--> `SqliteConn`  [INFERRED]
+  backend/README.md → src/SqliteConn.h
+- `Porting the next area` --references--> `SqliteConn`  [INFERRED]
+  backend/README.md → src/SqliteConn.h
+- `Using it from the app` --references--> `SqliteConn`  [INFERRED]
+  backend/README.md → src/SqliteConn.h
+- `Files` --references--> `RunApp()`  [INFERRED]
+  docs/UI_STRUCTURE.md → src/ui/App.cpp
 
 ## Import Cycles
 - None detected.
 
-## Communities (181 total, 20 thin omitted)
+## Communities (240 total, 42 thin omitted)
 
 ### Community 1 - "string"
-Cohesion: 0.05
-Nodes (29): SortSpec, AddMonthsClamped(), AptResidentsFrom(), BindText(), BuildPaymentPageWhere(), BuildUserPageWhere(), C(), CanonSvcSql() (+21 more)
+Cohesion: 0.06
+Nodes (24): SortSpec, AddMonthsClamped(), AptResidentsFrom(), BindText(), BuildPaymentPageWhere(), C(), CostOf(), SqliteConn::getAllNotes() (+16 more)
 
-### Community 2 - "App.cpp"
-Cohesion: 0.03
-Nodes (154): AddMoney4(), AddPeriodIso(), AllDigits(), ApartmentName(), ApartmentOnDate(), AptDateLabel(), AptDisplay(), AptOwing (+146 more)
+### Community 2 - "PrefsLoad"
+Cohesion: 0.19
+Nodes (18): PrefJoin(), PrefOrderApply(), PrefsLoad(), PrefSortParse(), PrefSortStr(), PrefSplit(), PrefsSaveIfChanged(), PrefsSerialize() (+10 more)
 
-### Community 3 - "Style"
+### Community 3 - "ToCents"
 Cohesion: 0.15
 Nodes (13): Style, Date, Header, Int, Money, Muted, Number, SumInt (+5 more)
 
-### Community 4 - "FromCents"
+### Community 4 - "vector"
 Cohesion: 0.06
-Nodes (18): FromCents(), RoundMoney(), ColText(), SqliteConn::contractOwings(), SqliteConn::getOffers(), SqliteConn::issueDueReceipts(), SqliteConn::residentOwingsByMonth(), MoneyWhere() (+10 more)
+Nodes (16): FromCents(), RoundMoney(), CanonSvcSql(), ColText(), SqliteConn::contractOwings(), SqliteConn::issueDueReceipts(), SqliteConn::residentOwingsByMonth(), ReadBuildingPartner() (+8 more)
 
-### Community 5 - "find"
-Cohesion: 0.08
-Nodes (31): BeginTableHooked(), ColApply(), ColKey(), ColLine(), ColRemember(), DirectionBadge(), DrawPaymentsTable(), EndTableHooked() (+23 more)
+### Community 5 - "ListView.cpp"
+Cohesion: 0.09
+Nodes (35): CmpShown(), ColApply(), ColFilterPopup(), ColKey(), ColLine(), ColLoad(), ColRemember(), ColSaveIfChanged() (+27 more)
 
 ### Community 6 - "SqliteConn"
-Cohesion: 0.04
-Nodes (21): SqliteConn::ensureFeeService(), SqliteConn::getMasterServiceSummaries(), QueryMoney(), SqliteConn, auditActor_, auditReason_, bgDb_, bgMessage_ (+13 more)
+Cohesion: 0.03
+Nodes (33): BManager backend (.NET 9, EF Core, SQLite), Parity test (backend must answer exactly like SqliteConn), Porting the next area, Run it, Security checklist (do not skip), Using it from the app, SqliteConn::getMasterServices(), SqliteConn::getMasterServiceSummaries() (+25 more)
 
-### Community 7 - "CellText"
-Cohesion: 0.13
-Nodes (79): FoldGreek(), active, BuildingClientId(), CellText(), ChargeLabel(), Cmp3(), CmpText(), DateGr() (+71 more)
+### Community 7 - "ListView"
+Cohesion: 0.05
+Nodes (34): Easier to read (2026-11-30), The list module: `ListView`, The screens' code (src/ui) — how it is laid out, ListNumCol, col, kind, row, ListView (+26 more)
 
-### Community 8 - ".executeQuery"
-Cohesion: 0.11
-Nodes (6): localtime_s(), ArchiveDeletion(), SqliteConn::writeAuditAnchor(), PayDate(), TableRowsJson(), TrimR()
+### Community 8 - "main"
+Cohesion: 0.10
+Nodes (7): 1. Bugs (confirmed), localtime_s(), ArchiveDeletion(), SqliteConn::writeAuditAnchor(), PayDate(), TableRowsJson(), TrimR()
 
 ### Community 9 - "UiTest.cpp"
 Cohesion: 0.06
-Nodes (51): OnFilesDropped(), Active(), AfterRender(), BeforeWindow(), Button(), Centre(), Chord(), Click() (+43 more)
+Nodes (53): OnFilesDropped(), Active(), AfterRender(), BeforeWindow(), Button(), Centre(), Chord(), Click() (+45 more)
 
 ### Community 10 - "XlsxWriter.h"
-Cohesion: 0.37
-Nodes (10): Col(), Crc(), Esc(), ParseShown(), SheetName(), SheetXml(), T(), Utf8Len() (+2 more)
+Cohesion: 0.15
+Nodes (23): Cell, isNum, num, style, text, Col(), Crc(), Esc() (+15 more)
 
 ### Community 11 - "ToCents"
-Cohesion: 0.10
-Nodes (52): 10. Money handling (implemented), FormatMoney(), MoneySub(), ToCents(), BillData(), BuildBuildings(), BuildingPartnerCombo(), ClientVerdict() (+44 more)
+Cohesion: 0.07
+Nodes (83): MoneySub(), ToCents(), Eur(), LinkCell(), MoneyCell(), Cmp3(), CmpText(), ListNum() (+75 more)
 
 ### Community 12 - "main"
 Cohesion: 0.08
-Nodes (19): BuildingToJson(), SqliteConn::getBuildings(), ReadReceipt(), ReceiptKindSql(), ReceiptWhere(), main(), one(), main() (+11 more)
+Nodes (22): BindApartment(), MapUserRow(), UserOrderBy(), userToJson(), main(), one(), raw(), main() (+14 more)
 
 ### Community 13 - "Money.h"
-Cohesion: 0.15
-Nodes (6): raw(), lastId(), main(), pay(), main(), Ago()
-
-### Community 14 - "SqARow"
-Cohesion: 0.18
-Nodes (9): SqARow, a, b, current, moves, SqBRow, apts, b (+1 more)
+Cohesion: 0.10
+Nodes (14): lastId(), main(), pay(), main(), main(), Q1(), Ago(), Cents() (+6 more)
 
 ### Community 15 - "MonthlyBill"
-Cohesion: 0.07
-Nodes (31): BillShare, amount, apartment, apartment_id, balance, charges, name, paid (+23 more)
+Cohesion: 0.06
+Nodes (32): BillShare, amount, apartment, apartment_id, balance, charges, name, paid (+24 more)
 
-### Community 16 - "ListExportCtx"
-Cohesion: 0.17
-Nodes (12): ListExportCtx, cf, defs, distinct, enabled, frame, headerClick, listId (+4 more)
+### Community 16 - "BManagerDb"
+Cohesion: 0.02
+Nodes (106): BManagerDb, Allocations, Apartments, Buildings, FundMoves, JointOps, ManagedBuildings, MasterServiceComponents (+98 more)
 
 ### Community 17 - "Payment"
-Cohesion: 0.07
-Nodes (29): Payment, amount_due, amount_paid, apartment_id, balance, batch_id, contract_id, created_at (+21 more)
+Cohesion: 0.06
+Nodes (35): ReceiptLine, amount, charge, HttpConn::getAllPayments(), HttpConn::getFuturePayments(), PaymentFrom(), Payment, amount_due (+27 more)
 
-### Community 18 - "JointChargeState"
-Cohesion: 0.07
-Nodes (28): JointChargeState, buildingId, compCost, compPaid, compPaidManual, compPartner, comps, confirming (+20 more)
+### Community 18 - "Task"
+Cohesion: 0.05
+Nodes (31): PaymentDto, AmountDue, AmountPaid, ApartmentId, Balance, BatchId, ContractId, CreatedAt (+23 more)
 
 ### Community 19 - "impl_"
 Cohesion: 0.07
@@ -294,29 +330,29 @@ Nodes (21): impl_, clock, dec, duration, eof, fit, fmt, frame (+13 more)
 Cohesion: 0.07
 Nodes (27): MonthCell, apartment_id, charged, op, paid, person, MonthOp, date (+19 more)
 
-### Community 21 - "DrawHistoryScreen"
-Cohesion: 0.12
-Nodes (28): DateMinusDays(), DefaultFace(), DrawHistoryScreen(), DrawSheetBar(), EaseTo(), FromQ(), GoToFocusAcrossTime(), Iso() (+20 more)
+### Community 21 - "IActionResult"
+Cohesion: 0.08
+Nodes (10): DoneResult, ErrorResult, IdResult, LabelBody, AuthController, HealthController, BuildingsController, ResidentsController (+2 more)
 
 ### Community 22 - "SqliteConn.cpp"
-Cohesion: 0.06
-Nodes (27): Bind, d, s, text, BindAll(), BuildPayWhere(), SqliteConn::cashNow(), SqliteConn::getAllNotes() (+19 more)
+Cohesion: 0.03
+Nodes (47): AuditCanonical(), AuditGenesis(), Bind, d, s, text, BindAll(), BuildingToJson() (+39 more)
 
 ### Community 23 - "QualityRow"
 Cohesion: 0.08
 Nodes (24): QualityRow, chargesClient, chargesJoint, cost, daysClient, daysJoint, dueClient, dueJoint (+16 more)
 
 ### Community 24 - "string"
-Cohesion: 0.12
-Nodes (7): ColFilters, in, text, Allocation, amount, charge_id, payment_id
+Cohesion: 0.09
+Nodes (8): AuditCheck, entries, ok, problems, ColFilters, in, text, DataConn
 
 ### Community 25 - "Contract"
 Cohesion: 0.08
 Nodes (24): Contract, batch_id, cancelled, collected, cost, created_at, dates, end_date (+16 more)
 
-### Community 26 - "Pager"
-Cohesion: 0.18
-Nodes (6): Pager, autoFit, autoKey, offset, pageSize, total
+### Community 26 - "Tx.Run"
+Cohesion: 0.06
+Nodes (22): BuildingDto, Address, Afm, Area, CreatedAt, Id, PostalCode, ServiceDto (+14 more)
 
 ### Community 27 - "MonthFund"
 Cohesion: 0.09
@@ -326,15 +362,15 @@ Nodes (23): MonthFund, feeOwedEnd, feeOwedStart, feePriorPaidIn, fundEnd, fundSt
 Cohesion: 0.09
 Nodes (23): PaymentFilter, apartmentId, buildingText, clientText, direction, fromDate, joint, jointOpId (+15 more)
 
-### Community 29 - "Axes"
-Cohesion: 0.22
-Nodes (13): Axes, n, s, si, u, ui, AxisLabel(), BuildAxes() (+5 more)
+### Community 29 - "Dtos.cs"
+Cohesion: 0.03
+Nodes (53): ActAsBody, ActiveBody, AllocationDto, Amount, ChargeId, PaymentId, ApartmentDto, BuildingId (+45 more)
 
 ### Community 30 - "main.cpp"
-Cohesion: 0.26
-Nodes (15): ConfigPath(), DatabaseFileExists(), DirNextToExe(), IsAbsolutePath(), IsEmptyDb(), IsFruitsDb(), IsSmallDb(), main() (+7 more)
+Cohesion: 0.28
+Nodes (17): AppFolder(), ConfigPath(), DatabaseFileExists(), DirNextToExe(), IsAbsolutePath(), IsEmptyDb(), IsFruitsDb(), IsSmallDb() (+9 more)
 
-### Community 31 - "CubeCell"
+### Community 31 - "SqliteConn.cpp"
 Cohesion: 0.13
 Nodes (15): CubeCell, heat_money, heat_qty, money, qty, rank_money, rank_qty, service_id (+7 more)
 
@@ -355,16 +391,16 @@ Cohesion: 0.10
 Nodes (20): User, address, afm, apartment, apartment_id, area, building_id, client_building_id (+12 more)
 
 ### Community 36 - "ImVec2"
-Cohesion: 0.14
-Nodes (26): CellBox(), DepthAx(), DrawAxes(), DrawCube(), DrawFlight(), DrawHL(), DrawNavIcon(), DrawSliceFrames() (+18 more)
+Cohesion: 0.12
+Nodes (37): BeginCard(), ChargeLabel(), EndCard(), PayBadge(), LedgerJump(), DrawServiceFilterPicker(), DrawUserFilterPicker(), PickBuilding() (+29 more)
 
-### Community 37 - "Face"
-Cohesion: 0.10
-Nodes (21): Face, allM, allQ, C, colAx, csm, csq, depth (+13 more)
+### Community 37 - "CellText"
+Cohesion: 0.09
+Nodes (58): DrawMainWindow(), CellText(), DateGr(), DrawErrorBanner(), SetFrameDataVersion(), StatTile(), DrawMiniListN(), DrawNavBar() (+50 more)
 
 ### Community 38 - "MediaViewer.cpp"
-Cohesion: 0.13
-Nodes (5): Clock(), DrawZoomable(), OpenWithSystem(), RevealInFolder(), UploadRGBA()
+Cohesion: 0.14
+Nodes (6): Clock(), DrawZoomable(), OpenWithSystem(), RevealInFolder(), UploadRGBA(), DrawErrorLogWindow()
 
 ### Community 39 - "BuildingPartner"
 Cohesion: 0.10
@@ -379,32 +415,32 @@ Cohesion: 0.10
 Nodes (19): ResidentQualityRow, active, apartment, building, building_id, delayDen, delayNum, due (+11 more)
 
 ### Community 42 - "Receipt"
-Cohesion: 0.10
-Nodes (18): Receipt, bank_ref, building_id, created_at, id, issue_date, kind, method (+10 more)
+Cohesion: 0.07
+Nodes (23): Receipt, bank_ref, building_id, created_at, id, issue_date, kind, method (+15 more)
 
-### Community 43 - "Page"
-Cohesion: 0.10
-Nodes (21): Page, PAGE_APARTMENTS, PAGE_BUILDINGS, PAGE_CASH, PAGE_CLIENTS, PAGE_CONTRACTS, PAGE_DASHBOARD, PAGE_HISTORY (+13 more)
+### Community 43 - "ResidentsService"
+Cohesion: 0.05
+Nodes (37): ResidentDto, Apartment, ApartmentId, Building, BuildingId, CreatedAt, Email, EndDate (+29 more)
 
 ### Community 44 - "BManager — Architecture Review & Roadmap"
 Cohesion: 0.11
 Nodes (18): 11. The client's business (expresshomeservice.gr, crawled 2026-10-11), 12. Receipts (implemented, migration v4), 13. Extensibility: oil (litres) and future service types without schema churn, 14. State after the v7/v8 migrations (2026-10-11), 15. State after migrations v9–v10, 1. What the client actually needs, 2. What exists today (good parts), 3. Problems found (verified on a freshly seeded DB) (+10 more)
 
-### Community 45 - "JointShare"
+### Community 45 - "JointOp"
+Cohesion: 0.12
+Nodes (17): JointOp, batch_id, building_address, building_id, created_at, excluded, id, included (+9 more)
+
+### Community 46 - "UserDto"
 Cohesion: 0.05
-Nodes (39): JointOp, batch_id, building_address, building_id, created_at, excluded, id, included (+31 more)
+Nodes (33): AdvancedUserSearch, Criteria, IdQuery, TextResult, UserDto, Address, Afm, Apartment (+25 more)
 
-### Community 46 - "ListModel"
-Cohesion: 0.18
-Nodes (11): ListFilterKey(), ListModel, allCache, cache, distinct, filteredCache, g, lastFilter (+3 more)
+### Community 47 - "Scenario"
+Cohesion: 0.06
+Nodes (11): Compare(), Dump(), FindUser(), J(), Log, lines, main(), Mask() (+3 more)
 
-### Community 47 - "NavIcon"
-Cohesion: 0.11
-Nodes (19): NavIcon, IC_BOLT, IC_BOX, IC_BUILDING, IC_CHART, IC_COINS, IC_CONTRACT, IC_CUBE (+11 more)
-
-### Community 48 - "SqResults"
-Cohesion: 0.11
-Nodes (17): SqResults, apartments, buildings, mgmt, notes, offers, packages, partners (+9 more)
+### Community 48 - "AppCore.cpp"
+Cohesion: 0.09
+Nodes (41): AllDigits(), CurrentTimestampFolder(), CurrentTimestampString(), DiffAdd(), DirectionBadge(), DirectionColor(), DrawAttachmentsPanel(), DrawAttachmentViewer() (+33 more)
 
 ### Community 49 - "Partner"
 Cohesion: 0.11
@@ -419,44 +455,40 @@ Cohesion: 0.12
 Nodes (16): StoreMove, charge_id, client, date, id, item_id, kind, notes (+8 more)
 
 ### Community 52 - "Offer"
-Cohesion: 0.12
-Nodes (16): Offer, cancel_reason, created_at, given, id, kind, name, note (+8 more)
-
-### Community 53 - "DrawBuildingPartnersTab"
 Cohesion: 0.11
-Nodes (23): BpSetExtra(), ColFilterPopup(), DistinctFn, DrawBuildingPartnerCard(), DrawBuildingPartnerDialog(), DrawBuildingPartnerLines(), DrawBuildingPartnersTab(), DrawPartnerProfile() (+15 more)
+Nodes (17): Offer, cancel_reason, created_at, given, id, kind, name, note (+9 more)
 
 ### Community 54 - "Sha256"
-Cohesion: 0.19
-Nodes (7): Sha256, buf_, h_, len_, used_, Sha256Hex(), FileSha256()
-
-### Community 55 - "UserColId"
-Cohesion: 0.12
-Nodes (17): UserColId, UCOL_ADDR, UCOL_AFM, UCOL_APT, UCOL_AREA, UCOL_CODE, UCOL_COUNT, UCOL_CREATED (+9 more)
-
-### Community 56 - "DatePicker.cpp"
-Cohesion: 0.16
-Nodes (10): DatePickerState, hasSelection, navMonth, navYear, selDay, selMonth, selYear, DayOfWeekLocal() (+2 more)
-
-### Community 57 - "Cached"
 Cohesion: 0.14
-Nodes (13): 1. Bugs (confirmed), 2. Weird maths / data rules, 3. What slows the client down when logging his papers, 4. Splitting `ui/App.cpp` — design (not done), 5. Suggested order of fixes, BManager scan — 25.11.2026, Cost / risk, Rules that keep it safe (+5 more)
+Nodes (12): Sha256, buf_, h_, len_, used_, Sha256Hex(), FileSha256(), SqlAppActor() (+4 more)
+
+### Community 55 - "AuthService"
+Cohesion: 0.06
+Nodes (22): JwtOptions, Audience, ExpiryMinutes, Issuer, Secret, AccountDto, LoginResult, Accounts (+14 more)
+
+### Community 56 - "ListModel"
+Cohesion: 0.09
+Nodes (27): FoldGreek(), GridSort(), ListData, numbers, texts, totals, values, ListFilterKey() (+19 more)
+
+### Community 57 - "CubeKey"
+Cohesion: 0.13
+Nodes (13): 2. Weird maths / data rules, 3. What slows the client down when logging his papers, 4. Splitting `ui/App.cpp` — design (done 2026-11-30: see `docs/UI_STRUCTURE.md` for the files as they are), 5. Suggested order of fixes, BManager scan — 25.11.2026, Cost / risk, Rules that keep it safe, Shape (+5 more)
 
 ### Community 58 - "AppState"
-Cohesion: 0.13
-Nodes (11): AppState, conn, dbPath, goneNames, jointServices, notes, reloadGen, serviceIdx (+3 more)
+Cohesion: 0.07
+Nodes (14): AppState, conn, dbPath, file, goneNames, jointServices, notes, reloadGen (+6 more)
 
 ### Community 59 - "ManageScore"
 Cohesion: 0.12
 Nodes (16): ManageScore, active, activeOwed, address, avgCollectDays, avgRefillDays, bills, building_id (+8 more)
 
 ### Community 60 - "MoneyPayment"
-Cohesion: 0.12
+Cohesion: 0.10
 Nodes (15): MoneyPayment, allocated, amount, batch_id, created_at, direction, id, method (+7 more)
 
 ### Community 61 - "ErrorLog.h"
-Cohesion: 0.22
-Nodes (9): CsvField(), Path(), ReadAll(), Row, message, source, time, SetFolder() (+1 more)
+Cohesion: 0.10
+Nodes (19): CsvField(), Path(), ReadAll(), Row, message, source, time, SetFolder() (+11 more)
 
 ### Community 62 - "ClientChargeRow"
 Cohesion: 0.13
@@ -467,12 +499,12 @@ Cohesion: 0.13
 Nodes (15): CubeHit, client, date, due, id, kind, label, paid (+7 more)
 
 ### Community 64 - "JointServiceSummary"
-Cohesion: 0.14
-Nodes (13): JointServiceSummary, service, totalDue, totalNet, totalPaid, userNet, users, userTotalDue (+5 more)
+Cohesion: 0.10
+Nodes (19): JointServiceSummary, service, totalDue, totalNet, totalPaid, userNet, users, userTotalDue (+11 more)
 
-### Community 65 - "AptAgg"
-Cohesion: 0.13
-Nodes (15): AptAgg, apt, collected, former, formerUserIds, owedIn, owedOut, paidOut (+7 more)
+### Community 65 - "ListView::Table"
+Cohesion: 0.05
+Nodes (37): ListMenuPopup(), ListView::Table, anyNum, askAll, askKeep, askSums, baseFont, colSum (+29 more)
 
 ### Community 66 - "StoreItem"
 Cohesion: 0.12
@@ -498,17 +530,13 @@ Nodes (13): Bundle, name, parts, CatSvc, amount, label, notes, pkg (+5 more)
 Cohesion: 0.18
 Nodes (9): ImageView, fitPending_, h_, panX_, panY_, rot_, tex_, w_ (+1 more)
 
-### Community 72 - "BuildingFund"
-Cohesion: 0.14
-Nodes (13): BuildingFund, charged, collected, cost, costPaid, open, ops, BuildingFunds() (+5 more)
+### Community 73 - "HttpConn"
+Cohesion: 0.06
+Nodes (14): HttpConn::portedCount(), HttpConn, fallback_, host_, https_, lastError_, port_, reason_ (+6 more)
 
-### Community 73 - "FundAction"
-Cohesion: 0.14
-Nodes (14): FundAction, balance, charged, collected, date, in, isOut, kindLabel (+6 more)
-
-### Community 74 - "ProfileState"
-Cohesion: 0.14
-Nodes (14): ProfileState, charges, from, jfrom, jto, offers, owed, owedJ (+6 more)
+### Community 74 - "DrawSearchScreen"
+Cohesion: 0.08
+Nodes (29): Files, CardWrapNext(), GoToPage(), PickerState, offset, q, GoToApartment(), OpenClientChargeWith() (+21 more)
 
 ### Community 75 - "BuildingPartnerLine"
 Cohesion: 0.15
@@ -522,13 +550,9 @@ Nodes (13): FundActionRow, balance, charged, collected, date, in, label, moveId 
 Cohesion: 0.15
 Nodes (13): GroupedTotals, key, t, MoneyTotals, collected, count, dueAll, futureIn (+5 more)
 
-### Community 78 - "ModeState"
-Cohesion: 0.15
-Nodes (12): ModeState, focusAx, focusId, hadBefore, inverse, selInit, svcBeforeInverse, svcKey (+4 more)
-
-### Community 79 - "RowScreenRect"
-Cohesion: 0.50
-Nodes (4): RowScreenRect, center, key, table
+### Community 79 - "Clients.cpp"
+Cohesion: 0.13
+Nodes (29): DaysFromCivil(), KindLabel(), RowSelectable(), OpenClientCharge(), AptDisplay(), CardContractsSwitch(), CardWithContracts(), DrawAnalysis() (+21 more)
 
 ### Community 80 - "BManager — Roadmap / TODO"
 Cohesion: 0.17
@@ -542,17 +566,13 @@ Nodes (12): PaymentPlan, batch_id, created_at, every, id, installments, label, p
 Cohesion: 0.17
 Nodes (12): ProfitRow, avgDays, charged, clients, collected, cost, costOwed, costPaid (+4 more)
 
-### Community 83 - "SqContext"
-Cohesion: 0.17
-Nodes (11): SqContext, aptMoves, aptsOf, buildings, currentResidents, mgmt, pastResidents, pkgsOfService (+3 more)
+### Community 84 - "SettleRow"
+Cohesion: 0.06
+Nodes (35): SettleCost, amount, id, reason, stage, SettleRow, balance, charge_date (+27 more)
 
-### Community 84 - "SqMRow"
-Cohesion: 0.17
-Nodes (12): SqMRow, amount, bid, blob, building, date, key, kind (+4 more)
-
-### Community 85 - "cstdlib"
-Cohesion: 0.36
-Nodes (7): Clean(), IsValidRfCode(), MakeRfCode(), Mod97(), NormalizeRfCode(), lastPaymentId(), main()
+### Community 85 - "Rf.h"
+Cohesion: 0.61
+Nodes (6): Clean(), IsValidRfCode(), MakeRfCode(), Mod97(), NormalizeRfCode(), main()
 
 ### Community 86 - "EntityClientRow"
 Cohesion: 0.18
@@ -566,19 +586,19 @@ Nodes (9): HomeFigures, charged, charges, collected, cost, costPaid, owed, sched
 Cohesion: 0.18
 Nodes (11): ManagedRow, address, afm, apartments, building_id, email, fund, owed (+3 more)
 
-### Community 89 - "PackageRow"
-Cohesion: 0.18
-Nodes (10): PackageRow, components, parts, pkg, total, totalCost, MasterService, created_at (+2 more)
+### Community 89 - "MasterService"
+Cohesion: 0.40
+Nodes (4): MasterService, created_at, id, label
 
-### Community 90 - "StatTile"
-Cohesion: 0.22
-Nodes (15): BeginCard(), CardContractsSwitch(), CardWithContracts(), DaysUntilDate(), DrawAnalysis(), DrawDashboardScreen(), DrawDaySectionHeader(), DrawPackageViewWindow() (+7 more)
+### Community 90 - "DrawPager"
+Cohesion: 0.12
+Nodes (29): CostCell(), InputMoney(), QtyStr(), DrawPager(), ListDbSums(), MapSort(), RowClick(), DrawBuildingClientCharges() (+21 more)
 
-### Community 91 - "BuildingAgg"
-Cohesion: 0.18
-Nodes (11): BuildingAgg, active, apts, b, collected, displayName, owedIn, owedOut (+3 more)
+### Community 91 - "Buildings.cpp"
+Cohesion: 0.11
+Nodes (31): SubstrCI(), DrawMiniList(), AddMoney4(), AptDateLabel(), AptNewResident, email, from, name (+23 more)
 
-### Community 92 - "VideoView"
+### Community 92 - "SqARow"
 Cohesion: 0.20
 Nodes (4): VideoView::Available(), VideoView::Close(), VideoView::IsOpen(), VideoView
 
@@ -586,12 +606,12 @@ Nodes (4): VideoView::Available(), VideoView::Close(), VideoView::IsOpen(), Vide
 Cohesion: 0.20
 Nodes (9): Attachments (photos, videos, PDFs): how they are stored, Error log, Kinds (split logic) — add new ones without changing the database, One charge, many views — nothing counted twice, Residents over time (no overlaps), The rule, What gets stored (migration v11), Where it is in the app (+1 more)
 
-### Community 94 - "PendingConfirm"
-Cohesion: 0.20
-Nodes (10): FieldDiff, field, newVal, oldVal, PendingConfirm, diffs, onConfirm, open (+2 more)
+### Community 94 - "History.cpp"
+Cohesion: 0.14
+Nodes (33): Approach(), BuildAxes(), DateMinusDays(), DefaultFace(), DepthAx(), DrawHistoryScreen(), DrawSheetBar(), Ease() (+25 more)
 
-### Community 95 - "CubeKey"
-Cohesion: 0.17
+### Community 95 - "CubeCell"
+Cohesion: 0.15
 Nodes (13): CubeKey, address, area, code, id, money, name, phone (+5 more)
 
 ### Community 96 - "ExpenseShortcut"
@@ -602,13 +622,9 @@ Nodes (10): ExpenseShortcut, amount, building_id, id, label, last_used, partner,
 Cohesion: 0.20
 Nodes (10): PartnerStat, active, cost, jobs, lastJob, name, owedNow, paid (+2 more)
 
-### Community 98 - "RunApp"
-Cohesion: 0.07
-Nodes (73): ParseMoney(), BeginGuardedModal(), BuildPlanLines(), ColLoad(), ColSaveIfChanged(), CostCell(), DiffAdd(), DrawAttachmentsPanel() (+65 more)
-
-### Community 99 - "QcPages"
-Cohesion: 0.24
-Nodes (6): QcPages, done, key, kPage, rows, started
+### Community 98 - "DrawPaymentDialog"
+Cohesion: 0.06
+Nodes (64): 10. Money handling (implemented), FormatMoney(), ParseMoney(), ComputeSettle(), BeginGuardedModal(), MoneyFieldHint(), TextBuf, data (+56 more)
 
 ### Community 100 - "ServiceItem"
 Cohesion: 0.33
@@ -626,49 +642,45 @@ Nodes (9): ResidentOwing, apartment, building, building_id, name, owed, to, user
 Cohesion: 0.22
 Nodes (8): Service, code, cost_price, created_at, extra_notes, id, label, suggested_price
 
-### Community 104 - "Blob"
-Cohesion: 0.22
-Nodes (9): Blob, base, colM, colQ, half, hi, lo, rM (+1 more)
+### Community 104 - "Face"
+Cohesion: 0.08
+Nodes (30): AxisLabel(), BucketRange(), CellBox(), DrawFaceGrid(), DrawFaceSheet(), DrawHL(), Face, allM (+22 more)
 
-### Community 105 - "QualityView"
-Cohesion: 0.14
-Nodes (14): GridState, cf, order, pager, q, QualityView, blkJ, blkS (+6 more)
+### Community 105 - "ReceiptsService"
+Cohesion: 0.08
+Nodes (18): ReceiptsService, ChargeState, Direction, Status, Error, IssuedNow, MethodRef, Method (+10 more)
 
 ### Community 106 - "seed_demo.cpp"
 Cohesion: 0.36
 Nodes (5): Day(), Equal(), main(), NextMonth(), Rnd()
 
-### Community 107 - ".Heat"
-Cohesion: 0.48
-Nodes (5): SqlAppActor(), SqlAppReason(), SqlAuditHash(), SqlFold(), SqlHeat()
+### Community 107 - ".call"
+Cohesion: 0.12
+Nodes (9): HttpConn::getMasterServices(), HttpConn::getMasterServiceSummaries(), HttpConn::healthy(), HttpConn::setupNeeded(), ListFrom(), MasterServiceFrom(), ResidentFrom(), ServiceFrom() (+1 more)
 
 ### Community 108 - "MoneyQuery"
 Cohesion: 0.25
 Nodes (8): MoneyQuery, direction, fromDate, method, oursOnly, receipt, text, toDate
 
-### Community 109 - "CubeProf"
-Cohesion: 0.25
-Nodes (8): CubeProf, build, builds, draw, frame, frames, load, loads
+### Community 109 - "BuildingAgg"
+Cohesion: 0.07
+Nodes (26): AptAgg, apt, collected, former, formerUserIds, owedIn, owedOut, paidOut (+18 more)
 
-### Community 110 - "EntityState"
-Cohesion: 0.25
-Nodes (8): EntityState, charges, clients, from, ops, selClient, selOp, to
+### Community 110 - "ProfileState"
+Cohesion: 0.08
+Nodes (24): QualityView, blkJ, blkS, blkT, from, g, more, q (+16 more)
 
-### Community 111 - "GraphNode"
-Cohesion: 0.25
-Nodes (8): GraphNode, cols, offset, pos, rows, table, total, vel
+### Community 111 - "BManager.Api.Contracts"
+Cohesion: 0.24
+Nodes (6): Snapshots, BManager.Api.Data, BManager.Api.Services, BManager.Api.Data.Entities, BManager.Api.Controllers, BManager.Api.Contracts
 
-### Community 112 - "TableGeo"
-Cohesion: 0.25
-Nodes (8): TableGeo, cmax, cmin, cw, ok, rh, x0, y0
+### Community 112 - "PRow"
+Cohesion: 0.09
+Nodes (23): PRow, AmountDue, AmountPaid, ApartmentId, Balance, BatchId, ChargeDate, ContractId (+15 more)
 
 ### Community 113 - "Promotions, offers and contracts — design (not implemented yet)"
 Cohesion: 0.29
 Nodes (6): 1. Principles, 2. Tables, 3. How a charge gets its price, 4. UI, 5. Phasing, Promotions, offers and contracts — design (not implemented yet)
-
-### Community 114 - "UserColDef"
-Cohesion: 0.29
-Nodes (6): UserColDef, name, pinned, residence, value, width_flag
 
 ### Community 115 - "BillSuggestion"
 Cohesion: 0.29
@@ -678,9 +690,9 @@ Nodes (7): BillSuggestion, charge_id, contract, date, due, label, owed
 Cohesion: 0.33
 Nodes (5): CashNow, moneyIn, moneyOut, owedIn, owedOut
 
-### Community 117 - "ColFilters"
-Cohesion: 0.29
-Nodes (6): ContractTotals, collected, count, owedNow, scheduled, total
+### Community 117 - "AuditRow"
+Cohesion: 0.12
+Nodes (16): AuditRow, action, actor, at, id, newData, oldData, reason (+8 more)
 
 ### Community 118 - "DebtRow"
 Cohesion: 0.29
@@ -706,21 +718,17 @@ Nodes (7): PayGroup, Apartment, ApartmentUser, Day, Service, User, UserService
 Cohesion: 0.40
 Nodes (5): StoreMonth, bought, month, spent, used
 
-### Community 124 - "ColGroup"
-Cohesion: 0.29
-Nodes (7): ColGroup, col, first, label, n, open, tip
+### Community 124 - "GraphNode"
+Cohesion: 0.09
+Nodes (19): GraphNode, cols, offset, pos, rows, table, total, vel (+11 more)
 
-### Community 125 - "OpenOwingRow"
-Cohesion: 0.29
-Nodes (7): OpenOwingRow, balance, charge_id, client, date, due, label
-
-### Community 126 - "ReceiptForm"
-Cohesion: 0.29
-Nodes (7): ReceiptForm, bank, date, issue, method, paper, rf
+### Community 126 - "Page"
+Cohesion: 0.09
+Nodes (22): Page, PAGE_APARTMENTS, PAGE_BUILDINGS, PAGE_CASH, PAGE_CLIENTS, PAGE_CONTRACTS, PAGE_DASHBOARD, PAGE_HISTORY (+14 more)
 
 ### Community 127 - "BManager — PropertyManager"
-Cohesion: 0.33
-Nodes (5): BManager — PropertyManager, Build — Linux, Build — Windows (Visual Studio 2022 + vcpkg), Data, Docs
+Cohesion: 0.29
+Nodes (6): BManager — PropertyManager, Build — Linux, Build — Windows (Visual Studio 2022 + vcpkg), Data, Docs, Εκκαθάριση με συνεργάτη (partner settlement)
 
 ### Community 128 - "ClientOwing"
 Cohesion: 0.33
@@ -730,13 +738,13 @@ Nodes (6): ClientOwing, name, oldest, openCharges, owing, user_id
 Cohesion: 0.33
 Nodes (5): Note, content, created_at, id, title
 
-### Community 131 - "UsageState"
-Cohesion: 0.33
-Nodes (6): UsageState, from, money, pick, to, unit
+### Community 131 - "SqResults"
+Cohesion: 0.10
+Nodes (20): SqResults, apartments, bpartners, buildings, contracts, mgmt, notes, offers (+12 more)
 
-### Community 132 - "vector"
-Cohesion: 0.12
-Nodes (16): ContractInstallment, balance, charges, date, due, future, paid, Ago() (+8 more)
+### Community 132 - "ContractInstallment"
+Cohesion: 0.29
+Nodes (7): ContractInstallment, balance, charges, date, due, future, paid
 
 ### Community 133 - "Installments (Πληρωμή σε δόσεις)"
 Cohesion: 0.40
@@ -766,117 +774,297 @@ Nodes (5): MethodTotal, count, method, receipted, total
 Cohesion: 0.40
 Nodes (5): ShareTotals, feeCharged, feePaid, fundCharged, fundPaid
 
-### Community 140 - "HoveredRowLinks"
-Cohesion: 0.40
-Nodes (5): HoveredRowLinks, active, originKey, table, targetKeys
+### Community 140 - "ServerLink.cpp"
+Cohesion: 0.15
+Nodes (12): Connect(), DataConn, HttpConn, IsLocalHost(), Load(), Running(), Settings, dll (+4 more)
 
-### Community 141 - "StaySeg"
-Cohesion: 0.40
-Nodes (5): StaySeg, current, from, to, user_id
+### Community 141 - "NavIcon"
+Cohesion: 0.10
+Nodes (20): NavIcon, IC_BOLT, IC_BOX, IC_BUILDING, IC_CHART, IC_COINS, IC_CONTRACT, IC_CUBE (+12 more)
 
-### Community 142 - "main"
-Cohesion: 0.70
-Nodes (4): check(), main(), parses(), rejects()
+### Community 142 - "DrawCube"
+Cohesion: 0.19
+Nodes (19): DrawAxes(), DrawCube(), DrawFlight(), DrawSliceFrames(), EaseOutCubic(), EaseOutQuint(), FaceQuad(), Hash() (+11 more)
 
 ### Community 143 - "PayOrder"
 Cohesion: 0.50
 Nodes (4): PayOrder, DateAsc, DateDesc, ResolutionDesc
 
-### Community 144 - "BillWin"
-Cohesion: 0.50
-Nodes (4): BillWin, building, id, ym
+### Community 144 - "AuthService.cs"
+Cohesion: 0.12
+Nodes (8): BackendOptions, DbPath, TimeZone, BootstrapOptions, AdminPassword, RequireRoleAttribute, Roles, BManager.Api.Configuration
 
-### Community 145 - "NavItem"
-Cohesion: 0.50
-Nodes (4): NavItem, icon, label, page
+### Community 145 - "UserRow"
+Cohesion: 0.11
+Nodes (19): Users, UserRow, Afm, ApartmentId, ClientBuildingId, Code, CreatedAt, Email (+11 more)
 
-### Community 146 - "SheetState"
-Cohesion: 0.50
-Nodes (4): SheetState, money, winM, winQ
+### Community 146 - "ChargeRow"
+Cohesion: 0.11
+Nodes (18): Charges, ChargeRow, AmountDue, AmountPaid, ApartmentId, Balance, BatchId, ChargeDate (+10 more)
 
-### Community 148 - "JointRow"
-Cohesion: 0.20
-Nodes (9): JointRow, amount, apartment_id, apt_label, included, paid, reason, user_id (+1 more)
+### Community 148 - "JointChargeState"
+Cohesion: 0.05
+Nodes (40): JointDraft, rows, total, JointRow, amount, apartment_id, apt_label, included (+32 more)
 
-### Community 149 - "ListMeasure"
-Cohesion: 0.18
-Nodes (11): ListMeasure, anyNum, colSum, grand, ints, key, money, need (+3 more)
-
-### Community 154 - "StoreLink"
+### Community 154 - "XlsxWriter.h"
 Cohesion: 0.22
 Nodes (9): StoreLink, current, id, last, money, moves, name, qty (+1 more)
 
-### Community 155 - "main"
-Cohesion: 0.12
-Nodes (6): BindApartment(), MapUserRow(), ReadResident(), userToJson(), main(), UserByName()
+### Community 155 - "DrawJointChargeDialog"
+Cohesion: 0.23
+Nodes (16): SortKeyStr(), DrawJointChargeDialog(), DrawJointOpsTable(), DrawJointServiceDialog(), DrawJointServicesScreen(), GenericJointServiceId(), JointDefaultCost(), JointLines() (+8 more)
 
-### Community 156 - "SqliteConn::SqliteConn"
-Cohesion: 0.08
-Nodes (25): AuditCheck, entries, ok, problems, Residency, apartment_id, from_date, id (+17 more)
+### Community 156 - "Residency"
+Cohesion: 0.22
+Nodes (6): Residency, apartment_id, from_date, id, to_date, user_id
 
-### Community 157 - "ListTableFrame"
-Cohesion: 0.29
-Nodes (7): ListTableFrame, dataRow, extraCol, horiz, inData, pushedFont, vert
+### Community 157 - "SqlBinds"
+Cohesion: 0.13
+Nodes (8): BuildUserPageWhere(), SqliteConn::contractPayScores(), SqliteConn::settleOpenCounts(), MoneyWhere(), SqlBinds, b, where, UserColExpr()
 
-### Community 158 - "Sheet"
-Cohesion: 0.25
-Nodes (7): Sheet, filterRow, freezeCols, freezeRows, name, rows, widths
+### Community 158 - "Story.cpp"
+Cohesion: 0.36
+Nodes (13): ActionColor(), ActionWord(), DrawActionRecords(), DrawStoryScreen(), Field(), FieldName(), FlatJson(), IsManageTable() (+5 more)
 
 ### Community 159 - "JointLine"
 Cohesion: 0.33
 Nodes (6): JointLine, cost, costPaid, partner, service_id, total
 
-### Community 160 - "Zip"
+### Community 160 - "GridState"
 Cohesion: 0.43
 Nodes (4): Zip, central, count, out
 
-### Community 161 - "BuildBlobs"
-Cohesion: 0.31
-Nodes (8): BuildBlobs(), BuildFace(), CellCoord(), CellIdx(), InvPos(), RankHeat(), SlabOf(), Slabs()
+### Community 161 - "UserColId"
+Cohesion: 0.12
+Nodes (17): UserColId, UCOL_ADDR, UCOL_AFM, UCOL_APT, UCOL_AREA, UCOL_CODE, UCOL_COUNT, UCOL_CREATED (+9 more)
 
-### Community 162 - "ListTableInfo"
+### Community 162 - "ReceiptRow"
+Cohesion: 0.12
+Nodes (16): Receipts, ReceiptRow, BankRef, BuildingId, CreatedAt, Id, IssueDate, Method (+8 more)
+
+### Community 163 - "Settings.cpp"
+Cohesion: 0.26
+Nodes (12): SetConfigValues(), WriteConfigSettings(), AfterLogin(), BeginServerSwitch(), DrawDataConnectionSettings(), DrawServerLogin(), InitGraphNodes(), PollServerSwitch() (+4 more)
+
+### Community 164 - "JointShare"
+Cohesion: 0.12
+Nodes (16): JointShare, amount, apartment_id, apartment_label, building_address, exclude_reason, id, included (+8 more)
+
+### Community 165 - "MoneyDto"
+Cohesion: 0.13
+Nodes (15): MoneyDto, Allocated, Amount, BatchId, CreatedAt, Direction, Id, Method (+7 more)
+
+### Community 166 - "PaymentSearchBody"
+Cohesion: 0.13
+Nodes (15): PaymentSearchBody, AmountDueQuery, AmountPaidQuery, Day, Direction, IdQuery, Month, Notes (+7 more)
+
+### Community 167 - "CurrentDateString"
+Cohesion: 0.28
+Nodes (11): CurrentDateString(), DaysBetween(), RepDaysFromCivil(), DrawOfferClaim(), DrawOfferDialog(), DrawOffersListTab(), DrawOffersScreen(), OfferStateText() (+3 more)
+
+### Community 168 - "Search.cpp"
 Cohesion: 0.29
-Nodes (7): ListTableInfo, baseFont, cols, fontScale, listId, mismatch, noRowSums
+Nodes (12): TruncToWidth(), ResetSearchForm(), SqCell(), SqChipWidth(), SqCompute(), SqHit(), SqLinkCell(), SqNeedles() (+4 more)
 
-### Community 163 - "OfferDiscount"
-Cohesion: 0.50
-Nodes (3): OfferDiscount(), main(), Q1()
-
-### Community 164 - "JointDraft"
-Cohesion: 0.50
-Nodes (3): JointDraft, rows, total
-
-### Community 165 - "Cell"
-Cohesion: 0.33
-Nodes (6): Cell, isNum, num, style, text, N()
-
-### Community 166 - "ReceiptLine"
-Cohesion: 0.67
-Nodes (3): ReceiptLine, amount, charge
-
-### Community 171 - "TextBuf"
+### Community 169 - "Axes"
 Cohesion: 0.18
-Nodes (10): AptNewResident, email, from, name, phone, ExtraRow, k, v (+2 more)
+Nodes (13): Axes, n, s, si, u, ui, BuildBlobs(), BuildFace() (+5 more)
+
+### Community 171 - "Settlement"
+Cohesion: 0.14
+Nodes (14): Settlement, closed_at, created_at, cutoff_rule, gross, id, lines, notes (+6 more)
+
+### Community 173 - "Nav.cpp"
+Cohesion: 0.16
+Nodes (10): RunApp(), SetMainWindow(), DrawNavIcon(), ExportTitle(), JumpToLedger(), LedgerJumpFrame(), PageLabel(), SetTextScale() (+2 more)
+
+### Community 178 - "Pager"
+Cohesion: 0.16
+Nodes (6): Pager, autoFit, autoKey, offset, pageSize, total
+
+### Community 180 - "FundAction"
+Cohesion: 0.14
+Nodes (14): FundAction, balance, charged, collected, date, in, isOut, kindLabel (+6 more)
+
+### Community 181 - "SqContext"
+Cohesion: 0.14
+Nodes (11): SqContext, aptMoves, aptsOf, buildings, currentResidents, mgmt, pastResidents, pkgsOfService (+3 more)
+
+### Community 182 - "MoneyRow"
+Cohesion: 0.15
+Nodes (13): Money, MoneyRow, Amount, BatchId, CreatedAt, Direction, Id, Method (+5 more)
+
+### Community 183 - "MRow"
+Cohesion: 0.15
+Nodes (13): MRow, Allocated, Amount, BatchId, CreatedAt, Direction, Id, Method (+5 more)
+
+### Community 184 - "gen_httpconn_stubs.py"
+Cohesion: 0.31
+Nodes (7): arg_names(), hand_written(), main(), pure_virtuals(), split_top(), strip_comments(), strip_defaults()
+
+### Community 185 - "SettleTotals"
+Cohesion: 0.15
+Nodes (13): SettleTotals, deductions, gross, partnerShare, partnerVat, payable, profit, settled (+5 more)
+
+### Community 186 - "SqMRow"
+Cohesion: 0.15
+Nodes (13): SqMRow, amount, bid, blob, building, date, key, kind (+5 more)
+
+### Community 187 - "DrawSubject"
+Cohesion: 0.19
+Nodes (12): DrawChargeEditor(), DrawEditSave(), DrawSubject(), EditLine, chargeId, date, due, out (+4 more)
+
+### Community 189 - "QcPages"
+Cohesion: 0.21
+Nodes (6): QcPages, done, key, kPage, rows, started
+
+### Community 190 - "SqlFunctions.cs"
+Cohesion: 0.20
+Nodes (3): AuditScope, Actor, Reason
+
+### Community 191 - "json"
+Cohesion: 0.20
+Nodes (5): ApartmentFrom(), BuildingFrom(), HttpConn::getBuildings(), MoneyFrom(), ResidencyFrom()
+
+### Community 192 - "ToJson"
+Cohesion: 0.27
+Nodes (3): IdOf(), ToJson(), UserFrom()
+
+### Community 193 - "SettleNumbers"
+Cohesion: 0.18
+Nodes (11): SettleNumbers, base, gross, net, ourProfit, partnerShare, partnerVat, payable (+3 more)
+
+### Community 194 - "ModeState"
+Cohesion: 0.18
+Nodes (11): ModeState, focusAx, focusId, hadBefore, inverse, selInit, svcBeforeInverse, svcKey (+3 more)
+
+### Community 195 - "SqARow"
+Cohesion: 0.18
+Nodes (9): SqARow, a, b, current, moves, SqBRow, apts, b (+1 more)
+
+### Community 196 - "Subject"
+Cohesion: 0.18
+Nodes (11): Subject, acts, cat, first, firstId, id, key, kind (+3 more)
+
+### Community 197 - "ReceiptLineRow"
+Cohesion: 0.22
+Nodes (9): ReceiptLines, ReceiptLineRow, Amount, ChargeDate, ChargeId, Id, Label, ReceiptId (+1 more)
+
+### Community 198 - "Blob"
+Cohesion: 0.22
+Nodes (9): Blob, base, colM, colQ, half, hi, lo, rM (+1 more)
+
+### Community 199 - "How the database works"
+Cohesion: 0.25
+Nodes (7): 1. The idea in one picture, 2. Money, 3. Contracts and the catalogue, 4. Building management, 5. The history (audit log), How the database works, Where it lives in the code
+
+### Community 200 - "Account"
+Cohesion: 0.25
+Nodes (8): HttpConn::accounts(), Account, active, created_at, id, last_login_at, role, username
+
+### Community 201 - "CubeProf"
+Cohesion: 0.25
+Nodes (8): CubeProf, build, builds, draw, frame, frames, load, loads
+
+### Community 202 - "TableGeo"
+Cohesion: 0.25
+Nodes (8): TableGeo, cmax, cmin, cw, ok, rh, x0, y0
+
+### Community 203 - "ColGroup"
+Cohesion: 0.25
+Nodes (7): ColGroup, col, first, label, n, open, tip
+
+### Community 204 - "EntityState"
+Cohesion: 0.25
+Nodes (8): EntityState, charges, clients, from, ops, selClient, selOp, to
+
+### Community 205 - "BManager.Api.csproj"
+Cohesion: 0.29
+Nodes (6): net9.0, Microsoft.EntityFrameworkCore.Sqlite (9.0.8), Microsoft.Extensions.Identity.Core (9.0.8), Microsoft.IdentityModel.JsonWebTokens (8.14.0), Swashbuckle.AspNetCore (9.0.4), Microsoft.NET.Sdk.Web
+
+### Community 207 - "PaidRow"
+Cohesion: 0.29
+Nodes (7): PaidRow, Alloc, AllocId, Money, NAlloc, PayId, RStatus
+
+### Community 208 - "JointService"
+Cohesion: 0.29
+Nodes (5): JointService, active, id, kind, service
+
+### Community 209 - "UserColDef"
+Cohesion: 0.29
+Nodes (6): UserColDef, name, pinned, residence, value, width_flag
+
+### Community 210 - "OpenOwingRow"
+Cohesion: 0.29
+Nodes (7): OpenOwingRow, balance, charge_id, client, date, due, label
+
+### Community 211 - "BuildingFund"
+Cohesion: 0.29
+Nodes (7): BuildingFund, charged, collected, cost, costPaid, open, ops
+
+### Community 212 - "EditState"
+Cohesion: 0.29
+Nodes (6): EditState, key, msg, msgErr, reason, v
+
+### Community 213 - "DueInfo"
+Cohesion: 0.33
+Nodes (6): DueInfo, Batch, Joint, Paid, Plan, Receipted
+
+### Community 214 - "LineSrc"
+Cohesion: 0.33
+Nodes (6): LineSrc, Cents, ChargeDate, Id, Label, ServiceId
+
+### Community 215 - "UsageState"
+Cohesion: 0.33
+Nodes (6): UsageState, from, money, pick, to, unit
+
+### Community 216 - "Action"
+Cohesion: 0.33
+Nodes (6): Action, actor, at, firstId, rows, summary
+
+### Community 217 - "Allocation"
+Cohesion: 0.40
+Nodes (4): Allocation, amount, charge_id, payment_id
+
+### Community 218 - "NavItem"
+Cohesion: 0.40
+Nodes (5): NavItem, caption, icon, label, page
+
+### Community 219 - "SheetState"
+Cohesion: 0.40
+Nodes (5): SheetState, find, money, winM, winQ
+
+### Community 220 - "ListNumKind"
+Cohesion: 0.50
+Nodes (4): ListNumKind, LN_INT, LN_MONEY, LN_QTY
+
+### Community 221 - "StoryCat"
+Cohesion: 0.50
+Nodes (4): StoryCat, CAT_CONTRACTS, CAT_MANAGE, CAT_SERVICES
+
+### Community 222 - "Resolved"
+Cohesion: 0.67
+Nodes (3): Resolved, id, kind
 
 ## Knowledge Gaps
-- **1329 isolated node(s):** `field`, `oldVal`, `newVal`, `requested`, `open` (+1324 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1780 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **20 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **1888 isolated node(s):** `net9.0`, `Microsoft.EntityFrameworkCore.Sqlite (9.0.8)`, `Microsoft.Extensions.Identity.Core (9.0.8)`, `Microsoft.IdentityModel.JsonWebTokens (8.14.0)`, `Swashbuckle.AspNetCore (9.0.4)` (+1883 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 2484 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **42 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `DataConn` connect `DataConn` to `ClientOwing`, `vector`, `BillReason`, `ClientMix`, `ContractItem`, `ContractOwing`, `MethodTotal`, `ShareTotals`, `CellText`, `ToCents`, `main`, `MonthlyBill`, `PayOrder`, `MonthPerson`, `QualityRow`, `string`, `Contract`, `StoreLink`, `MonthFund`, `SqliteConn::SqliteConn`, `PaymentFilter`, `CubeCell`, `Resident`, `PartnerJob`, `FundMove`, `BuildBlobs`, `ReceiptLine`, `BuildingPartner`, `ReceiptQuery`, `ResidentQualityRow`, `Partner`, `StoreMove`, `AppState`, `ManageScore`, `ClientChargeRow`, `CubeHit`, `JointServiceSummary`, `StoreItem`, `PartnerDoc`, `BuildingPartnerLine`, `FundActionRow`, `MoneyTotals`, `PaymentPlan`, `ProfitRow`, `EntityClientRow`, `HomeFigures`, `ManagedRow`, `PackageRow`, `CubeKey`, `ExpenseShortcut`, `PartnerStat`, `ServiceItem`, `DeletionRow`, `ResidentOwing`, `MoneyQuery`, `BillSuggestion`, `CashNow`, `ColFilters`, `DebtRow`, `FundTotals`, `IncomeSplit`, `PackageBuyer`, `PayGroup`, `StoreMonth`?**
-  _High betweenness centrality (0.253) - this node is a cross-community bridge._
-- **Are the 13 inferred relationships involving `SqliteConn` (e.g. with `main()` and `main()`) actually correct?**
-  _`SqliteConn` has 13 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `field`, `oldVal`, `newVal` to the rest of the system?**
-  _1329 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `BManager backend (.NET 9, EF Core, SQLite)` connect `SqliteConn` to `main`, `Tx.Run`?**
+  _High betweenness centrality (0.291) - this node is a cross-community bridge._
+- **Are the 17 inferred relationships involving `SqliteConn` (e.g. with `Parity test (backend must answer exactly like SqliteConn)` and `Porting the next area`) actually correct?**
+  _`SqliteConn` has 17 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `net9.0`, `Microsoft.EntityFrameworkCore.Sqlite (9.0.8)`, `Microsoft.Extensions.Identity.Core (9.0.8)` to the rest of the system?**
+  _1888 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `DataConn` be split into smaller, more focused modules?**
-  _Cohesion score 0.0076045627376425855 - nodes in this community are weakly interconnected._
-- **Why does `SqliteConn` connect `SqliteConn` to `string`, `FromCents`, `vector`, `.executeQuery`, `Receipt`, `main`, `Money.h`, `cstdlib`, `SqliteConn.cpp`, `main`, `SqliteConn::SqliteConn`, `ErrorLog.h`?**
-  _High betweenness centrality (0.067) - this node is a cross-community bridge._
+  _Cohesion score 0.009345794392523364 - nodes in this community are weakly interconnected._
+- **Why does `Tx` connect `Tx.Run` to `SqliteConn`, `ReceiptsService`, `ResidentsService`, `UserDto`, `BManager.Api.Contracts`, `BManagerDb`, `Task`?**
+  _High betweenness centrality (0.291) - this node is a cross-community bridge._
 - **Should `string` be split into smaller, more focused modules?**
-  _Cohesion score 0.053992221459620224 - nodes in this community are weakly interconnected._
-- **Why does `JointChargeState` connect `JointChargeState` to `App.cpp`, `JointDraft`, `TextBuf`, `SqContext`, `ReceiptForm`?**
-  _High betweenness centrality (0.038) - this node is a cross-community bridge._
+  _Cohesion score 0.058613659531090725 - nodes in this community are weakly interconnected._
+- **Why does `DataConn` connect `DataConn` to `ClientOwing`, `string`, `ContractInstallment`, `BillReason`, `ClientMix`, `ContractItem`, `ContractOwing`, `MethodTotal`, `ShareTotals`, `MonthlyBill`, `PayOrder`, `Payment`, `MonthPerson`, `ScenarioServices`, `QualityRow`, `string`, `Contract`, `XlsxWriter.h`, `MonthFund`, `PaymentFilter`, `SqliteConn.cpp`, `Resident`, `PartnerJob`, `FundMove`, `BuildingPartner`, `ReceiptQuery`, `ResidentQualityRow`, `Settlement`, `Scenario`, `Partner`, `StoreMove`, `Sha256`, `SettleTotals`, `AppState`, `ManageScore`, `ClientChargeRow`, `CubeHit`, `JointServiceSummary`, `StoreItem`, `PartnerDoc`, `HttpConn`, `BuildingPartnerLine`, `FundActionRow`, `MoneyTotals`, `PaymentPlan`, `ProfitRow`, `SettleRow`, `EntityClientRow`, `HomeFigures`, `ManagedRow`, `CubeCell`, `ExpenseShortcut`, `PartnerStat`, `ServiceItem`, `DeletionRow`, `ResidentOwing`, `MoneyQuery`, `BillSuggestion`, `CashNow`, `AuditRow`, `DebtRow`, `FundTotals`, `IncomeSplit`, `PackageBuyer`, `PayGroup`, `StoreMonth`, `ScenarioMoney`?**
+  _High betweenness centrality (0.202) - this node is a cross-community bridge._

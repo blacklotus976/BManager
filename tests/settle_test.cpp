@@ -95,6 +95,15 @@ int main() {
         auto ss = db.getSettlements(pid);
         CHECK(ss.size() == 1 && ss[0].lines == 2 && ToCents(ss[0].payable) == 10512 && ss[0].status == "applied" && ss[0].cutoff_rule == "paid");
         CHECK(db.settleRows(pid, false).size() == 1 && db.settleRows(pid, true).size() == 3);
+        // the main screen's figures: payable 105.12 to him, profit 32.26 + 19.26, ΦΠΑ to the state = ΦΠΑ − his ΦΠΑ; one job still waits
+        auto tt = db.settleTotals("2026-12-01", "2026-12-31");
+        CHECK(tt.settled == 2 && ToCents(tt.payable) == 10512 && ToCents(tt.profit) == 5152 && tt.waiting == 1);
+        CHECK(ToCents(tt.vatToState) == ToCents(tt.vat) - ToCents(tt.partnerVat) && ToCents(tt.partnerShare) + ToCents(tt.partnerVat) == 10512);
+        CHECK(db.settleTotals("2027-01-01", "").settled == 0);
+        // every euro charged is accounted for: ΦΠΑ to the state + the partner + deductions + ours
+        CHECK(ToCents(tt.gross) == ToCents(tt.vatToState) + ToCents(tt.payable) + ToCents(tt.deductions) + ToCents(tt.profit));
+        auto oc = db.settleOpenCounts();
+        CHECK(oc.count(pid) == 1 && oc[pid].first == 0 && oc[pid].second == 1);     // the part-paid job waits for its client
 
         // once settled: not again, terms / costs / what was billed frozen, not deleted
         CHECK(db.applySettlement(pid, { full }, "2026-12-08", "charge", "") == -1); db.takeLastError();

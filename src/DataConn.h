@@ -740,6 +740,14 @@ public:
     // cutoffRule "charge" (the charge's date) or "paid" (the day it was paid in full). The new Εκκαθάριση's id, or -1.
     virtual int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) = 0;
     virtual std::vector<Settlement> getSettlements(int partnerId) = 0;
+    // the main screen: jobs settled in [from, to] (by settle date; empty = all) split into ΦΠΑ / partner / our profit,
+    // and the jobs still waiting for their Εκκαθάριση (tied to a partner, not settled; any date)
+    struct SettleTotals { int settled = 0, waiting = 0;
+                          double gross = 0, vat = 0, partnerVat = 0, vatToState = 0, partnerShare = 0, payable = 0, profit = 0, deductions = 0,
+                                 waitingGross = 0, waitingPaid = 0; };
+    virtual SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) = 0;
+    // per partner: jobs not settled yet: first = ready (the client paid in full), second = the client still owes
+    virtual std::map<int, std::pair<int, int>> settleOpenCounts() = 0;
     virtual bool closeSettlement(int id) = 0;                     // for good: its lines and their jobs' terms never change again
 
     // --- Deleted things. Nothing is ever lost: a deleted service / partner / note / client is only HIDDEN (the row stays);

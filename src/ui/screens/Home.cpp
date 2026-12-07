@@ -600,22 +600,109 @@ void DrawHomeScreen() {
     const double owedToUs = ow.owedToUs;
     const double servicesOwed = MoneySub(owedToUs, sp.contractsOwed);
     const double weOwe = ow.weOwe;
+    // the settlements of the period (by settle date): computed first, the «what stays with us» line uses their ΦΠΑ
+    static Cached<DataConn::SettleTotals> settleC;
+    const DataConn::SettleTotals& stt = settleC.get(from + "|" + to, [&] { return g_app.conn->settleTotals(from, to); });
+
     HomeSection("Η επιχείρησή μας: υπηρεσίες και συμβάσεις", periodTitle.c_str());
+    {   // «(i) Τι σημαίνουν τα νούμερα»: top right, the whole route of the money in plain Greek
+        const char* lbl = "(i) Τι σημαίνουν τα νούμερα";
+        const float w = ImGui::CalcTextSize(lbl).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SameLine(); ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - w));
+        if (ImGui::SmallButton(lbl)) ImGui::OpenPopup("Τα νούμερα της αρχικής");
+        ImGui::SetNextWindowSize(ImVec2(std::min(800.0f, ImGui::GetMainViewport()->WorkSize.x - 60.0f), std::min(700.0f, ImGui::GetMainViewport()->WorkSize.y - 60.0f)), ImGuiCond_Appearing);
+        bool infoOpen = true;
+        if (ImGui::BeginPopupModal("Τα νούμερα της αρχικής", &infoOpen)) {
+            auto H = [](const char* t) { ImGui::Spacing(); ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), "%s", t); };
+            auto P = [](const char* t) { ImGui::TextWrapped("%s", t); };
+            H("Οι τέσσερις βασικές κάρτες");
+            P("• Πληρωθήκαμε (περίοδος): όσα χρήματα μπήκαν μέσα στην περίοδο από πελάτες, για υπηρεσίες, αμοιβές διαχείρισης και συμβάσεις. "
+              "Είναι το ποσό όπως το πλήρωσε ο πελάτης, με τον ΦΠΑ μέσα.\n"
+              "• Πληρώσαμε (περίοδος): όσα χρήματα δώσαμε σε συνεργάτες μέσα στην περίοδο.\n"
+              "• Μας χρωστάνε: όλες οι χρεώσεις που δεν έχουν εξοφληθεί, οποιασδήποτε ημερομηνίας. Κλικ: η λίστα.\n"
+              "• Χρωστάμε: όλα τα κόστη προς συνεργάτες που δεν έχουμε πληρώσει, οποιασδήποτε ημερομηνίας. Κλικ: η λίστα.");
+            P("Τα αποθεματικά των πολυκατοικιών δεν είναι δικά μας χρήματα, γι' αυτό δεν μετράνε εδώ.");
+            H("«Μένουν σε εμάς»");
+            P("Πληρωθήκαμε − Πληρώσαμε − ΦΠΑ των εκκαθαρίσεων της περιόδου. Δηλαδή ό,τι μένει πραγματικά σε εμάς από τα χρήματα που κινήθηκαν, "
+              "αφού βγει ο ΦΠΑ που ανήκει στο κράτος. Είναι πριν τον φόρο εισοδήματος, που υπολογίζεται μία φορά τον χρόνο.");
+            H("Δουλειές με συνεργάτη «χωρίς κόστος τώρα»: η διαδρομή των χρημάτων");
+            P("1. Χρέωση: χρεώνουμε τον πελάτη π.χ. 100 €. Δεν χρωστάμε τίποτα στον συνεργάτη ακόμα. Όλα τα 100 € φαίνονται δικά μας "
+              "(κάρτα «Πριν την εκκαθάριση»).\n"
+              "2. Πληρωμή πελάτη: τα 100 € μπαίνουν στο «Πληρωθήκαμε». Μόνο μια εξοφλημένη δουλειά μπορεί να εκκαθαριστεί.\n"
+              "3. Εκκαθάριση (καρτέλα συνεργάτη → «Εκκαθάριση δουλειών»): τα 100 € μοιράζονται:\n"
+              "     ΦΠΑ μέσα στην τιμή: 100 − 100/1,24 = 19,35 €\n"
+              "     Καθαρό: 80,65 €. Από αυτό αφαιρούνται οι κρατήσεις «πριν τη μοιρασιά» (υλικά κ.λπ.)\n"
+              "     Μοιρασιά, π.χ. 60%: 48,39 € του συνεργάτη, 32,26 € δικά μας\n"
+              "     Από το δικό μας μέρος αφαιρούνται οι κρατήσεις «μετά τη μοιρασιά» (π.χ. δικός μας εργάτης)\n"
+              "     Ο συνεργάτης μάς κόβει Τιμολόγιο 48,39 + 24% ΦΠΑ 11,61 = 60,00 €\n"
+              "4. Μετά την εκκαθάριση:\n"
+              "     60,00 € φεύγουν από εμάς προς τον συνεργάτη: μπαίνουν στο «Χρωστάμε» και, όταν τον πληρώσουμε, στο «Πληρώσαμε».\n"
+              "     7,74 € είναι ΦΠΑ προς το κράτος (19,35 που εισπράξαμε − 11,61 που συμψηφίζουμε από το Τιμολόγιό του).\n"
+              "     32,26 € μένουν σε εμάς (καθαρό κέρδος προ φόρου).\n"
+              "     Έλεγχος: 60,00 + 7,74 + 32,26 = 100,00 €.");
+            H("Οι κάρτες «Εκκαθαρίσεις με συνεργάτες»");
+            P("• Πριν την εκκαθάριση: δουλειές που περιμένουν. Μέχρι να εκκαθαριστούν, όλο το ποσό είναι προσωρινά δικό μας.\n"
+              "• Στον συνεργάτη: όσα του αναλογούν από τις εκκαθαρίσεις της περιόδου (μερίδιο + ΦΠΑ του Τιμολογίου του).\n"
+              "• ΦΠΑ: όσα ανήκουν στο κράτος από τις εκκαθαρίσεις της περιόδου. Δεν είναι χαμένα χρήματα, απλώς δεν ήταν ποτέ δικά μας.\n"
+              "• Καθαρό κέρδος (προ φόρου): όσα μένουν σε εμάς μετά από όλα.\n"
+              "Η γραμμή από κάτω δείχνει πού πήγε κάθε ευρώ: χρεώσαμε = ΦΠΑ + συνεργάτης + κρατήσεις + δικά μας.");
+            H("Οι κρατήσεις");
+            P("Υλικά, εργάτες, άλλα έξοδα μιας δουλειάς. Δηλώνονται στη χρέωση ή στην «Εκκαθάριση δουλειών». "
+              "«Πριν τη μοιρασιά»: τις μοιραζόμαστε με τον συνεργάτη. «Μετά τη μοιρασιά»: τις σηκώνουμε μόνοι μας. "
+              "«Πριν τον ΦΠΑ»: μόνο αν το εγκρίνει ο λογιστής.");
+            ImGui::Spacing(); ImGui::Separator();
+            if (ImGui::Button("Κατάλαβα", ImVec2(140, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
     if (ImGui::BeginTable("homemoney", 4, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); HomeTile("Πληρωθήκαμε (περίοδος)", Eur(gotPaidP), kColIn, "υπηρεσίες " + Eur(gotServices) + " · συμβάσεις " + Eur(sp.contracts),
-                                           "Ό,τι μπήκε μέσα στην περίοδο για υπηρεσίες (και την αμοιβή διαχείρισης) και συμβάσεις, για όποια χρέωση κι αν ήταν. Χωρίς τα αποθεματικά των πολυκατοικιών.");
+                                           "Ό,τι μπήκε μέσα στην περίοδο για υπηρεσίες (και την αμοιβή διαχείρισης) και συμβάσεις, για όποια χρέωση κι αν ήταν, με τον ΦΠΑ μέσα. Χωρίς τα αποθεματικά των πολυκατοικιών.");
         ImGui::TableNextColumn(); HomeTile("Πληρώσαμε (περίοδος)", Eur(paidOutP), kColOut, "σε συνεργάτες για τις δουλειές μας",
-                                           "Ό,τι πληρώσαμε σε συνεργάτες για δουλειές της περιόδου.");
+                                           "Ό,τι πληρώσαμε σε συνεργάτες για δουλειές της περιόδου (και όσα τους δώσαμε από εκκαθαρίσεις).");
         
         ImGui::TableNextColumn(); if (HomeTile("Μας χρωστάνε (όλα τα ανοιχτά)", Eur(owedToUs), kColOwed, "υπηρεσίες " + Eur(servicesOwed) + " · συμβάσεις " + Eur(sp.contractsOwed),
                                                "Όλα τα ανοιχτά τιμολόγια που δεν έχουν εξοφληθεί ακόμα — ανεξάρτητα από την περίοδο. Όταν πληρωθούν, εμφανίζονται στα έσοδα της περιόδου πληρωμής.")) GoToPage(PAGE_SCORING);
                                                
         ImGui::TableNextColumn(); if (HomeTile("Χρωστάμε (όλα τα ανοιχτά)", Eur(weOwe), kColWeOwe, "όλες οι ημερομηνίες · ανοιχτές οφειλές",
-                                               "Όλα τα ανοιχτά κόστη προς συνεργάτες — ανεξάρτητα από την περίοδο. Κλικ: η λίστα.")) g_showOwed = true;
+                                               "Όλα τα ανοιχτά κόστη προς συνεργάτες (και όσα τους αναλογούν από εκκαθαρίσεις) — ανεξάρτητα από την περίοδο. Κλικ: η λίστα.")) g_showOwed = true;
         ImGui::EndTable();
     }
+    {   // what really stays with us from the money that moved: in − out − the ΦΠΑ of the settled jobs (never ours)
+        const long long keep = ToCents(gotPaidP) - ToCents(paidOutP) - ToCents(stt.vatToState);
+        ImGui::TextColored(keep >= 0 ? kColIn : kColOwed, "Μένουν σε εμάς (περίοδος): %s", Eur(FromCents(keep)).c_str());
+        ImGui::SameLine(); ImGui::TextDisabled("= πληρωθήκαμε %s − πληρώσαμε %s − ΦΠΑ εκκαθαρίσεων %s · πριν τον φόρο εισοδήματος",
+                                               Eur(gotPaidP).c_str(), Eur(paidOutP).c_str(), Eur(stt.vatToState).c_str());
+    }
     if (ToCents(sp.contractsScheduled) > 0) ImGui::TextDisabled("Μελλοντικές δόσεις συμβάσεων (δεν οφείλονται ακόμα): %s", Eur(sp.contractsScheduled).c_str());
+
+    // ---- Εκκαθαρίσεις: a job charged «χωρίς κόστος τώρα» is first all ours (gross, ΦΠΑ inside = «πριν την εκκαθάριση»);
+    // once settled it is split: the partner's part leaves us (owed, then paid), the ΦΠΑ goes to its own label, the rest is ours.
+    if (stt.settled > 0 || stt.waiting > 0) {
+        ImGui::Spacing();
+        HomeSection("Εκκαθαρίσεις με συνεργάτες", (std::to_string(stt.settled) + " δουλειές εκκαθαρίστηκαν στην περίοδο · " +
+                                                    std::to_string(stt.waiting) + " περιμένουν").c_str());
+        if (ImGui::BeginTable("homesettle", 4, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); HomeTile("Πριν την εκκαθάριση", Eur(stt.waitingGross), kColMuted,
+                                               std::to_string(stt.waiting) + " δουλειές · εισπράχθηκαν " + Eur(stt.waitingPaid),
+                                               "Δουλειές με συνεργάτη «χωρίς κόστος τώρα» που δεν έχουν εκκαθαριστεί: μέχρι τότε όλο το ποσό (με τον ΦΠΑ μέσα) είναι προσωρινά δικό μας. Όλες οι ημερομηνίες.");
+            ImGui::TableNextColumn(); HomeTile("Στον συνεργάτη", Eur(stt.payable), kColOut,
+                                               "μερίδιο " + Eur(stt.partnerShare) + " + ΦΠΑ Τιμολογίου " + Eur(stt.partnerVat),
+                                               "Φεύγουν από εμάς προς τον συνεργάτη. Μπαίνουν στα «Χρωστάμε» μέχρι να πληρωθεί, μετά στα «Πληρώσαμε».");
+            ImGui::TableNextColumn(); HomeTile("ΦΠΑ", Eur(stt.vatToState), kColWeOwe,
+                                               "εισπράξαμε " + Eur(stt.vat) + " − συμψηφίζουμε " + Eur(stt.partnerVat),
+                                               "Ανήκει στο κράτος, δεν είναι χαμένα χρήματα: ο ΦΠΑ μέσα στην τιμή του πελάτη, μείον τον ΦΠΑ στο Τιμολόγιο του συνεργάτη.");
+            ImGui::TableNextColumn(); HomeTile("Καθαρό κέρδος (προ φόρου)", Eur(stt.profit), kColIn,
+                                               "μετά από ΦΠΑ, συνεργάτη και κρατήσεις",
+                                               "Όσα μένουν σε εμάς από τις εκκαθαρισμένες δουλειές. Ο φόρος εισοδήματος υπολογίζεται ετήσια στο σύνολο.");
+            ImGui::EndTable();
+        }
+        if (stt.settled > 0)
+            ImGui::TextDisabled("Πού πήγαν: χρεώσαμε %s = ΦΠΑ %s + συνεργάτης %s + κρατήσεις %s + δικά μας %s",
+                                Eur(stt.gross).c_str(), Eur(stt.vatToState).c_str(), Eur(stt.payable).c_str(), Eur(stt.deductions).c_str(), Eur(stt.profit).c_str());
+    }
     ImGui::Spacing();
     DrawHomeScoringPreview();
 

@@ -422,7 +422,11 @@ bool ListView::Begin(const std::string& listId, const char* tableId, const ListC
     }
     cur_ = &t;
     t.baseFont = ImGui::GetFontSize();                                   // the normal size here (with the app's UI scale)
+#if IMGUI_VERSION_NUM >= 19200
     if (t.fontScale < 0.995f) { ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * t.fontScale); t.pushedFont = true; }
+#else
+    if (t.fontScale < 0.995f) { ImGui::SetWindowFontScale(t.fontScale); t.pushedFont = true; }   // ImGui 1.91
+#endif
     if (flags & (ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX)) ImGui::TableSetupScrollFreeze(freezeCols, (flags & ImGuiTableFlags_ScrollY) ? 1 : 0);
     SetupColumns(t);
     HeaderRow(t);
@@ -733,7 +737,11 @@ void ListView::End() {
         }
         tb.inData = false;
     }
-    if (tb.pushedFont) { ImGui::PopFont(); tb.pushedFont = false; }      // pushed inside the table (its own window when it scrolls): popped there too
+#if IMGUI_VERSION_NUM >= 19200
+    if (tb.pushedFont) { ImGui::PopFont(); tb.pushedFont = false; }
+#else
+    if (tb.pushedFont) { ImGui::SetWindowFontScale(1.0f); tb.pushedFont = false; }
+#endif      // pushed inside the table (its own window when it scrolls): popped there too
     ImGui::EndTable();
     if (tb.indented) { ImGui::Unindent(tb.gutter); tb.indented = false; }
     if (lwin) {                                       // after the table is merged: on top of everything it drew

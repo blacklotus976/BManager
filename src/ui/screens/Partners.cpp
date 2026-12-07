@@ -258,15 +258,6 @@ static void DrawPartnerSettle(int pid) {
     static std::map<int, St> states;
     St& st = states[pid];
     if (st.date.empty()) st.date = CurrentDateString();
-    {   // the table has many columns and lists never scroll sideways: the card gets wide enough once, when the tab is opened
-        static std::set<int> grown;
-        const float want = std::min(1560.0f, ImGui::GetMainViewport()->WorkSize.x - 40.0f);
-        if (!grown.count(pid) && ImGui::GetWindowWidth() < want) {
-            ImGui::SetWindowSize(ImVec2(want, std::max(ImGui::GetWindowHeight(), std::min(860.0f, ImGui::GetMainViewport()->WorkSize.y - 40.0f))));
-            ImGui::SetWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + 20.0f, ImGui::GetWindowPos().y));
-        }
-        grown.insert(pid);
-    }
     static std::map<int, Cached<std::vector<DataConn::SettleRow>>> cache;
     const auto& rows = cache[pid].get(st.settled ? "all" : "open", [&] { return g_app.conn->settleRows(pid, st.settled); });
     for (auto it = st.sel.begin(); it != st.sel.end();) {      // a selection only of rows that can still be settled
@@ -284,6 +275,63 @@ static void DrawPartnerSettle(int pid) {
         g_app.conn->setSettleTerms(t);
     };
 
+    {   // «Πώς δουλεύει»: top right of the tab, the whole story in plain Greek
+        const char* lbl = "(i) Πώς δουλεύει";
+        const float w = ImGui::CalcTextSize(lbl).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - w;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x));
+        if (ImGui::Button(lbl)) ImGui::OpenPopup("Εκκαθάριση: πώς δουλεύει");
+        ImGui::SetNextWindowSize(ImVec2(std::min(780.0f, ImGui::GetMainViewport()->WorkSize.x - 60.0f), std::min(680.0f, ImGui::GetMainViewport()->WorkSize.y - 60.0f)), ImGuiCond_Appearing);
+        bool infoOpen = true;
+        if (ImGui::BeginPopupModal("Εκκαθάριση: πώς δουλεύει", &infoOpen)) {
+            auto H = [](const char* t) { ImGui::Spacing(); ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), "%s", t); };
+            auto P = [](const char* t) { ImGui::TextWrapped("%s", t); };
+            H("Τι είναι η εκκαθάριση");
+            P("Όταν χρεώνουμε μια υπηρεσία που την έκανε συνεργάτης και επιλέγουμε «χωρίς κόστος τώρα», δεν του χρωστάμε τίποτα εκείνη τη στιγμή. "
+              "Όλο το ποσό φαίνεται προσωρινά δικό μας. Εκκαθάριση είναι η στιγμή που «κάνουμε λογαριασμό»: μοιράζουμε τα χρήματα της δουλειάς "
+              "σε ΦΠΑ, μερίδιο του συνεργάτη και δικό μας κέρδος, και γράφεται τι του χρωστάμε.");
+            H("Τα βήματα");
+            P("1. Χρέωση υπηρεσίας με «χωρίς κόστος τώρα» και συνεργάτη (το ποσοστό του προτείνεται από την υπηρεσία, αλλάζει).\n"
+              "2. Ο πελάτης πληρώνει. Μόνο οι δουλειές που εξόφλησε πλήρως μπορούν να εκκαθαριστούν (όσες χρωστάει μένουν στην άκρη).\n"
+              "3. Εδώ: επιλέγετε δουλειές, διορθώνετε ποσοστά / κρατήσεις αν χρειάζεται, και «Εφαρμογή εκκαθάρισης».\n"
+              "4. Το πληρωτέο μπαίνει στα «Χρωστάμε» του συνεργάτη. Τον πληρώνετε όπως κάθε κόστος και καταχωρείτε το Τιμολόγιό του.\n"
+              "5. Όταν όλα έχουν τελειώσει (πληρώθηκε, ήρθε το Τιμολόγιο), «Κλείσιμο οριστικά».");
+            H("Τα μαθηματικά (παράδειγμα: 100 €, ΦΠΑ 24%, συνεργάτης 60%)");
+            P("Μικτό: ό,τι πλήρωσε ο πελάτης, με τον ΦΠΑ μέσα = 100,00 €\n"
+              "Καθαρό: 100 / 1,24 = 80,65 €  →  ΦΠΑ μέσα στην τιμή = 19,35 €\n"
+              "Μερίδιο συνεργάτη: 80,65 × 60% = 48,39 €\n"
+              "ΦΠΑ συνεργάτη (στο Τιμολόγιό του): 48,39 × 24% = 11,61 €\n"
+              "Πληρωτέο στον συνεργάτη: 48,39 + 11,61 = 60,00 €\n"
+              "Κέρδος μας (προ φόρου εισοδήματος): 80,65 − 48,39 = 32,26 €\n"
+              "ΦΠΑ προς το κράτος: 19,35 − 11,61 = 7,74 €  (= 24% του δικού μας 32,26)");
+            P("Έλεγχος: 60,00 στον συνεργάτη + 7,74 στο κράτος + 32,26 σε εμάς = 100,00 €. Τίποτα δεν χάνεται.");
+            H("Οι κρατήσεις (υλικά, εργάτες, έξοδα)");
+            P("Σε κάθε δουλειά μπορείτε να γράψετε κρατήσεις (στη χρέωση ή εδώ, στη στήλη «Κρατήσεις»). Η καθεμία έχει «πού εφαρμόζεται»:");
+            P("• Πριν τη μοιρασιά (το συνηθισμένο): αφαιρείται από το καθαρό πριν μοιραστεί. Το κόστος το σηκώνουμε μαζί με τον συνεργάτη.\n"
+              "   π.χ. 10 € υλικά: (80,65 − 10) × 60% = 42,39 στον συνεργάτη, 28,26 σε εμάς.\n"
+              "• Μετά τη μοιρασιά: αφαιρείται μόνο από το δικό μας μέρος. Το σηκώνουμε μόνοι μας (π.χ. δικός μας εργάτης).\n"
+              "   π.χ. 10 €: ο συνεργάτης παίρνει κανονικά 48,39, εμείς 32,26 − 10 = 22,26.\n"
+              "• Πριν τον ΦΠΑ: αφαιρείται από το μικτό πριν βγει ο ΦΠΑ. Προσοχή: ο ΦΠΑ οφείλεται στο ποσό που πλήρωσε ο πελάτης, "
+              "οπότε ρωτήστε τον λογιστή πριν τη χρησιμοποιήσετε.");
+            P("Πού μπαίνει η κράτηση είναι συμφωνία με τον συνεργάτη, όχι φορολογικός κανόνας. Για την εφορία είναι έξοδα ούτως ή άλλως.");
+            H("Πώς κινούνται τα χρήματα");
+            P("Πριν την εκκαθάριση: ο πελάτης πληρώνει 100 € σε εμάς. Η αρχική οθόνη τα δείχνει στο «Πριν την εκκαθάριση».\n"
+              "Με την εκκαθάριση: γράφεται οφειλή προς τον συνεργάτη (60 €, στα «Χρωστάμε»), ο ΦΠΑ πάει στο «ΦΠΑ προς το κράτος» "
+              "και το υπόλοιπο στο «Καθαρό κέρδος (προ φόρου)».\n"
+              "Πληρωμή συνεργάτη: τον πληρώνετε από την καρτέλα του, με το Τιμολόγιο (μπορείτε να επισυνάψετε PDF / φωτογραφία).\n"
+              "Φόρος εισοδήματος: δεν υπολογίζεται ανά δουλειά. Υπολογίζεται μία φορά τον χρόνο στο συνολικό κέρδος.");
+            H("Ημερομηνία αποκοπής");
+            P("Σε ποιο διάστημα (π.χ. ποιο έτος) ανήκει κάθε δουλειά για τα βιβλία: η ημερομηνία της χρέωσης ή η ημερομηνία που εξοφλήθηκε.");
+            H("Εφαρμογή και «Κλείσιμο οριστικά»");
+            P("Με την εφαρμογή τα νούμερα κάθε δουλειάς «παγώνουν»: δεν αλλάζουν πια ποσοστό, κρατήσεις ή ποσό, και η χρέωση δεν διαγράφεται. "
+              "Η εκκαθάριση μένει «Ανοιχτή» όσο εκκρεμεί η πληρωμή του συνεργάτη ή το Τιμολόγιό του.\n"
+              "Το «Κλείσιμο οριστικά» σημαίνει «τελείωσε, τα βιβλία γι' αυτές τις δουλειές είναι καθαρά». Μετά δεν αλλάζει τίποτα ούτε στην ίδια την εκκαθάριση "
+              "(σημειώσεις, ημερομηνίες). Δεν αναιρείται.");
+            ImGui::Spacing(); ImGui::Separator();
+            if (ImGui::Button("Κατάλαβα", ImVec2(140, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
     ImGui::TextWrapped("Δουλειές του συνεργάτη που χρεώθηκαν «χωρίς κόστος τώρα»: δεν του χρωστάμε τίποτα γι' αυτές μέχρι την εκκαθάριση. "
                        "Επιλέξτε όσες θέλετε να εκκαθαριστούν τώρα (μόνο όσες έχει εξοφλήσει ο πελάτης) και «Εφαρμογή εκκαθάρισης».");
     if (ImGui::Checkbox("Και οι εκκαθαρισμένες", &st.settled)) st.sel.clear();
@@ -296,7 +344,7 @@ static void DrawPartnerSettle(int pid) {
 
     enum { SC_SEL, SC_SERVICE, SC_CLIENT, SC_KIND, SC_DATE, SC_PAIDON, SC_GROSS, SC_COSTS, SC_VATPCT, SC_VAT, SC_NET, SC_PCT, SC_PSHARE, SC_PVAT, SC_PAYABLE, SC_PROFIT, SC_STATUS, SC_ACT, SC_N };
     static const ListColDef cols[SC_N] = { { "", ImGuiTableColumnFlags_WidthFixed, 30.0f, false }, LC("Υπηρεσία"), LC("Πελάτης"), LC("Είδος"), LC("Χρέωση"), LC("Εξόφληση"),
-        LC("Μικτό"), LC("Κρατήσεις"), LC("ΦΠΑ %"), LC("ΦΠΑ"), LC("Καθαρό"), LC("% συν."), LC("Συνεργ."), LC("ΦΠΑ συν."), LC("Πληρωτέο"), LC("Κέρδος"), LC("Κατάσταση"), LCA };
+        LC("Μικτό"), LC("Κρατήσεις"), { "ΦΠΑ %", ImGuiTableColumnFlags_WidthFixed, 72.0f, true }, LC("ΦΠΑ"), LC("Καθαρό"), { "% συν.", ImGuiTableColumnFlags_WidthFixed, 72.0f, true }, LC("Συνεργ."), LC("ΦΠΑ συν."), LC("Πληρωτέο"), LC("Κέρδος"), LC("Κατάσταση"), LCA };
     static std::map<int, ListView> grids;
     auto status = [](const DataConn::SettleRow& r) -> std::string {
         if (r.settlement_id > 0) return "Εκκαθαρίστηκε #" + std::to_string(r.settlement_id) + " (" + DateGr(r.settled_on) + ")";
@@ -358,7 +406,7 @@ static void DrawPartnerSettle(int pid) {
                 const double now = c == SC_PCT ? r.partner_pct : r.vat_rate;
                 const ImGuiID wid = ImGui::GetID(c == SC_PCT ? "##pctcell" : "##vatcell");
                 if (ImGui::GetActiveID() != wid) buf[r.charge_id] = (float)now;
-                ImGui::SetNextItemWidth(std::max(52.0f, ImGui::GetContentRegionAvail().x));
+                ImGui::SetNextItemWidth(64.0f);      // fixed: an input as wide as its column makes the column grow every frame
                 ImGui::InputFloat(c == SC_PCT ? "##pctcell" : "##vatcell", &buf[r.charge_id], 0, 0, "%.2f");
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip(c == SC_PCT ? "Το ποσοστό του συνεργάτη για αυτή τη δουλειά (Enter ή κλικ έξω: αποθήκευση)" : "Ο ΦΠΑ αυτής της δουλειάς (Enter ή κλικ έξω: αποθήκευση)");
                 if (ImGui::IsItemDeactivatedAfterEdit() && std::fabs(buf[r.charge_id] - now) > 0.0001)
@@ -386,7 +434,7 @@ static void DrawPartnerSettle(int pid) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Σε ποια ημερομηνία ανήκει κάθε δουλειά για τα βιβλία (π.χ. ποιο έτος).");
     ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία εκκαθάρισης:"); ImGui::SameLine(); DatePicker("settledate", st.date, ImVec2(0, 1));
     if (st.sel.empty()) ImGui::TextDisabled("Επιλέξτε δουλειές στον πίνακα.");
-    else ImGui::Text("%d δουλειές · μικτό %s · ΦΠΑ %s (στο κράτος %s, μετά τον ΦΠΑ του συνεργάτη) · πληρωτέο στον συνεργάτη %s · κέρδος μας %s",
+    else ImGui::TextWrapped("%d δουλειές · μικτό %s · ΦΠΑ %s (στο κράτος %s, μετά τον ΦΠΑ του συνεργάτη) · πληρωτέο στον συνεργάτη %s · κέρδος μας %s",
                      (int)st.sel.size(), Eur(FromCents(g)).c_str(), Eur(FromCents(v)).c_str(), Eur(FromCents(toState)).c_str(), Eur(FromCents(pay)).c_str(), Eur(FromCents(prof)).c_str());
     ImGui::BeginDisabled(st.sel.empty());
     if (ImGui::Button(("Εφαρμογή εκκαθάρισης (" + std::to_string(st.sel.size()) + ")").c_str())) {
@@ -494,7 +542,8 @@ static void DrawPartnerProfile() {
         return r; });
     if (!pf.found) { g_partnerProfileId = 0; return; }
     bool open = true;
-    ImGui::SetNextWindowSize(ImVec2(1000, 760), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(std::min(1300.0f, ImGui::GetMainViewport()->WorkSize.x - 40.0f), std::min(820.0f, ImGui::GetMainViewport()->WorkSize.y - 40.0f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(640, 420), ImVec2(FLT_MAX, FLT_MAX));
     std::string title = "Καρτέλα συνεργάτη: " + pf.p.name + "###partnerprofile";
     if (ImGui::Begin(title.c_str(), &open)) {
         ImGui::SetWindowFontScale(1.3f); ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1.0f), "%s", pf.p.name.c_str()); ImGui::SetWindowFontScale(1.0f);
@@ -540,18 +589,19 @@ void OpenOffersPage() { GoToPage(PAGE_OFFERS); }
 void OpenNoteFromSearch(const Note& n) { GoToPage(PAGE_NOTES); OpenEditNote(n); }
 
 void DrawPartnersScreen() {
-    enum { PT_NAME, PT_TRADE, PT_PHONE, PT_EMAIL, PT_JOBS, PT_OWED, PT_LAST, PT_IBAN, PT_EXTRA, PT_CREATED, PT_COUNT };
+    enum { PT_NAME, PT_TRADE, PT_PHONE, PT_EMAIL, PT_JOBS, PT_OWED, PT_LAST, PT_IBAN, PT_EXTRA, PT_CREATED, PT_SETTLE, PT_COUNT };
     static const ListColDef cols[PT_COUNT] = {
         { "Όνομα", ImGuiTableColumnFlags_WidthFixed, 230.0f, true },       { "Ειδικότητα", ImGuiTableColumnFlags_WidthFixed, 190.0f, true },
         { "Τηλέφωνο", ImGuiTableColumnFlags_WidthFixed, 140.0f, true },    { "Email", ImGuiTableColumnFlags_WidthFixed, 220.0f, true },
         { "Δουλειές", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },    { "Οφειλόμενα", ImGuiTableColumnFlags_WidthFixed, 130.0f, true },
         { "Τελευταία δουλειά", ImGuiTableColumnFlags_WidthFixed, 150.0f, true },
         { "IBAN", ImGuiTableColumnFlags_WidthFixed, 150.0f, true }, { "Επιπλέον", ImGuiTableColumnFlags_WidthFixed, 150.0f, true },
-        { "Ημ/νία Εισαγωγής", ImGuiTableColumnFlags_WidthFixed, 130.0f, true } };
+        { "Ημ/νία Εισαγωγής", ImGuiTableColumnFlags_WidthFixed, 130.0f, true },
+        { "Προς εκκαθάριση", ImGuiTableColumnFlags_WidthFixed, 150.0f, false } };
     static ListModel<DataConn::PartnerRow> pm; static char q[128] = "";
     static std::string rfrom, rto; static ListView rg; Pager& rpager = rg.pager;
     pm.Init(PT_COUNT, { { PT_NAME, true } }, 20);
-    { static bool once = false; if (!once) { once = true; pm.g.order = { PT_NAME, PT_TRADE, PT_PHONE, PT_EMAIL, PT_IBAN, PT_JOBS, PT_OWED, PT_LAST, PT_EXTRA, PT_CREATED }; } }      // who, how to reach and pay them, their work, then notes (the saved order, if any, replaces it)
+    { static bool once = false; if (!once) { once = true; pm.g.order = { PT_NAME, PT_TRADE, PT_PHONE, PT_EMAIL, PT_IBAN, PT_JOBS, PT_OWED, PT_SETTLE, PT_LAST, PT_EXTRA, PT_CREATED }; } }      // who, how to reach and pay them, their work, then notes (the saved order, if any, replaces it)
     if (rg.pager.pageSize == 10 || rg.pager.pageSize == 0) rg.pager.pageSize = 20;
     ListView& g = pm.g;
 
@@ -603,6 +653,17 @@ void DrawPartnersScreen() {
                 ImGui::TableSetColumnIndex(P(PT_IBAN)); CellText(p.iban.c_str());
                 ImGui::TableSetColumnIndex(P(PT_EXTRA)); CellText(ExtraText(p.extra_json).c_str());
                 ImGui::TableSetColumnIndex(P(PT_CREATED)); CellText(ShowDate(p.created_at.substr(0, 10)).c_str());
+                if (ImGui::TableSetColumnIndex(P(PT_SETTLE))) {       // jobs «χωρίς κόστος τώρα» waiting for their Εκκαθάριση
+                    static Cached<std::map<int, std::pair<int, int>>> soc;
+                    const auto& m = soc.get("", [] { return g_app.conn->settleOpenCounts(); });
+                    auto it = m.find(p.id);
+                    if (it == m.end()) ImGui::TextDisabled("—");
+                    else {
+                        if (it->second.first > 0) ImGui::TextColored(kColWeOwe, "%d έτοιμες", it->second.first); else ImGui::TextDisabled("0 έτοιμες");
+                        if (it->second.second > 0) { ImGui::SameLine(); ImGui::TextDisabled("· %d αναμένουν", it->second.second); }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Έτοιμες: δουλειές «χωρίς κόστος τώρα» που ο πελάτης εξόφλησε, για εκκαθάριση.\nΑναμένουν: ο πελάτης χρωστάει ακόμα.\nΚλικ στη γραμμή → καρτέλα → «Εκκαθάριση δουλειών».");
+                    }
+                }
                 ImGui::PopID();
             }
             g.End();
