@@ -329,6 +329,12 @@ public:
     virtual std::vector<std::string> getTimelineActions(const std::string& dateFilter, int offset, int limit,
                                                           const std::string& category = "", bool friendly = false) = 0;
     virtual void logAction(const std::string& table, int recordId, const std::string& action, const std::string& oldData, const std::string& newData, const std::string& category = "db") = 0;
+    // The business rows of the audit log, newest first (local time): what each write changed, as written by the triggers.
+    // beforeId > 0: only rows older than that one (the next page); from / to (YYYY-MM-DD, local) narrow the days.
+    struct AuditRow {
+        long long id = 0; std::string at, actor, table, action, oldData, newData, reason; int recordId = -1;
+    };
+    virtual std::vector<AuditRow> auditRows(long long beforeId, int limit, const std::string& from = "", const std::string& to = "") = 0;
 
     // --- Metrics ---
     virtual double getTotalPaid(int year, int month, int userId = -1, int serviceId = -1) = 0;
@@ -707,6 +713,35 @@ public:
     virtual std::vector<PartnerRow> pagePartnerRows(const std::string& text, const SortSpec& sort, int offset, int limit) = 0;
     virtual int countPartnerRows(const std::string& text) = 0;
 
+    // --- Εκκαθάριση με συνεργάτη: a job charged «χωρίς κόστος τώρα» is tied to a partner with a split (his %, the ΦΠΑ) and
+    //     cost lines; nothing is owed to him until an Εκκαθάριση over the jobs the clients paid in full (see src/Settle.h).
+    //     Applying it puts what we owe him in the books (one paid-out line per job, paid as any partner cost); closing
+    //     it freezes it for good. The other way (the cost paid to the partner when charging) stays as it is.
+    // a deduction (κράτηση): products, our workers, fees... applied at one of three places (src/Settle.h)
+    struct SettleCost { int id = -1; std::string reason; double amount = 0; std::string stage = "before_split"; };   // before_vat | before_split | after_split
+    struct SettleTerms { int charge_id = -1, partner_id = -1; double partner_pct = 0, vat_rate = 24; std::vector<SettleCost> costs; };
+    struct SettleRow {
+        int charge_id = -1, user_id = -1, service_id = -1, contract_id = -1, settlement_id = -1;
+        std::string service, client, kind, kindLabel;     // kind: service | package | contract | plan (installments)
+        std::string charge_date, paid_on, settled_on, status;
+        double gross = 0, paid = 0, balance = 0, partner_pct = 0, vat_rate = 24, ded_before_vat = 0, ded_before_split = 0, ded_after_split = 0;
+        bool fullyPaid = false;
+        std::vector<SettleCost> costs;
+    };
+    struct Settlement { int id = -1, partner_id = -1, lines = 0; std::string settle_date, cutoff_rule, status, created_at, closed_at, notes;
+                        double gross = 0, vat = 0, payable = 0, profit = 0; };
+    // suggested split of a service (pct < 0: none set)
+    virtual bool getServiceSplit(int serviceId, double& partnerPct, double& vatRate) = 0;
+    virtual bool setServiceSplit(int serviceId, double partnerPct, double vatRate) = 0;     // pct < 0 removes it
+    virtual bool setSettleTerms(const SettleTerms& t) = 0;        // a charge's partner, split and deductions (refused once settled)
+    virtual SettleTerms getSettleTerms(int chargeId) = 0;         // charge_id -1: the charge has none
+    // the jobs tied to this partner (settled ones too when asked), oldest first
+    virtual std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) = 0;
+    // cutoffRule "charge" (the charge's date) or "paid" (the day it was paid in full). The new Εκκαθάριση's id, or -1.
+    virtual int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) = 0;
+    virtual std::vector<Settlement> getSettlements(int partnerId) = 0;
+    virtual bool closeSettlement(int id) = 0;                     // for good: its lines and their jobs' terms never change again
+
     // --- Deleted things. Nothing is ever lost: a deleted service / partner / note / client is only HIDDEN (the row stays);
     // a deleted charge / building / apartment is removed from the live tables but its full record is kept here as JSON.
     // Both show up in the archive, searchable, e.g. for tax questions about the past.
@@ -979,4 +1014,10 @@ public:
     virtual bool setServiceItems(int serviceId, const std::vector<ServiceItem>& items) = 0;
     // what a service charge used from the store (logged against the charge; no money)
     virtual bool logStoreUse(int chargeId, const std::vector<ServiceItem>& used, const std::string& date) = 0;
+    // A correction from «Ιστορικό ενεργειών»: one charge (ours to a client, or our cost to a partner) gets a new amount and a
+    // new paid sum, together or not at all; owed = due - paid follows. More paid = a new payment on the charge's date;
+    // less = trims the money that paid only this charge (not money with an issued receipt). The reason goes in the audit log,
+    // so the before and the after stay in the history. Works on contract months and building shares too.
+    virtual bool reviseCharge(int chargeId, double newDue, double newPaid, const std::string& reason) = 0;
+    virtual int jointOpOfCharge(int chargeId) = 0;     // the κοινόχρηστο a charge (a resident's share or its cost) belongs to, -1 = none
 };

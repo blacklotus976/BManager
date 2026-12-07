@@ -1,7 +1,7 @@
 // UI test driver (see UiTest.h). A script, one step per line:
 //   click / dclick / rclick / hover <target>          field <target> = <text>      type <text>      key <Enter|Tab|Escape|...>
 //   clear (select all + delete in the active field)    drag <target> => dx,dy       dragto <target> => <target>
-//   scrollto <target>   waitfor <target>   expect <target>   expectno <target>   wait <frames>   shot <name>
+//   scrollto <target>   waitfor <target>   expect <target>   expectno <target>   wait <frames>   sleep <seconds>   shot <name>
 //   check <sql> => <expected first value>              log <text>                   quit
 // <target> = a widget's label (the part before ##, or the whole label), "~text" = contains; options after " | ":
 //   win=<part of the window name>   n=<which match, 1 = first>   at=<0..1: where across the item to click, e.g. 0.02 = its left end>
@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include <ctime>
+#include <chrono>
 
 namespace uitest {
 namespace {
@@ -55,7 +56,7 @@ void Log(const char* fmt, ...) {
 void Pass(const std::string& what) { g_pass++; Log("OK    %s", what.c_str()); }
 void Fail(const std::string& what) { g_fail++; Log("FAIL  %s", what.c_str()); char n[32]; std::snprintf(n, sizeof n, "fail_%02d", g_fail); g_shot = n; }
 
-struct Target { std::string label, win; int n = 1; bool contains = false; float atX = -1.0f; };   // atX: where across the item to click (0..1), else its centre
+struct Target { std::string label, win; int n = 1; bool contains = false; float atX = -1.0f; double secs = 0; };   // secs: wait at least this long (clock time) before giving up   // atX: where across the item to click (0..1), else its centre
 Target ParseTarget(const std::string& spec) {
     Target t; std::vector<std::string> parts; size_t a = 0;
     while (true) { size_t b = spec.find(" | ", a); parts.push_back(Trim(spec.substr(a, b == std::string::npos ? std::string::npos : b - a))); if (b == std::string::npos) break; a = b + 3; }
@@ -65,6 +66,7 @@ Target ParseTarget(const std::string& spec) {
         if (parts[i].rfind("win=", 0) == 0) t.win = parts[i].substr(4);
         else if (parts[i].rfind("n=", 0) == 0) t.n = std::max(1, std::atoi(parts[i].c_str() + 2));
         else if (parts[i].rfind("at=", 0) == 0) t.atX = (float)std::atof(parts[i].c_str() + 3);
+        else if (parts[i].rfind("secs=", 0) == 0) t.secs = std::atof(parts[i].c_str() + 5);
     }
     return t;
 }
@@ -186,12 +188,19 @@ bool Step(const std::string& rawLine) {
     auto need = [&](const Target& t, const Item*& it) -> int {           // 1 found, 0 keep waiting, 2 failed
         it = Find(t, true);
         if (it) return 1;
-        if (++g_tries < kMaxTries) return 0;
+        // frames are not time (this window draws as fast as it can): secs= also waits for the clock, e.g. a server starting
+        static std::chrono::steady_clock::time_point since; if (g_tries == 0) since = std::chrono::steady_clock::now();
+        const bool timeLeft = t.secs > 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count() < t.secs;
+        if (++g_tries < kMaxTries || timeLeft) return 0;
         int cnt = 0; const Item* any = Find(t, false, &cnt);
         Fail(cmd + " '" + t.label + "': " + (cnt ? "exists but not clickable: " + (any ? WhyHidden(*any) : std::string("the n-th is missing")) : std::string("not found")));
         return 2;
     };
     if (cmd == "wait") { g_wait = std::max(1, std::atoi(rest.c_str())); return true; }
+    if (cmd == "sleep") {                   // clock time (the frames keep coming): sleep <seconds>
+        static std::chrono::steady_clock::time_point since; if (g_tries++ == 0) since = std::chrono::steady_clock::now();
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count() >= std::atof(rest.c_str());
+    }
     if (cmd == "log") { Log("----  %s", rest.c_str()); return true; }
     if (cmd == "shot") { g_shot = rest; return true; }
     if (cmd == "quit") { g_done = true; return true; }

@@ -36,6 +36,7 @@ else()
     # Linux/macOS: system GLFW (libglfw3-dev) + Dear ImGui built from a source
     # checkout pointed to by IMGUI_DIR (see build_linux.sh).
     find_package(glfw3 REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)      # HttpConn (the .NET server connection): apt install nlohmann-json3-dev
     if(NOT IMGUI_DIR)
         message(FATAL_ERROR "Set -DIMGUI_DIR=<path to a Dear ImGui checkout>")
     endif()
@@ -63,8 +64,35 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src/ui)
 set(SOURCES
     src/main.cpp
     src/SqliteConn.cpp
+    src/HttpConn.cpp
+    src/ServerLink.cpp
     src/Seed.cpp
     src/ui/App.cpp
+    src/ui/AppCore.cpp
+    src/ui/ListView.cpp
+    src/ui/Nav.cpp
+    src/ui/Pickers.cpp
+    src/ui/screens/Buildings.cpp
+    src/ui/screens/Charges.cpp
+    src/ui/screens/Clients.cpp
+    src/ui/screens/Contracts.cpp
+    src/ui/screens/Dashboard.cpp
+    src/ui/screens/History.cpp
+    src/ui/screens/Home.cpp
+    src/ui/screens/Joint.cpp
+    src/ui/screens/Ledger.cpp
+    src/ui/screens/Management.cpp
+    src/ui/screens/ManagementBills.cpp
+    src/ui/screens/Notes.cpp
+    src/ui/screens/Offers.cpp
+    src/ui/screens/Partners.cpp
+    src/ui/screens/QuickCharge.cpp
+    src/ui/screens/Scoring.cpp
+    src/ui/screens/Search.cpp
+    src/ui/screens/Services.cpp
+    src/ui/screens/Settings.cpp
+    src/ui/screens/Storage.cpp
+    src/ui/screens/Story.cpp
     src/ui/DatePicker.cpp
     src/ui/MediaViewer.cpp
     src/ui/StbImage.cpp
@@ -80,7 +108,11 @@ target_link_libraries(PropertyManager PRIVATE
     imgui::imgui
     glfw
     OpenGL::GL
+    nlohmann_json::nlohmann_json
 )
+if(WIN32)
+    target_link_libraries(PropertyManager PRIVATE winhttp)      # HttpConn: Settings -> "Μέσω server"
+endif()
 target_include_directories(PropertyManager PRIVATE third_party/stb)
 
 # ---- Optional in-app video playback (FFmpeg). Without it the app still builds and opens videos with the
@@ -136,6 +168,9 @@ add_test(NAME money COMMAND money_test)
 add_executable(receipts_test EXCLUDE_FROM_ALL tests/receipts_test.cpp src/SqliteConn.cpp)
 target_link_libraries(receipts_test PRIVATE sqlite3_vendored)
 add_test(NAME receipts COMMAND receipts_test)
+add_executable(settle_test EXCLUDE_FROM_ALL tests/settle_test.cpp src/SqliteConn.cpp)
+target_link_libraries(settle_test PRIVATE sqlite3_vendored)
+add_test(NAME settle COMMAND settle_test)
 
 add_executable(history_test EXCLUDE_FROM_ALL tests/history_test.cpp src/SqliteConn.cpp)
 target_link_libraries(history_test PRIVATE sqlite3_vendored)
@@ -192,6 +227,12 @@ add_test(NAME residents COMMAND residents_test)
 add_executable(receipt_probe_test EXCLUDE_FROM_ALL tests/receipt_probe_test.cpp src/SqliteConn.cpp)
 target_link_libraries(receipt_probe_test PRIVATE sqlite3_vendored)
 add_test(NAME receipt_probe COMMAND receipt_probe_test)
+# the .NET backend must answer like SqliteConn: parity_test <backend/BManager.Api/bin/Release/net9.0/BManager.Api.dll>
+# (not in ctest: it needs the backend built first; Windows only, HttpConn uses WinHTTP)
+if(WIN32)
+    add_executable(parity_test EXCLUDE_FROM_ALL tests/parity_test.cpp src/HttpConn.cpp src/SqliteConn.cpp)
+    target_link_libraries(parity_test PRIVATE sqlite3_vendored nlohmann_json::nlohmann_json winhttp)
+endif()
 # the databases that ship with the program: make_release_dbs <folder> -> data.db + empty.db
 add_executable(make_release_dbs EXCLUDE_FROM_ALL tools/make_release_dbs.cpp src/SqliteConn.cpp)
 target_link_libraries(make_release_dbs PRIVATE sqlite3_vendored)

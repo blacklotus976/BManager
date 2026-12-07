@@ -1,0 +1,81 @@
+# Through the .NET server (config.ini data_mode=server; give BM_TEST_PAGE=12 so the app opens on Ρυθμίσεις): the first start
+# makes the admin, the admin makes a worker, acts as a worker (a service made then goes through the server and the audit log
+# says so), switches back, logs out and the worker logs in (no role switch, no accounts for a worker). Plain text lines are not
+# items the driver can find, so the steps look for buttons and check the database. At the end it switches back to the
+# database, to the server again and back (run_server.ps1 -Watch shows the server going down / up / down meanwhile). Run it with tests/ui/run_server.ps1 (it writes that config.ini).
+wait 10
+log ---- first start: the admin
+waitfor Δημιουργία και σύνδεση | secs=30
+field ##user = admin
+click ##pass
+type demo-admin-pass
+field ##pass2 = demo-admin-pass
+waitfor Αποσύνδεση / άλλος χρήστης
+expect worker
+check SELECT role || '/' || (password_hash <> 'demo-admin-pass') || '/' || (length(password_hash) > 40) FROM app_accounts WHERE username = 'admin' => admin/1/1
+shot settings_admin
+
+log ---- a worker account
+click Λογαριασμοί (μόνο admin)
+field ##nu = worker1
+click ##np
+type worker-pass-01
+click + Λογαριασμός
+expect Απενεργοποίηση
+check SELECT role || '/' || active FROM app_accounts WHERE username = 'worker1' => worker/1
+shot accounts
+
+log ---- the admin acts as a worker: the accounts are gone
+click worker
+expectno Λογαριασμοί (μόνο admin)
+expect admin
+shot acting_worker
+
+log ---- a service made now goes through the server; the audit log names the account and the role
+click Υπηρεσίες | win=##nav
+click + Νέα Υπηρεσία
+field Ετικέτα | win=Στοιχεία Υπηρεσίας = Υπηρεσία μέσω server
+click Αποθήκευση | win=Στοιχεία Υπηρεσίας
+click Επιβεβαίωση
+check SELECT actor FROM audit_log WHERE table_name = 'services' ORDER BY id DESC LIMIT 1 => admin@api as worker
+expect ~Υπηρεσία μέσω server
+shot services
+
+log ---- back to admin, log out, the worker logs in
+click Ρυθμίσεις | win=##nav
+click admin
+expect Λογαριασμοί (μόνο admin)
+click Αποσύνδεση / άλλος χρήστης
+waitfor ##user
+field ##user = worker1
+click ##pass
+type worker-pass-01
+key Enter
+waitfor Αποσύνδεση / άλλος χρήστης
+expectno client
+expectno Λογαριασμοί (μόνο admin)
+check SELECT last_login_at IS NOT NULL FROM app_accounts WHERE username = 'worker1' => 1
+shot worker
+
+log ---- the switch in Settings: back to the database (the server stops), to the server again (login), back again
+click Απευθείας στη βάση (C++)
+waitfor Μέσω server (.NET)
+expectno Αποσύνδεση / άλλος χρήστης
+check SELECT COUNT(*) FROM services WHERE label = 'Υπηρεσία μέσω server' => 1
+log SERVER-OFF-1
+sleep 3
+click Μέσω server (.NET)
+waitfor ##user | secs=30
+field ##user = admin
+click ##pass
+type demo-admin-pass
+key Enter
+waitfor Αποσύνδεση / άλλος χρήστης
+log SERVER-ON-2
+sleep 3
+click Απευθείας στη βάση (C++)
+waitfor Μέσω server (.NET)
+log SERVER-OFF-2
+sleep 3
+shot direct_again
+quit

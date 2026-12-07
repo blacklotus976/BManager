@@ -1,0 +1,9 @@
+bin/
+obj/
+*.user
+.vs/
+# databases and secrets never go to git
+*.db
+*.db-wal
+*.db-shm
+appsettings.*.local.json

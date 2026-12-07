@@ -1,6 +1,9 @@
 #include <memory>
 #include <string>
 #include <fstream>
+#include <cstring>
+#include <filesystem>
+#include <vector>
 #include "SqliteConn.h"
 #include "ErrorLog.h"
 #include "Seed.h"
@@ -98,12 +101,29 @@ static std::string RelativeToExe(const std::string& path) {
     std::string here = DirNextToExe();
     return (!here.empty() && path.compare(0, here.size(), here) == 0) ? path.substr(here.size()) : path;
 }
-static void WriteConfig(const std::string& dbPath, const std::string& mainDb) {
+// Sets these keys in config.ini and keeps every other line ("" = the key is removed).
+static void SetConfigValues(const std::vector<std::pair<std::string, std::string>>& values) {
+    std::vector<std::string> lines;
+    { std::ifstream in(ConfigPath()); std::string line;
+      while (std::getline(in, line)) {
+          while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+          bool replaced = false;
+          for (auto& [k, v] : values) if (line.compare(0, k.size() + 1, k + "=") == 0) { replaced = true; break; }
+          if (!replaced && !line.empty()) lines.push_back(line);
+      } }
+    std::vector<std::string> head;
+    for (auto& [k, v] : values) if (!v.empty()) head.push_back(k + "=" + v);
     std::ofstream f(ConfigPath(), std::ios::trunc);
     if (!f.is_open()) return;
-    f << "db_path=" << dbPath << "\n";
-    if (!mainDb.empty()) f << "main_db=" << mainDb << "\n";      // the full database to come back to from empty.db
+    for (auto& l : head) f << l << "\n";
+    for (auto& l : lines) f << l << "\n";
 }
+static void WriteConfig(const std::string& dbPath, const std::string& mainDb) {
+    SetConfigValues({ {"db_path", dbPath}, {"main_db", mainDb} });      // main_db: the full database to come back to from empty.db
+}
+std::string ReadConfigSetting(const std::string& key) { return ReadConfigValue(key); }
+std::string AppFolder() { return DirNextToExe(); }
+void WriteConfigSettings(const std::vector<std::pair<std::string, std::string>>& values) { SetConfigValues(values); }
 static bool IsEmptyDb(const std::string& path) {
     return path.size() >= 8 && path.compare(path.size() - 8, 8, "empty.db") == 0;
 }
@@ -126,11 +146,16 @@ bool SwitchDatabaseAndRelaunch(const std::string& currentDbPath, const std::stri
     if (which == "fruits" && !DatabaseFileExists("fruits.db")) return false;
     if (which == "small" && !DatabaseFileExists("small.db")) return false;
     WriteConfig(target, mainDb);
+    return RelaunchApp();
+}
+
+bool RelaunchApp() {
 #ifdef _WIN32
     char exe[MAX_PATH]; DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
     if (n == 0 || n == MAX_PATH) return false;
     STARTUPINFOA si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
-    std::string cmd = std::string("\"") + exe + "\"", dir = DirNextToExe();
+    // the new instance waits until this one has closed (its database handles and the server it started go with it)
+    std::string cmd = std::string("\"") + exe + "\" --wait-pid=" + std::to_string(GetCurrentProcessId()), dir = DirNextToExe();
     if (!CreateProcessA(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi)) return false;
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
     return true;
@@ -140,7 +165,9 @@ bool SwitchDatabaseAndRelaunch(const std::string& currentDbPath, const std::stri
 }
 
 #ifdef _WIN32
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR cmdLine, int) {
+    if (const char* w = cmdLine ? std::strstr(cmdLine, "--wait-pid=") : nullptr)      // started by RelaunchApp
+        if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)std::strtoul(w + 11, nullptr, 10))) { WaitForSingleObject(old, 15000); CloseHandle(old); }
 #else
 int main() {
 #endif
@@ -165,6 +192,8 @@ int main() {
         auto conn = std::make_unique<SqliteConn>(dbPath);
         if (!dbExisted && !IsEmptyDb(dbPath) && !IsFruitsDb(dbPath) && !IsSmallDb(dbPath)) seedDemoDataIfEmpty(conn.get(), DirNextToExe() + "demo_media");
         conn->autoBackup();   // one copy per day in <db folder>/backups, newest 14 kept
+        // the app always opens the file itself; Settings -> "Σύνδεση δεδομένων" can put the .NET server in front of it
+        // (config.ini data_mode=server: RunApp starts it and asks for a login)
         return RunApp(conn.get(), dbPath);
     } catch (const std::exception& e) {
         errlog::Write("crash", e.what());     // logs/errors.csv: what stopped the app, for the next start

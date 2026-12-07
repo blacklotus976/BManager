@@ -570,7 +570,8 @@ int main(int argc, char** argv) {
             CHECK(w.whole && ToCents(w.total) == 15000 && ToCents(w.owed) == 15000);
             auto ws = c.getBillShares(wm); CHECK(ws.size() == 1 && ws[0].user_id == bc && ws[0].apartment_id <= 0 && ws[0].apartment == "Όλη η πολυκατοικία" && ToCents(ws[0].balance) == 15000);
             CHECK(one("SELECT COUNT(*) FROM joint_shares WHERE op_id = " + std::to_string(w.op_id)) == "0");
-            int rm = c.addMonthlyBill(bid, "2026-12", "", {{"ΔΕΗ", 40}}, {s1}); CHECK(rm > 0);
+            JointShare s12 = s1; s12.amount = 40;                       // the month's shares add up to its expenses
+            int rm = c.addMonthlyBill(bid, "2026-12", "", {{"ΔΕΗ", 40}}, {s12}); CHECK(rm > 0);
             DataConn::MonthlyBill r; for (auto& x : c.getMonthlyBills(bid, "2026-12")) if (x.id == rm) r = x;
             CHECK(!r.whole && c.getBillShares(rm).size() == 1 && c.getBillShares(rm)[0].user_id == U);
             JointShare bad; bad.user_id = U; bad.apartment_id = 0; bad.amount = 5; CHECK(c.addMonthlyBill(bid, "2026-12", "", {{"Χ", 5}}, {bad}) < 0); c.takeLastError();   // only the building itself goes without an apartment

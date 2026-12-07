@@ -1,0 +1,320 @@
+// The navigation bar: pages, icons, page names.
+#include "Ui.h"
+static int g_page = PAGE_HOME;
+int CurrentPage() { return g_page; }
+void GoToPage(int page) { g_page = page; }
+// a jump into Χρεώσεις from elsewhere (the home page): 1 = what clients owe us, to collect; 2 = what we owe our partners, to pay.
+// Kept for a couple of frames (a tab chosen by code shows on the next frame); the list's filters are set to show just that.
+static int g_ledgerJump = 0, g_ledgerJumpFrames = 0;
+int LedgerJump() { return g_ledgerJump; }
+void LedgerJumpFrame() { if (g_ledgerJumpFrames > 0 && --g_ledgerJumpFrames == 0) g_ledgerJump = 0; }
+void JumpToLedger(int what) { g_page = PAGE_LEDGER; g_ledgerJump = what; g_ledgerJumpFrames = 3; }
+enum NavIcon { IC_HOME, IC_PERSON, IC_BUILDING, IC_DOOR, IC_TAG, IC_PIE, IC_BOX, IC_COINS, IC_RECEIPT, IC_PERCENT,
+               IC_SEARCH, IC_NOTE, IC_CHART, IC_GEAR, IC_PEOPLE, IC_CONTRACT, IC_CUBE, IC_BOLT, IC_STORY };
+
+static void DrawNavIcon(ImDrawList* dl, ImVec2 c, float s, int icon, ImU32 col) {
+    const float t = std::max(1.6f, s * 0.08f);          // stroke
+    const float h = s * 0.5f;
+    auto P = [&](float x, float y) { return ImVec2(c.x + x * h, c.y + y * h); };
+    switch (icon) {
+    case IC_HOME:
+        dl->AddTriangle(P(-0.95f, -0.05f), P(0, -0.9f), P(0.95f, -0.05f), col, t);
+        dl->AddRect(P(-0.7f, -0.05f), P(0.7f, 0.85f), col, 1.0f, 0, t);
+        dl->AddRectFilled(P(-0.18f, 0.3f), P(0.18f, 0.85f), col);
+        break;
+    case IC_PERSON:
+        dl->AddCircle(P(0, -0.45f), h * 0.38f, col, 20, t);
+        dl->PathArcTo(P(0, 0.95f), h * 0.8f, 3.14159f * 1.05f, 3.14159f * 1.95f, 20); dl->PathStroke(col, 0, t);
+        break;
+    case IC_BUILDING:
+        dl->AddRect(P(-0.6f, -0.9f), P(0.6f, 0.9f), col, 1.0f, 0, t);
+        for (int r = 0; r < 3; r++) for (int k = 0; k < 2; k++) {
+            float x = -0.32f + k * 0.42f, y = -0.6f + r * 0.42f;
+            dl->AddRectFilled(P(x, y), P(x + 0.22f, y + 0.22f), col);
+        }
+        dl->AddRectFilled(P(-0.12f, 0.55f), P(0.12f, 0.9f), col);
+        break;
+    case IC_DOOR:
+        dl->AddRect(P(-0.5f, -0.9f), P(0.5f, 0.9f), col, 1.0f, 0, t);
+        dl->AddCircleFilled(P(0.25f, 0.05f), h * 0.1f, col);
+        dl->AddLine(P(-0.85f, 0.9f), P(0.85f, 0.9f), col, t);
+        break;
+    case IC_TAG:
+        dl->PathLineTo(P(-0.9f, -0.15f)); dl->PathLineTo(P(-0.15f, -0.9f)); dl->PathLineTo(P(0.85f, -0.9f));
+        dl->PathLineTo(P(0.85f, 0.1f)); dl->PathLineTo(P(0.1f, 0.85f)); dl->PathStroke(col, ImDrawFlags_Closed, t);
+        dl->AddCircle(P(0.45f, -0.5f), h * 0.13f, col, 12, t);
+        break;
+    case IC_PIE:
+        dl->AddCircle(c, h * 0.85f, col, 28, t);
+        dl->AddLine(c, P(0, -0.85f), col, t); dl->AddLine(c, P(0.74f, 0.42f), col, t); dl->AddLine(c, P(-0.74f, 0.42f), col, t);
+        break;
+    case IC_BOX:
+        dl->AddRect(P(-0.8f, -0.35f), P(0.8f, 0.85f), col, 1.0f, 0, t);
+        dl->AddQuad(P(-0.8f, -0.35f), P(-0.45f, -0.85f), P(0.45f, -0.85f), P(0.8f, -0.35f), col, t);
+        dl->AddLine(P(-0.2f, -0.35f), P(-0.2f, 0.2f), col, t); dl->AddLine(P(0.2f, -0.35f), P(0.2f, 0.2f), col, t);
+        break;
+    case IC_COINS:
+        dl->AddRect(P(-0.95f, -0.55f), P(0.95f, 0.55f), col, 2.0f, 0, t);
+        dl->AddCircle(c, h * 0.3f, col, 18, t);
+        dl->AddCircleFilled(P(-0.65f, 0), h * 0.08f, col); dl->AddCircleFilled(P(0.65f, 0), h * 0.08f, col);
+        break;
+    case IC_RECEIPT: {
+        dl->PathLineTo(P(-0.65f, 0.9f)); dl->PathLineTo(P(-0.65f, -0.9f)); dl->PathLineTo(P(0.65f, -0.9f)); dl->PathLineTo(P(0.65f, 0.9f));
+        dl->PathLineTo(P(0.43f, 0.7f)); dl->PathLineTo(P(0.22f, 0.9f)); dl->PathLineTo(P(0.0f, 0.7f)); dl->PathLineTo(P(-0.22f, 0.9f));
+        dl->PathLineTo(P(-0.43f, 0.7f)); dl->PathStroke(col, ImDrawFlags_Closed, t);
+        for (int i = 0; i < 3; i++) dl->AddLine(P(-0.38f, -0.55f + i * 0.38f), P(0.38f, -0.55f + i * 0.38f), col, t);
+        break; }
+    case IC_PERCENT:
+        dl->AddLine(P(0.7f, -0.8f), P(-0.7f, 0.8f), col, t * 1.2f);
+        dl->AddCircle(P(-0.5f, -0.5f), h * 0.25f, col, 16, t); dl->AddCircle(P(0.5f, 0.5f), h * 0.25f, col, 16, t);
+        break;
+    case IC_SEARCH:
+        dl->AddCircle(P(-0.2f, -0.2f), h * 0.55f, col, 24, t * 1.1f);
+        dl->AddLine(P(0.22f, 0.22f), P(0.85f, 0.85f), col, t * 1.6f);
+        break;
+    case IC_NOTE:
+        dl->PathLineTo(P(-0.7f, -0.85f)); dl->PathLineTo(P(0.35f, -0.85f)); dl->PathLineTo(P(0.7f, -0.5f)); dl->PathLineTo(P(0.7f, 0.85f));
+        dl->PathLineTo(P(-0.7f, 0.85f)); dl->PathStroke(col, ImDrawFlags_Closed, t);
+        for (int i = 0; i < 3; i++) dl->AddLine(P(-0.4f, -0.3f + i * 0.35f), P(0.4f, -0.3f + i * 0.35f), col, t);
+        break;
+    case IC_CHART:
+        dl->AddLine(P(-0.9f, 0.85f), P(0.9f, 0.85f), col, t);
+        dl->AddRectFilled(P(-0.7f, 0.1f), P(-0.3f, 0.85f), col); dl->AddRectFilled(P(-0.2f, -0.6f), P(0.2f, 0.85f), col);
+        dl->AddRectFilled(P(0.3f, -0.2f), P(0.7f, 0.85f), col);
+        break;
+    case IC_PEOPLE:
+        dl->AddCircle(P(-0.35f, -0.45f), h * 0.3f, col, 18, t);
+        dl->PathArcTo(P(-0.35f, 0.95f), h * 0.62f, 3.14159f * 1.05f, 3.14159f * 1.95f, 18); dl->PathStroke(col, 0, t);
+        dl->AddCircle(P(0.5f, -0.25f), h * 0.24f, col, 16, t);
+        dl->PathArcTo(P(0.5f, 0.95f), h * 0.5f, 3.14159f * 1.1f, 3.14159f * 1.9f, 16); dl->PathStroke(col, 0, t);
+        break;
+    case IC_GEAR: {
+        for (int i = 0; i < 8; i++) {
+            float a = i * 3.14159f / 4.0f;
+            dl->AddLine(P(std::cos(a) * 0.55f, std::sin(a) * 0.55f), P(std::cos(a) * 0.92f, std::sin(a) * 0.92f), col, t * 2.0f);
+        }
+        dl->AddCircle(c, h * 0.6f, col, 24, t * 1.4f);
+        dl->AddCircle(c, h * 0.22f, col, 16, t);
+        break; }
+    case IC_CUBE: {                                      // a cube in perspective
+        const ImVec2 f0 = P(-0.75f, -0.35f), f1 = P(0.35f, -0.35f), f2 = P(0.35f, 0.8f), f3 = P(-0.75f, 0.8f);
+        const ImVec2 b0 = P(-0.35f, -0.8f), b1 = P(0.75f, -0.8f), b2 = P(0.75f, 0.35f);
+        dl->AddQuad(f0, f1, f2, f3, col, t);
+        dl->AddLine(f0, b0, col, t); dl->AddLine(f1, b1, col, t); dl->AddLine(f2, b2, col, t);
+        dl->AddLine(b0, b1, col, t); dl->AddLine(b1, b2, col, t);
+        dl->AddCircleFilled(P(-0.2f, 0.22f), h * 0.12f, col);
+        break; }
+    case IC_BOLT: {                                      // a charge: a lightning bolt, in the same line style as the other icons
+        const ImVec2 b[6] = { P(0.25f, -0.95f), P(-0.55f, 0.12f), P(-0.02f, 0.12f), P(-0.25f, 0.95f), P(0.58f, -0.15f), P(0.05f, -0.15f) };
+        dl->AddPolyline(b, 6, col, ImDrawFlags_Closed, t);
+        break; }
+    case IC_STORY: {                                     // a clock with an arrow turning back: what happened, in order
+        dl->AddCircle(c, h * 0.78f, col, 28, t);
+        dl->AddLine(c, P(0, -0.5f), col, t); dl->AddLine(c, P(0.38f, 0.18f), col, t);
+        dl->PathArcTo(c, h * 1.0f, 3.14159f * 0.80f, 3.14159f * 1.25f, 10); dl->PathStroke(col, 0, t);
+        dl->AddTriangleFilled(P(-0.98f, -0.30f), P(-0.62f, -0.88f), P(-0.40f, -0.40f), col);
+        break; }
+    case IC_CONTRACT: {                                  // a signed page with a seal
+        const float w = s * 0.34f, hh = s * 0.46f;
+        dl->AddRect(ImVec2(c.x - w, c.y - hh), ImVec2(c.x + w, c.y + hh), col, 2.0f, 0, t);
+        dl->AddLine(ImVec2(c.x - w * 0.55f, c.y - hh * 0.5f), ImVec2(c.x + w * 0.55f, c.y - hh * 0.5f), col, t);
+        dl->AddLine(ImVec2(c.x - w * 0.55f, c.y - hh * 0.1f), ImVec2(c.x + w * 0.55f, c.y - hh * 0.1f), col, t);
+        dl->AddCircleFilled(ImVec2(c.x + w * 0.3f, c.y + hh * 0.5f), s * 0.11f, col);
+        break; }
+    }
+}
+
+// each page: its icon, its full name (the button's id and its tooltip) and the short word written under the icon
+struct NavItem { int page; int icon; const char* label; const char* caption; };
+static const char* PageLabel(int page);
+static const NavItem kNavItems[] = {
+    { PAGE_HOME, IC_HOME, "Αρχική", "Αρχική" },                  { PAGE_CLIENTS, IC_PERSON, "Πελάτες", "Πελάτες" },
+    { PAGE_JOINT, IC_PIE, "Διαχείριση", "Διαχείριση" },          { PAGE_SERVICES, IC_TAG, "Υπηρεσίες", "Υπηρεσίες" },
+    { PAGE_PACKAGES, IC_BOX, "Πακέτα Υπηρεσιών", "Πακέτα" },     { PAGE_CONTRACTS, IC_CONTRACT, "Συμβάσεις", "Συμβάσεις" },
+    { PAGE_LEDGER, IC_RECEIPT, kReceipts ? "Χρεώσεις Πληρωμές Αποδείξεις" : "Χρεώσεις Πληρωμές", "Χρεώσεις" },
+    { PAGE_SCORING, IC_CHART, "Αξιολόγηση", "Αξιολόγηση" },      { PAGE_PARTNERS, IC_PEOPLE, "Συνεργάτες", "Συνεργάτες" },
+    { PAGE_OFFERS, IC_PERCENT, "Προσφορές", "Προσφορές" },       { PAGE_SEARCH, IC_SEARCH, "Αναζήτηση", "Αναζήτηση" },
+    { PAGE_NOTES, IC_NOTE, "Σημειώσεις", "Σημειώσεις" },          { PAGE_STORAGE, IC_BOX, "Αποθήκη", "Αποθήκη" },
+    { PAGE_STORY, IC_STORY, "Ιστορικό ενεργειών", "Ενέργειες" },
+};
+// The size of the letters, for the whole app (1 = normal; kept in ui_prefs.ini). The «Αα» button of the bar sets it, and
+// Ctrl + / Ctrl - / Ctrl 0 anywhere. Every text, list, button and the bar itself follow it.
+static float g_textScale = 1.0f;
+float TextScale() { return g_textScale; }
+void PresetTextScale(float s) { g_textScale = s; }      // (read from ui_prefs.ini before the window exists)
+static const float kTextScaleMin = 0.85f, kTextScaleMax = 1.5f;
+// the letters and every padding / spacing grow together (as with the screen's own scaling), from the style as it was set up
+void SetTextScale(float s) {
+    static ImGuiStyle base; static bool haveBase = false;
+    if (!haveBase) { base = ImGui::GetStyle(); haveBase = true; }
+    g_textScale = std::clamp(std::round(s * 20.0f) / 20.0f, kTextScaleMin, kTextScaleMax);
+    ImGuiStyle& st = ImGui::GetStyle();
+    st = base; st.ScaleAllSizes(g_textScale); st.FontScaleMain = g_textScale;
+}
+void TextScaleKeys() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!io.KeyCtrl || io.WantTextInput) return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) SetTextScale(g_textScale + 0.1f);
+    if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) SetTextScale(g_textScale - 0.1f);
+    if (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false)) SetTextScale(1.0f);
+}
+// the bar's height follows the size of the letters
+// The menu: icons with their names under them (full), or just the icons on a thinner bar (compact; the names in the tooltips).
+// The «Μενού» button switches it; kept in ui_prefs.ini.
+static bool g_navCompact = false;
+bool NavCompact() { return g_navCompact; }
+void SetNavCompact(bool on) { g_navCompact = on; }
+float NavBarH() { return std::floor(g_navCompact ? std::max(50.0f, ImGui::GetFontSize() * 2.8f) : std::max(58.0f, ImGui::GetFontSize() * 3.5f)); }
+
+static const char* PageLabel(int page) {
+    for (auto& it : kNavItems) if (it.page == page) return it.label;
+    return page == PAGE_HISTORY ? "Ιστορικό & Ανάλυση" : page == PAGE_QUICKCHARGE ? "Συντόμευση Χρέωσης" : page == PAGE_SETTINGS ? "Ρυθμίσεις" : page == PAGE_DASHBOARD ? "Αναλυτικά σύνολα" : "BManager";
+}
+std::string ExportTitle() {
+    ImGuiContext& g = *GImGui;
+    std::string t;
+    if (ImGuiWindow* w = ImGui::GetCurrentWindow()) {
+        const std::string root = w->RootWindow ? w->RootWindow->Name : "";
+        if (root.rfind("PropertyManagerMain", 0) == 0) t = PageLabel(g_page);
+        else { t = root.substr(0, root.find("##")); if (t.empty()) t = PageLabel(g_page); }
+    }
+    std::vector<std::string> parts = { t };
+    for (int i = 0; i < g.CurrentTabBarStack.Size; i++) {
+        const ImGuiPtrOrIndex& ref = g.CurrentTabBarStack[i];
+        ImGuiTabBar* tb = ref.Ptr ? (ImGuiTabBar*)ref.Ptr : g.TabBars.GetByIndex(ref.Index);
+        if (!tb) continue;
+        if (tb->Window && ImGui::GetCurrentWindow() && tb->Window->RootWindow != ImGui::GetCurrentWindow()->RootWindow) continue;     // a tab of the page behind this window
+        ImGuiTabItem* tab = ImGui::TabBarFindTabByID(tb, tb->VisibleTabId);
+        const char* n = tab ? ImGui::TabBarGetTabName(tb, tab) : nullptr;
+        if (!n || !*n) continue;
+        std::string nm = n; nm = nm.substr(0, nm.find("##"));
+        if (nm.empty() || std::find(parts.begin(), parts.end(), nm) != parts.end()) continue;
+        if (parts.size() == 1 && parts[0].find(nm) != std::string::npos) parts[0] = nm;      // «Χρεώσεις Πληρωμές Αποδείξεις» + «Αποδείξεις» -> «Αποδείξεις»
+        else parts.push_back(nm);
+    }
+    std::string out; for (auto& x : parts) { if (!out.empty()) out += " - "; out += x; }
+    return out;
+}
+void DrawNavBar() {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float barH = NavBarH();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, barH));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.10f, 0.12f, 0.16f, 0.98f));
+    ImGui::Begin("##nav", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = ImGui::GetFont();
+    const float capFs = std::max(13.0f, ImGui::GetFontSize() * 0.82f);           // the word under each icon
+    const float iconS = std::max(20.0f, ImGui::GetFontSize() * 1.22f);
+    const float minW = std::max(52.0f, ImGui::GetFontSize() * 3.0f);
+    // an icon with its word under it (the full name in the tooltip); the page shown is lit, with a line under it
+    auto item = [&](int page, int icon, const char* label, const char* caption) {
+        ImGui::PushID(page);
+        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, caption);
+        const float w = g_navCompact ? minW : std::max(minW, cs.x + 16.0f);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        const bool sel = g_page == page;
+        if (ImGui::InvisibleButton(label, ImVec2(w, barH))) g_page = page;
+        const bool hov = ImGui::IsItemHovered();
+        if (hov) ImGui::SetTooltip("%s", label);
+        if (sel) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + barH), ImGui::GetColorU32(ImVec4(0.20f, 0.42f, 0.62f, 0.55f)));
+        else if (hov) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
+        if (sel) dl->AddRectFilled(ImVec2(p.x, p.y + barH - 3), ImVec2(p.x + w, p.y + barH), ImGui::GetColorU32(kColLink));
+        const ImU32 col = ImGui::GetColorU32(sel ? ImVec4(0.95f, 0.98f, 1.0f, 1) : hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
+        DrawNavIcon(dl, ImVec2(p.x + w * 0.5f, p.y + barH * (g_navCompact ? 0.5f : 0.37f)), iconS, icon, col);
+        if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (w - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, caption);
+        ImGui::PopID();
+    };
+    for (auto& it : kNavItems) { item(it.page, it.icon, it.label, it.caption); ImGui::SameLine(); }
+    // Συντόμευση Χρέωσης and Ιστορικό & Ανάλυση: wider buttons with their names, side by side in the middle of the free space between
+    // the icons and the settings (the charge one first)
+    {   const float rowEnd = ImGui::GetCursorPosX(), gearX = ImGui::GetWindowWidth() - minW * 3.6f - 22.0f;      // (the «Μενού», the «Αα» and the gear on the right)
+        const char* label = "Ιστορικό & Ανάλυση";
+        const char* qlabel = "Συντόμευση Χρέωσης";
+        const float w = ImGui::CalcTextSize(label).x + 64.0f, qw = ImGui::CalcTextSize(qlabel).x + 64.0f, gap = 10.0f;
+        auto wide = [&](int page, int icon, const char* lab, float bw, const char* tip) {
+            ImGui::PushID(page);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const bool sel = g_page == page;
+            if (ImGui::InvisibleButton(lab, ImVec2(bw, barH))) g_page = page;
+            const bool hov = ImGui::IsItemHovered();
+            if (hov) ImGui::SetTooltip("%s", tip);
+            const ImVec2 q0(p.x + 4, p.y + barH * 0.17f), q1(p.x + bw - 4, p.y + barH * 0.83f);
+            dl->AddRectFilled(q0, q1, ImGui::GetColorU32(sel ? ImVec4(0.20f, 0.42f, 0.62f, 0.75f) : hov ? ImVec4(0.22f, 0.30f, 0.42f, 0.9f) : ImVec4(0.16f, 0.20f, 0.28f, 0.9f)), 8.0f);
+            dl->AddRect(q0, q1, ImGui::GetColorU32(sel ? kColLink : ImVec4(0.40f, 0.52f, 0.70f, 0.6f)), 8.0f, 0, 1.2f);
+            const ImU32 col = ImGui::GetColorU32(sel ? ImVec4(0.92f, 0.96f, 1.0f, 1) : ImVec4(0.80f, 0.86f, 0.94f, 1));
+            DrawNavIcon(dl, ImVec2(p.x + 24, p.y + barH * 0.5f), iconS * 0.92f, icon, col);
+            dl->AddText(ImVec2(p.x + 44, p.y + (barH - ImGui::GetTextLineHeight()) * 0.5f), col, lab);
+            ImGui::PopID();
+        };
+        if (gearX - rowEnd > w + qw + gap + 12.0f) {
+            ImGui::SetCursorPosX(rowEnd + (gearX - rowEnd - w - qw - gap) * 0.5f);
+            wide(PAGE_QUICKCHARGE, IC_BOLT, qlabel, qw, "Χρέωση σε δύο κινήσεις: ποιον χρεώνουμε, τι χρεώνουμε");
+            ImGui::SameLine(0, gap);
+            wide(PAGE_HISTORY, IC_CUBE, label, w, "Ο κύβος: πελάτες × υπηρεσίες / πακέτα / συμβάσεις × χρόνος");
+        } else { item(PAGE_QUICKCHARGE, IC_BOLT, qlabel, "Χρέωση"); ImGui::SameLine(); item(PAGE_HISTORY, IC_CUBE, label, "Ανάλυση"); }         // a narrow window: icons with a word
+        ImGui::SameLine();
+    }
+    // the menu's look, the size of the letters, then the settings at the far end
+    const float tw = g_navCompact ? minW : std::max(minW, font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, "Γράμματα").x + 16.0f);
+    {   const char* cap = g_navCompact ? "" : "Μενού";
+        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap);
+        const float mw = g_navCompact ? minW : std::max(minW, cs.x + 16.0f);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - minW - tw - mw - 10.0f));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("Εμφάνιση μενού", ImVec2(mw, barH))) g_navCompact = !g_navCompact;
+        const bool hov = ImGui::IsItemHovered();
+        if (hov) ImGui::SetTooltip(g_navCompact ? "Μενού με ονόματα: κάτω από κάθε εικονίδιο γράφεται τι είναι" : "Μικρό μενού: μόνο τα εικονίδια (το όνομα φαίνεται όταν το ποντίκι μένει πάνω τους)");
+        if (hov) dl->AddRectFilled(p, ImVec2(p.x + mw, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
+        const ImU32 col = ImGui::GetColorU32(hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
+        // three lines with dots: a list (full) / with an arrow folding it (compact)
+        const float cx = p.x + mw * 0.5f, cy = p.y + barH * (g_navCompact ? 0.5f : 0.37f), hs = iconS * 0.42f, th = std::max(1.6f, iconS * 0.08f);
+        for (int i = -1; i <= 1; i++) {
+            dl->AddCircleFilled(ImVec2(cx - hs, cy + i * hs * 0.62f), th * 0.9f, col);
+            dl->AddLine(ImVec2(cx - hs * 0.55f, cy + i * hs * 0.62f), ImVec2(cx + hs, cy + i * hs * 0.62f), col, g_navCompact && i != 0 ? th * 0.6f : th);
+        }
+        if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (mw - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, cap);
+        ImGui::SameLine();
+    }
+    {   const char* cap = g_navCompact ? "" : "Γράμματα";
+        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - minW - tw - 8.0f));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("Μέγεθος γραμμάτων", ImVec2(tw, barH))) ImGui::OpenPopup("##textsize");
+        const bool hov = ImGui::IsItemHovered();
+        if (hov) ImGui::SetTooltip("Μέγεθος γραμμάτων: μεγαλύτερα ή μικρότερα γράμματα σε όλο το πρόγραμμα\n(και με Ctrl + / Ctrl − / Ctrl 0)");
+        if (hov) dl->AddRectFilled(p, ImVec2(p.x + tw, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
+        const ImU32 col = ImGui::GetColorU32(hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
+        const float bigFs = iconS * 1.05f, smallFs = iconS * 0.75f;
+        const ImVec2 bs = font->CalcTextSizeA(bigFs, FLT_MAX, 0.0f, "Α"), ss = font->CalcTextSizeA(smallFs, FLT_MAX, 0.0f, "α");
+        const float gx = p.x + (tw - bs.x - ss.x - 2.0f) * 0.5f, gy = p.y + barH * (g_navCompact ? 0.5f : 0.37f);
+        dl->AddText(font, bigFs, ImVec2(gx, gy - bs.y * 0.5f), col, "Α");
+        dl->AddText(font, smallFs, ImVec2(gx + bs.x + 2.0f, gy + bs.y * 0.5f - ss.y), col, "α");
+        if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (tw - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, cap);
+        ImGui::SetNextWindowPos(ImVec2(p.x + tw, p.y + barH), ImGuiCond_Always, ImVec2(1.0f, 0.0f));     // under the button, growing to the left
+        if (ImGui::BeginPopup("##textsize")) {
+            ImGui::TextUnformatted("Μέγεθος γραμμάτων");
+            ImGui::Separator();
+            if (ImGui::Button("  Α−  ")) SetTextScale(g_textScale - 0.1f);
+            ImGui::SameLine();
+            float pct = g_textScale * 100.0f;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+            if (ImGui::SliderFloat("##textscale", &pct, kTextScaleMin * 100.0f, kTextScaleMax * 100.0f, "%.0f%%")) SetTextScale(pct / 100.0f);
+            ImGui::SameLine();
+            if (ImGui::Button("  Α+  ")) SetTextScale(g_textScale + 0.1f);
+            if (ImGui::Button("Κανονικό μέγεθος")) SetTextScale(1.0f);
+            ImGui::SameLine(); ImGui::TextDisabled("Ctrl + / Ctrl − / Ctrl 0");
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+    }
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - minW - 6.0f));
+    item(PAGE_SETTINGS, IC_GEAR, "Ρυθμίσεις", "Ρυθμίσεις");
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+}

@@ -194,6 +194,7 @@ static const char* kAuditedTables[] = {
     "service_costs", "partners", "partner_costs", "user_deletions", "record_deletions", "managed_buildings", "fund_moves", "residents", "expense_shares", "contracts", "contract_items", "receipt_lines", "partner_docs", "monthly_bills", "monthly_bill_reasons", "deposit_limits", "contract_cancels",
     "building_partners", "building_expense_shortcuts",
     "store_items", "store_item_partners", "store_moves", "service_items",
+    "service_split", "settle_terms", "settle_costs", "settlements", "settlement_lines",
 };
 
 static bool TableExists(sqlite3* db, const std::string& t) {
@@ -2149,6 +2150,156 @@ SqliteConn::SqliteConn(const std::string& dbPath) {
         if (ok) ok = executeQuery("PRAGMA user_version = 43; COMMIT;");
         if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v43) απέτυχε: " + why; }
     }
+    // --- v44: a receipt issued by itself when a charge was paid in full (issueChargeReceipt) is linked by receipt_lines
+    //     only, not by payments.receipt_id, so nothing kept its charge in step with it. v40 leaves receipted charges open
+    //     to corrections (the apartment, the date, the money paid, «Διόρθωση»), and that stays. Two things now need the
+    //     receipt voided first: deleting the charge (its receipt would point at nothing) and changing what the receipt
+    //     says was billed (the amount, the client, the service, the direction). ---
+    if (UserVersion(db) < 44) {
+        bool ok = executeQuery("BEGIN;") && executeQuery(R"(
+            DROP TRIGGER IF EXISTS trg_charge_receipted_update;
+            CREATE TRIGGER trg_charge_receipted_update BEFORE UPDATE OF amount_due, user_id, service_id, apartment_id, charge_date, direction ON charges
+            WHEN (EXISTS (SELECT 1 FROM allocations a JOIN payments p ON p.id = a.payment_id JOIN receipts r ON r.id = p.receipt_id
+                          WHERE a.charge_id = OLD.id AND r.status = 'issued')
+                  AND (NEW.amount_due IS NOT OLD.amount_due OR NEW.user_id IS NOT OLD.user_id OR NEW.service_id IS NOT OLD.service_id
+                       OR NEW.apartment_id IS NOT OLD.apartment_id OR NEW.charge_date IS NOT OLD.charge_date OR NEW.direction IS NOT OLD.direction))
+              OR (EXISTS (SELECT 1 FROM receipt_lines rl JOIN receipts r ON r.id = rl.receipt_id WHERE rl.charge_id = OLD.id AND r.status = 'issued')
+                  AND (CAST(ROUND(NEW.amount_due*100) AS INTEGER) IS NOT CAST(ROUND(OLD.amount_due*100) AS INTEGER) OR NEW.user_id IS NOT OLD.user_id
+                       OR NEW.service_id IS NOT OLD.service_id OR NEW.direction IS NOT OLD.direction))
+            BEGIN SELECT RAISE(ABORT, 'Η χρέωση έχει εξοφληθεί με απόδειξη - ακυρώστε πρώτα την απόδειξη για να την αλλάξετε'); END;
+            DROP TRIGGER IF EXISTS trg_charge_receipted_delete;
+            CREATE TRIGGER trg_charge_receipted_delete BEFORE DELETE ON charges
+            WHEN EXISTS (SELECT 1 FROM receipt_lines rl JOIN receipts r ON r.id = rl.receipt_id WHERE rl.charge_id = OLD.id AND r.status = 'issued')
+            BEGIN SELECT RAISE(ABORT, 'Η χρέωση έχει απόδειξη - ακυρώστε πρώτα την απόδειξη για να τη διαγράψετε'); END;
+            PRAGMA user_version = 44; COMMIT;)");
+        if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v44) απέτυχε: " + why; }
+    }
+    // --- v45: Εκκαθάριση με συνεργάτη. A job charged «χωρίς κόστος τώρα» is tied to a partner (settle_terms: his %, the ΦΠΑ)
+    //     with cost lines (settle_costs: who bears each); settlements / settlement_lines keep each Εκκαθάριση with its numbers
+    //     (src/Settle.h). service_split: a service's suggested split. New tables only: nothing that exists changes. ---
+    if (UserVersion(db) < 45) {
+        bool ok = executeQuery("BEGIN;") && executeQuery(R"(
+            CREATE TABLE IF NOT EXISTS service_split (
+                service_id  INTEGER PRIMARY KEY REFERENCES services(id),
+                partner_pct REAL NOT NULL CHECK (partner_pct >= 0 AND partner_pct <= 100),
+                vat_rate    REAL NOT NULL DEFAULT 24 CHECK (vat_rate >= 0 AND vat_rate <= 100)
+            );
+            CREATE TABLE IF NOT EXISTS settle_terms (
+                charge_id   INTEGER PRIMARY KEY REFERENCES charges(id),
+                partner_id  INTEGER NOT NULL REFERENCES partners(id),
+                partner_pct REAL NOT NULL CHECK (partner_pct >= 0 AND partner_pct <= 100),
+                vat_rate    REAL NOT NULL DEFAULT 24 CHECK (vat_rate >= 0 AND vat_rate <= 100),
+                created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS settle_costs (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                charge_id INTEGER NOT NULL REFERENCES charges(id),
+                reason    TEXT NOT NULL,
+                amount    REAL NOT NULL CHECK (amount > 0),
+                borne_by  TEXT NOT NULL DEFAULT 'shared' CHECK (borne_by IN ('shared','ours','partner'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_settle_costs_charge ON settle_costs(charge_id);
+            CREATE INDEX IF NOT EXISTS idx_settle_terms_partner ON settle_terms(partner_id);
+            CREATE TABLE IF NOT EXISTS settlements (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                partner_id  INTEGER NOT NULL REFERENCES partners(id),
+                settle_date TEXT NOT NULL CHECK (settle_date IS date(settle_date)),
+                cutoff_rule TEXT NOT NULL CHECK (cutoff_rule IN ('charge','paid')),
+                status      TEXT NOT NULL DEFAULT 'applied' CHECK (status IN ('applied','closed')),
+                notes       TEXT,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                closed_at   TEXT
+            );
+            CREATE TABLE IF NOT EXISTS settlement_lines (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                settlement_id  INTEGER NOT NULL REFERENCES settlements(id),
+                charge_id      INTEGER NOT NULL UNIQUE REFERENCES charges(id),
+                cutoff_date    TEXT NOT NULL CHECK (cutoff_date IS date(cutoff_date)),
+                partner_pct    REAL NOT NULL, vat_rate REAL NOT NULL,
+                gross REAL NOT NULL, net REAL NOT NULL, vat REAL NOT NULL,
+                costs_shared REAL NOT NULL, costs_ours REAL NOT NULL, costs_partner REAL NOT NULL,
+                partner_share REAL NOT NULL, partner_vat REAL NOT NULL, payable REAL NOT NULL, our_profit REAL NOT NULL,
+                cost_charge_id INTEGER REFERENCES charges(id)
+            );
+            -- what an Εκκαθάριση recorded never changes; a closed one is final, and so are its jobs' terms and costs
+            CREATE TRIGGER IF NOT EXISTS trg_settlement_lines_fixed BEFORE UPDATE ON settlement_lines
+            BEGIN SELECT RAISE(ABORT, 'Οι γραμμές μιας εκκαθάρισης δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settlement_lines_no_delete BEFORE DELETE ON settlement_lines
+            BEGIN SELECT RAISE(ABORT, 'Οι γραμμές μιας εκκαθάρισης δεν διαγράφονται'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settlements_no_delete BEFORE DELETE ON settlements
+            BEGIN SELECT RAISE(ABORT, 'Μια εκκαθάριση δεν διαγράφεται'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settlements_closed BEFORE UPDATE ON settlements WHEN OLD.status = 'closed'
+            BEGIN SELECT RAISE(ABORT, 'Η εκκαθάριση έχει κλείσει οριστικά'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_terms_settled_upd BEFORE UPDATE ON settle_terms
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: οι όροι της δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_terms_settled_del BEFORE DELETE ON settle_terms
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: οι όροι της δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_costs_settled_ins BEFORE INSERT ON settle_costs
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = NEW.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: τα κόστη της δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_costs_settled_upd BEFORE UPDATE ON settle_costs
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: τα κόστη της δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_costs_settled_del BEFORE DELETE ON settle_costs
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: τα κόστη της δεν αλλάζουν'); END;
+            -- a settled job keeps what was billed
+            CREATE TRIGGER IF NOT EXISTS trg_charge_settled_update BEFORE UPDATE OF amount_due, user_id, service_id, direction ON charges
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.id)
+             AND (CAST(ROUND(NEW.amount_due*100) AS INTEGER) IS NOT CAST(ROUND(OLD.amount_due*100) AS INTEGER) OR NEW.user_id IS NOT OLD.user_id
+                  OR NEW.service_id IS NOT OLD.service_id OR NEW.direction IS NOT OLD.direction)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί με τον συνεργάτη - δεν αλλάζει'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_charge_settled_delete BEFORE DELETE ON charges
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί με τον συνεργάτη - δεν διαγράφεται'); END;
+        )");
+        if (ok) { ensureAuditTriggers(); ok = executeQuery("PRAGMA user_version = 45; COMMIT;"); }
+        if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v45) απέτυχε: " + why; }
+    }
+    // --- v46: the Εκκαθάριση's deductions apply at one of three places (before the ΦΠΑ step, before the split with the
+    //     partner, after it) instead of «who bears them». settle_costs gets a stage (shared -> before_split, ours ->
+    //     after_split, the partner's -> before_split); settlement_lines names its deduction columns the same way. ---
+    if (UserVersion(db) < 46) {
+        bool ok = executeQuery("BEGIN;") && executeQuery(R"(
+            CREATE TABLE settle_costs_v46 (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                charge_id INTEGER NOT NULL REFERENCES charges(id),
+                reason    TEXT NOT NULL,
+                amount    REAL NOT NULL CHECK (amount > 0),
+                stage     TEXT NOT NULL DEFAULT 'before_split' CHECK (stage IN ('before_vat','before_split','after_split'))
+            );
+            INSERT INTO settle_costs_v46 (id, charge_id, reason, amount, stage)
+                SELECT id, charge_id, reason, amount, CASE borne_by WHEN 'ours' THEN 'after_split' ELSE 'before_split' END FROM settle_costs;
+            DROP TABLE settle_costs;
+            ALTER TABLE settle_costs_v46 RENAME TO settle_costs;
+            CREATE INDEX IF NOT EXISTS idx_settle_costs_charge ON settle_costs(charge_id);
+            CREATE TRIGGER IF NOT EXISTS trg_settle_costs_settled_ins BEFORE INSERT ON settle_costs
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = NEW.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: οι κρατήσεις της δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_costs_settled_upd BEFORE UPDATE ON settle_costs
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: οι κρατήσεις της δεν αλλάζουν'); END;
+            CREATE TRIGGER IF NOT EXISTS trg_settle_costs_settled_del BEFORE DELETE ON settle_costs
+            WHEN EXISTS (SELECT 1 FROM settlement_lines WHERE charge_id = OLD.charge_id)
+            BEGIN SELECT RAISE(ABORT, 'Η δουλειά έχει εκκαθαριστεί: οι κρατήσεις της δεν αλλάζουν'); END;
+            ALTER TABLE settlement_lines RENAME COLUMN costs_shared TO ded_before_split;
+            ALTER TABLE settlement_lines RENAME COLUMN costs_ours TO ded_after_split;
+            ALTER TABLE settlement_lines ADD COLUMN ded_before_vat REAL NOT NULL DEFAULT 0;
+        )");
+        if (ok) {
+            ensureAuditTriggers();
+            for (const char* t : { "settle_costs", "settlement_lines" }) {      // reshaped: a new baseline for the integrity check
+                if (!ok) break;
+                ok = executeQuery(std::string("INSERT INTO audit_log (table_name, record_id, action_type, old_data, new_data, category, actor, reason) "
+                             "SELECT '") + t + "', rowid, 'BASELINE', NULL, " + JsonRowExpr(db, t, "") + ", 'db', 'migration v46', "
+                             "'Κρατήσεις εκκαθάρισης σε τρία σημεία' FROM " + t + ";");
+            }
+        }
+        if (ok) ok = executeQuery("PRAGMA user_version = 46; COMMIT;");
+        if (!ok) { std::string why = lastError_; executeQuery("ROLLBACK;"); lastError_ = "Η αναβάθμιση της βάσης (v46) απέτυχε: " + why; }
+    }
     setupReceiptWatch();
     // Every REFERENCES in the schema is enforced from here on (after the migrations, which reshape tables).
     executeQuery("PRAGMA foreign_keys = ON;");
@@ -3155,6 +3306,28 @@ static std::string friendlyNotice(const std::string& table, const std::string& a
     return verb + " " + what + " (#" + std::to_string(recordId) + ")";
 }
 
+std::vector<DataConn::AuditRow> SqliteConn::auditRows(long long beforeId, int limit, const std::string& from, const std::string& to) {
+    std::vector<AuditRow> out;
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "SELECT id, datetime(changed_at, 'localtime'), actor, table_name, COALESCE(record_id, -1), action_type, COALESCE(old_data, ''), COALESCE(new_data, ''), reason "
+                      "FROM audit_log WHERE category = 'business' AND (?1 <= 0 OR id < ?1) "
+                      "AND (?2 = '' OR date(changed_at, 'localtime') >= ?2) AND (?3 = '' OR date(changed_at, 'localtime') <= ?3) "
+                      "ORDER BY id DESC LIMIT ?4";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) != SQLITE_OK) return out;
+    sqlite3_bind_int64(st, 1, beforeId);
+    sqlite3_bind_text(st, 2, from.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, to.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 4, limit);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        AuditRow r;
+        r.id = sqlite3_column_int64(st, 0); r.at = ColText(st, 1); r.actor = ColText(st, 2); r.table = ColText(st, 3);
+        r.recordId = sqlite3_column_int(st, 4); r.action = ColText(st, 5); r.oldData = ColText(st, 6); r.newData = ColText(st, 7); r.reason = ColText(st, 8);
+        out.push_back(std::move(r));
+    }
+    sqlite3_finalize(st);
+    return out;
+}
+
 std::vector<std::string> SqliteConn::getTimelineActions(const std::string& dateFilter, int offset, int limit,
                                                           const std::string& category, bool friendly) {
     std::vector<std::string> actions;
@@ -4104,6 +4277,8 @@ static std::string DefaultActor() {
     return std::string(u ? u : "unknown") + "@" + (host.empty() ? "unknown" : host);
 }
 
+void SqliteConn::setAuditActor(const std::string& actor) { auditActor_ = actor.empty() ? DefaultActor() : actor; }
+
 void SqliteConn::registerSqlFunctions() {
     if (auditActor_.empty()) auditActor_ = DefaultActor();
     sqlite3_create_function_v2(db, "audit_hash", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, SqlAuditHash, nullptr, nullptr, nullptr);
@@ -4804,6 +4979,44 @@ bool SqliteConn::reconcilePaid(int chargeId, double desiredPaid) {
     return true;
 }
 
+bool SqliteConn::reviseCharge(int chargeId, double newDue, double newPaid, const std::string& reason) {
+    Payment c = getPaymentById(chargeId);
+    if (c.id <= 0) { lastError_ = "Η χρέωση δεν βρέθηκε."; return false; }
+    newDue = RoundMoney(newDue); newPaid = RoundMoney(newPaid);
+    if (ToCents(newDue) < 0 || ToCents(newPaid) < 0) { lastError_ = "Τα ποσά δεν μπορεί να είναι αρνητικά."; return false; }
+    if (ToCents(newPaid) > ToCents(newDue)) { lastError_ = "Το πληρωμένο ποσό ξεπερνά το νέο ποσό της χρέωσης: μειώστε πρώτα το πληρωμένο."; return false; }
+    const std::string keepReason = auditReason_;
+    auditReason_ = reason.empty() ? "Διόρθωση από το Ιστορικό ενεργειών" : "Διόρθωση: " + reason;
+    auto done = [&](bool ok) { auditReason_ = keepReason; return ok; };
+    if (!savepoint("revise_charge")) return done(false);
+    // paid first when it goes down (the amount may go under the old paid), the amount first when it goes up
+    const bool paidDown = ToCents(newPaid) < ToCents(c.amount_paid);
+    if (paidDown && !reconcilePaid(chargeId, newPaid)) { rollbackTo("revise_charge"); return done(false); }
+    if (ToCents(newDue) != ToCents(c.amount_due)) {
+        sqlite3_stmt* st = nullptr;
+        sqlite3_prepare_v2(db, "UPDATE charges SET amount_due = ? WHERE id = ?", -1, &st, nullptr);
+        sqlite3_bind_double(st, 1, newDue); sqlite3_bind_int(st, 2, chargeId);
+        const int rc = sqlite3_step(st);
+        if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) { rollbackTo("revise_charge"); return done(false); }
+    }
+    if (!paidDown && !reconcilePaid(chargeId, newPaid)) { rollbackTo("revise_charge"); return done(false); }
+    if (!release("revise_charge")) { rollbackTo("revise_charge"); return done(false); }
+    return done(true);
+}
+
+int SqliteConn::jointOpOfCharge(int chargeId) {
+    sqlite3_stmt* st = nullptr; int id = -1;
+    if (sqlite3_prepare_v2(db, "SELECT o.id FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id "
+                               "   OR CAST(json_extract(o.params_json, '$.cost_batch') AS INTEGER) = c.batch_id "
+                               "WHERE c.id = ? AND c.batch_id IS NOT NULL LIMIT 1", -1, &st, nullptr) != SQLITE_OK) return -1;
+    sqlite3_bind_int(st, 1, chargeId);
+    if (sqlite3_step(st) == SQLITE_ROW) id = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return id;
+}
+
 bool SqliteConn::addPayment(const Payment& in) {
     return addPaymentsWithReceipt({in}, "", nullptr) > 0;
 }
@@ -5208,6 +5421,16 @@ bool SqliteConn::removePayment(int id) {
     Payment old = getPaymentById(id);
     if (old.contract_id > 0) { lastError_ = "Η δόση σύμβασης δεν διαγράφεται."; return false; }
     if (isMonthlyShare(id)) { lastError_ = "Το μερίδιο μηνιαίων εξόδων δεν διαγράφεται μόνο του: ακυρώστε όλη την καταχώριση."; return false; }
+    {   // on an issued receipt (its own, or one over the money that paid it): void the receipt first (the triggers refuse it too)
+        sqlite3_stmt* st = nullptr; bool receipted = false;
+        sqlite3_prepare_v2(db, "SELECT EXISTS (SELECT 1 FROM receipt_lines rl JOIN receipts r ON r.id = rl.receipt_id WHERE rl.charge_id = ?1 AND r.status = 'issued') "
+                               "OR EXISTS (SELECT 1 FROM allocations a JOIN payments p ON p.id = a.payment_id JOIN receipts r ON r.id = p.receipt_id "
+                               "           WHERE a.charge_id = ?1 AND r.status = 'issued')", -1, &st, nullptr);
+        sqlite3_bind_int(st, 1, id);
+        if (sqlite3_step(st) == SQLITE_ROW) receipted = sqlite3_column_int(st, 0) != 0;
+        sqlite3_finalize(st);
+        if (receipted) { lastError_ = "Η χρέωση έχει απόδειξη - ακυρώστε πρώτα την απόδειξη για να τη διαγράψετε."; return false; }
+    }
     int batch = old.batch_id;
     if (!savepoint("remove_line")) return false;
     std::string sid = std::to_string(id);
@@ -9274,4 +9497,239 @@ std::vector<double> SqliteConn::sumAptResidents(int buildingId, bool previous, c
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return {}; }
     sqlite3_bind_int(st, 1, buildingId); BindText(st, 2, text);
     return RunSums(db, st, 1, 1u);
+}
+
+// =====================================================================================================================
+// Εκκαθάριση με συνεργάτη (v45). See DataConn.h and src/Settle.h.
+// =====================================================================================================================
+#include "Settle.h"
+
+bool SqliteConn::getServiceSplit(int serviceId, double& partnerPct, double& vatRate) {
+    partnerPct = -1; vatRate = 24;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT partner_pct, vat_rate FROM service_split WHERE service_id = ?", -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(st, 1, serviceId);
+    bool found = sqlite3_step(st) == SQLITE_ROW;
+    if (found) { partnerPct = sqlite3_column_double(st, 0); vatRate = sqlite3_column_double(st, 1); }
+    sqlite3_finalize(st);
+    return found;
+}
+
+bool SqliteConn::setServiceSplit(int serviceId, double partnerPct, double vatRate) {
+    sqlite3_stmt* st = nullptr;
+    if (partnerPct < 0) sqlite3_prepare_v2(db, "DELETE FROM service_split WHERE service_id = ?1", -1, &st, nullptr);
+    else sqlite3_prepare_v2(db, "INSERT INTO service_split (service_id, partner_pct, vat_rate) VALUES (?1, ?2, ?3) "
+                                "ON CONFLICT(service_id) DO UPDATE SET partner_pct = ?2, vat_rate = ?3", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, serviceId);
+    if (partnerPct >= 0) { sqlite3_bind_double(st, 2, partnerPct); sqlite3_bind_double(st, 3, vatRate); }
+    int rc = sqlite3_step(st);
+    if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE;
+}
+
+static std::vector<DataConn::SettleCost> ReadSettleCosts(sqlite3* db, int chargeId) {
+    std::vector<DataConn::SettleCost> out;
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "SELECT id, reason, amount, stage FROM settle_costs WHERE charge_id = ? ORDER BY id", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, chargeId);
+    while (sqlite3_step(st) == SQLITE_ROW)
+        out.push_back({ sqlite3_column_int(st, 0), ColText(st, 1), RoundMoney(sqlite3_column_double(st, 2)), ColText(st, 3) });
+    sqlite3_finalize(st);
+    return out;
+}
+
+DataConn::SettleTerms SqliteConn::getSettleTerms(int chargeId) {
+    SettleTerms t;
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "SELECT partner_id, partner_pct, vat_rate FROM settle_terms WHERE charge_id = ?", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, chargeId);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        t.charge_id = chargeId; t.partner_id = sqlite3_column_int(st, 0); t.partner_pct = sqlite3_column_double(st, 1); t.vat_rate = sqlite3_column_double(st, 2);
+    }
+    sqlite3_finalize(st);
+    if (t.charge_id > 0) t.costs = ReadSettleCosts(db, chargeId);
+    return t;
+}
+
+// A charge's partner, split and cost lines, all-or-nothing. The cost lines are replaced (the triggers refuse it once settled).
+bool SqliteConn::setSettleTerms(const SettleTerms& t) {
+    if (t.partner_id <= 0) { lastError_ = "Επιλέξτε τον συνεργάτη της δουλειάς."; return false; }
+    if (t.partner_pct < 0 || t.partner_pct > 100) { lastError_ = "Το ποσοστό του συνεργάτη πρέπει να είναι από 0 έως 100."; return false; }
+    if (t.vat_rate < 0 || t.vat_rate > 100) { lastError_ = "Ο ΦΠΑ πρέπει να είναι από 0 έως 100."; return false; }
+    for (auto& c : t.costs) {
+        if (ToCents(c.amount) <= 0) { lastError_ = "Κάθε κράτηση χρειάζεται ποσό μεγαλύτερο από 0."; return false; }
+        if (c.stage != "before_vat" && c.stage != "before_split" && c.stage != "after_split") { lastError_ = "Άγνωστο σημείο κράτησης: " + c.stage; return false; }
+    }
+    { Payment c = getPaymentById(t.charge_id);
+      if (c.id <= 0 || c.direction != "in") { lastError_ = "Η χρέωση δεν υπάρχει (ή δεν είναι χρέωση πελάτη)."; return false; } }
+    if (!savepoint("settle_terms")) return false;
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "INSERT INTO settle_terms (charge_id, partner_id, partner_pct, vat_rate) VALUES (?1, ?2, ?3, ?4) "
+                           "ON CONFLICT(charge_id) DO UPDATE SET partner_id = ?2, partner_pct = ?3, vat_rate = ?4 "
+                           "WHERE partner_id IS NOT ?2 OR partner_pct IS NOT ?3 OR vat_rate IS NOT ?4", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, t.charge_id); sqlite3_bind_int(st, 2, t.partner_id);
+    sqlite3_bind_double(st, 3, t.partner_pct); sqlite3_bind_double(st, 4, t.vat_rate);
+    int rc = sqlite3_step(st);
+    if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+    sqlite3_finalize(st);
+    if (rc != SQLITE_DONE) { rollbackTo("settle_terms"); return false; }
+    // the cost lines: replaced only when they differ (an unchanged list leaves no trace in the audit log)
+    auto old = ReadSettleCosts(db, t.charge_id);
+    bool same = old.size() == t.costs.size();
+    for (size_t i = 0; same && i < old.size(); i++)
+        same = old[i].reason == t.costs[i].reason && ToCents(old[i].amount) == ToCents(t.costs[i].amount) && old[i].stage == t.costs[i].stage;
+    if (!same) {
+        sqlite3_prepare_v2(db, "DELETE FROM settle_costs WHERE charge_id = ?", -1, &st, nullptr);
+        sqlite3_bind_int(st, 1, t.charge_id); rc = sqlite3_step(st);
+        if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) { rollbackTo("settle_terms"); return false; }
+        for (auto& c : t.costs) {
+            sqlite3_prepare_v2(db, "INSERT INTO settle_costs (charge_id, reason, amount, stage) VALUES (?,?,?,?)", -1, &st, nullptr);
+            sqlite3_bind_int(st, 1, t.charge_id); sqlite3_bind_text(st, 2, c.reason.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_double(st, 3, RoundMoney(c.amount)); sqlite3_bind_text(st, 4, c.stage.c_str(), -1, SQLITE_TRANSIENT);
+            rc = sqlite3_step(st);
+            if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+            sqlite3_finalize(st);
+            if (rc != SQLITE_DONE) { rollbackTo("settle_terms"); return false; }
+        }
+    }
+    return release("settle_terms");
+}
+
+std::vector<DataConn::SettleRow> SqliteConn::settleRows(int partnerId, bool includeSettled) {
+    std::vector<SettleRow> out;
+    sqlite3_stmt* st = nullptr;
+    const std::string sql = std::string(
+        "SELECT c.id, COALESCE(c.user_id,-1), c.service_id, COALESCE(c.contract_id,-1), COALESCE(sl.settlement_id,-1), "
+        "       COALESCE(s.label,''), COALESCE(u.full_name,''), c.charge_date, COALESCE(c.completed_on,''), COALESCE(se.settle_date,''), c.status, "
+        "       c.amount_due, c.amount_paid, c.balance, t.partner_pct, t.vat_rate, COALESCE(c.notes,''), "
+        "       EXISTS (SELECT 1 FROM payment_plans pl WHERE pl.batch_id = c.batch_id), COALESCE(b.label,''), "
+        "       (SELECT COUNT(*) FROM charges x WHERE x.batch_id = c.batch_id AND c.batch_id IS NOT NULL) "
+        "FROM settle_terms t JOIN charges c ON c.id = t.charge_id "
+        "LEFT JOIN services s ON s.id = c.service_id LEFT JOIN users u ON u.id = c.user_id "
+        "LEFT JOIN payment_batches b ON b.id = c.batch_id "
+        "LEFT JOIN settlement_lines sl ON sl.charge_id = c.id LEFT JOIN settlements se ON se.id = sl.settlement_id "
+        "WHERE t.partner_id = ? ") + (includeSettled ? "" : "AND sl.id IS NULL ") + "ORDER BY c.charge_date, c.id";
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) { lastError_ = sqlite3_errmsg(db); return out; }
+    sqlite3_bind_int(st, 1, partnerId);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        SettleRow r;
+        r.charge_id = sqlite3_column_int(st, 0); r.user_id = sqlite3_column_int(st, 1); r.service_id = sqlite3_column_int(st, 2);
+        r.contract_id = sqlite3_column_int(st, 3); r.settlement_id = sqlite3_column_int(st, 4);
+        r.service = ColText(st, 5); r.client = ColText(st, 6); r.charge_date = ColText(st, 7); r.paid_on = ColText(st, 8);
+        r.settled_on = ColText(st, 9); r.status = ColText(st, 10);
+        r.gross = RoundMoney(sqlite3_column_double(st, 11)); r.paid = RoundMoney(sqlite3_column_double(st, 12)); r.balance = RoundMoney(sqlite3_column_double(st, 13));
+        r.partner_pct = sqlite3_column_double(st, 14); r.vat_rate = sqlite3_column_double(st, 15);
+        const std::string notes = ColText(st, 16), batchLabel = ColText(st, 18);
+        const bool plan = sqlite3_column_int(st, 17) != 0; const int inBatch = sqlite3_column_int(st, 19);
+        // why this job exists: on its own, part of a package, an installment of a contract or of a plan
+        if (r.contract_id > 0) { r.kind = "contract"; r.kindLabel = "Σύμβαση #" + std::to_string(r.contract_id); }
+        else if (plan) { r.kind = "plan"; r.kindLabel = "Δόσεις" + (batchLabel.empty() ? std::string() : ": " + batchLabel); }
+        else if (notes.rfind("Πακέτο: ", 0) == 0 || inBatch > 1) { r.kind = "package"; r.kindLabel = notes.rfind("Πακέτο: ", 0) == 0 ? notes : (batchLabel.empty() ? "Πακέτο" : "Πακέτο: " + batchLabel); }
+        else { r.kind = "service"; r.kindLabel = "Μεμονωμένη"; }
+        r.fullyPaid = r.status != "future" && ToCents(r.balance) <= 0 && ToCents(r.gross) > 0;
+        r.costs = ReadSettleCosts(db, r.charge_id);
+        for (auto& c : r.costs) (c.stage == "before_vat" ? r.ded_before_vat : c.stage == "after_split" ? r.ded_after_split : r.ded_before_split) += c.amount;
+        out.push_back(r);
+    }
+    sqlite3_finalize(st);
+    return out;
+}
+
+// One Εκκαθάριση over these jobs (all of this partner's, paid in full, not settled before): its lines with their numbers,
+// and what we owe him put in the books (one paid-out line per job, of the same client and service). All or nothing.
+int SqliteConn::applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) {
+    if (chargeIds.empty()) { lastError_ = "Επιλέξτε τουλάχιστον μία δουλειά για εκκαθάριση."; return -1; }
+    if (cutoffRule != "charge" && cutoffRule != "paid") { lastError_ = "Άγνωστη ημερομηνία αποκοπής: " + cutoffRule; return -1; }
+    std::map<int, SettleRow> mine;
+    for (auto& r : settleRows(partnerId, true)) mine[r.charge_id] = r;
+    std::vector<SettleRow> jobs;
+    for (int id : chargeIds) {
+        auto it = mine.find(id);
+        if (it == mine.end()) { lastError_ = "Η χρέωση #" + std::to_string(id) + " δεν είναι δουλειά αυτού του συνεργάτη για εκκαθάριση."; return -1; }
+        if (it->second.settlement_id > 0) { lastError_ = "Η χρέωση #" + std::to_string(id) + " έχει ήδη εκκαθαριστεί."; return -1; }
+        if (!it->second.fullyPaid) { lastError_ = "Η χρέωση #" + std::to_string(id) + " δεν έχει εξοφληθεί από τον πελάτη: εκκαθαρίζονται μόνο εξοφλημένες."; return -1; }
+        jobs.push_back(it->second);
+    }
+    if (!savepoint("settle")) return -1;
+    auto fail = [&]() { rollbackTo("settle"); lastError_ = "Δεν έγινε η εκκαθάριση: " + lastError_; return -1; };
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "INSERT INTO settlements (partner_id, settle_date, cutoff_rule, notes) VALUES (?,?,?,?)", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, partnerId); sqlite3_bind_text(st, 2, settleDate.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, cutoffRule.c_str(), -1, SQLITE_TRANSIENT);
+    if (notes.empty()) sqlite3_bind_null(st, 4); else sqlite3_bind_text(st, 4, notes.c_str(), -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(st);
+    if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+    sqlite3_finalize(st);
+    if (rc != SQLITE_DONE) return fail();
+    const int sid = (int)sqlite3_last_insert_rowid(db);
+    // what we owe him: one paid-out line per job (same client and service), owed until paid as any partner cost
+    std::vector<Payment> owe; std::vector<SettleNumbers> nums;
+    for (auto& j : jobs) {
+        SettleNumbers n = ComputeSettle(j.gross, j.partner_pct, j.vat_rate, j.ded_before_vat, j.ded_before_split, j.ded_after_split);
+        nums.push_back(n);
+        if (n.payable <= 0) continue;
+        Payment p; p.user_id = j.user_id; p.service_id = j.service_id; p.direction = "out"; p.status = "pending"; p.partner_id = partnerId;
+        std::sscanf(settleDate.c_str(), "%d-%d-%d", &p.year, &p.month, &p.day);
+        p.amount_due = FromCents(n.payable); p.amount_paid = 0; p.apartment_id = 0;
+        p.notes = "Εκκαθάριση #" + std::to_string(sid) + ": " + j.service;
+        owe.push_back(p);
+    }
+    int firstOwed = -1;
+    if (!owe.empty()) { firstOwed = addPaymentsWithReceipt(owe, "Εκκαθάριση #" + std::to_string(sid), nullptr); if (firstOwed < 0) return fail(); }
+    int k = 0;
+    for (size_t i = 0; i < jobs.size(); i++) {
+        const SettleRow& j = jobs[i]; const SettleNumbers& n = nums[i];
+        const std::string cut = cutoffRule == "paid" && !j.paid_on.empty() ? j.paid_on : j.charge_date;
+        sqlite3_prepare_v2(db, "INSERT INTO settlement_lines (settlement_id, charge_id, cutoff_date, partner_pct, vat_rate, gross, net, vat, ded_before_split, ded_after_split, ded_before_vat, "
+                               "partner_share, partner_vat, payable, our_profit, cost_charge_id, costs_partner) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", -1, &st, nullptr);
+        sqlite3_bind_int(st, 1, sid); sqlite3_bind_int(st, 2, j.charge_id); sqlite3_bind_text(st, 3, cut.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_double(st, 4, j.partner_pct); sqlite3_bind_double(st, 5, j.vat_rate);
+        sqlite3_bind_double(st, 6, FromCents(n.gross)); sqlite3_bind_double(st, 7, FromCents(n.net)); sqlite3_bind_double(st, 8, FromCents(n.vat));
+        sqlite3_bind_double(st, 9, RoundMoney(j.ded_before_split)); sqlite3_bind_double(st, 10, RoundMoney(j.ded_after_split)); sqlite3_bind_double(st, 11, RoundMoney(j.ded_before_vat));
+        sqlite3_bind_double(st, 12, FromCents(n.partnerShare)); sqlite3_bind_double(st, 13, FromCents(n.partnerVat));
+        sqlite3_bind_double(st, 14, FromCents(n.payable)); sqlite3_bind_double(st, 15, FromCents(n.ourProfit));
+        if (n.payable > 0) sqlite3_bind_int(st, 16, firstOwed + k++); else sqlite3_bind_null(st, 16);
+        rc = sqlite3_step(st);
+        if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) return fail();
+    }
+    if (!release("settle")) return fail();
+    return sid;
+}
+
+std::vector<DataConn::Settlement> SqliteConn::getSettlements(int partnerId) {
+    std::vector<Settlement> out;
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "SELECT se.id, se.partner_id, se.settle_date, se.cutoff_rule, se.status, COALESCE(datetime(se.created_at,'localtime'),''), "
+                           "COALESCE(datetime(se.closed_at,'localtime'),''), COALESCE(se.notes,''), COUNT(l.id), "
+                           "COALESCE(SUM(CAST(ROUND(l.gross*100) AS INTEGER)),0), COALESCE(SUM(CAST(ROUND(l.vat*100) AS INTEGER)),0), "
+                           "COALESCE(SUM(CAST(ROUND(l.payable*100) AS INTEGER)),0), COALESCE(SUM(CAST(ROUND(l.our_profit*100) AS INTEGER)),0) "
+                           "FROM settlements se LEFT JOIN settlement_lines l ON l.settlement_id = se.id WHERE se.partner_id = ? "
+                           "GROUP BY se.id ORDER BY se.settle_date DESC, se.id DESC", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, partnerId);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        Settlement s;
+        s.id = sqlite3_column_int(st, 0); s.partner_id = sqlite3_column_int(st, 1); s.settle_date = ColText(st, 2); s.cutoff_rule = ColText(st, 3);
+        s.status = ColText(st, 4); s.created_at = ColText(st, 5); s.closed_at = ColText(st, 6); s.notes = ColText(st, 7); s.lines = sqlite3_column_int(st, 8);
+        s.gross = FromCents(sqlite3_column_int64(st, 9)); s.vat = FromCents(sqlite3_column_int64(st, 10));
+        s.payable = FromCents(sqlite3_column_int64(st, 11)); s.profit = FromCents(sqlite3_column_int64(st, 12));
+        out.push_back(s);
+    }
+    sqlite3_finalize(st);
+    return out;
+}
+
+bool SqliteConn::closeSettlement(int id) {
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db, "UPDATE settlements SET status = 'closed', closed_at = datetime('now') WHERE id = ?", -1, &st, nullptr);
+    sqlite3_bind_int(st, 1, id);
+    int rc = sqlite3_step(st);
+    if (rc != SQLITE_DONE) lastError_ = sqlite3_errmsg(db);
+    sqlite3_finalize(st);
+    if (rc == SQLITE_DONE && sqlite3_changes(db) == 0) { lastError_ = "Η εκκαθάριση δεν υπάρχει."; return false; }
+    return rc == SQLITE_DONE;
 }

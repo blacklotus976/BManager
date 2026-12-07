@@ -1,0 +1,118 @@
+# Εκκαθάριση με συνεργάτη (fresh database): a partner, a service with a suggested split, a client; a job charged «χωρίς κόστος
+# τώρα» and paid in full, one paid in part; the partner's card → Εκκαθάριση δουλειών: row numbers, select, apply; then close it.
+wait 10
+log ---- a partner, a service with a suggested split (60% / ΦΠΑ 24%), a client
+click Συνεργάτες | win=##nav
+click + Νέος συνεργάτης
+field ##pn = Απολυμάνσεις Νίκος
+field ##pt = απολύμανση
+click Αποθήκευση | win=Συνεργάτης
+wait 3
+click Υπηρεσίες | win=##nav
+click + Νέα Υπηρεσία
+field Ετικέτα | win=Στοιχεία Υπηρεσίας = Απολύμανση
+field Προτεινόμενη τιμή (€) | win=Στοιχεία Υπηρεσίας = 100
+click Προτεινόμενη μοιρασιά με συνεργάτη (εκκαθάριση) | win=Στοιχεία Υπηρεσίας
+shot service_split
+click Αποθήκευση | win=Στοιχεία Υπηρεσίας
+click Επιβεβαίωση
+wait 3
+check SELECT partner_pct || '/' || vat_rate FROM service_split => 60.0/24.0
+click Πελάτες | win=##nav
+click + Νέος Πελάτης
+click Ιδιώτης | win=Στοιχεία Πελάτη
+field ##uname | win=Στοιχεία Πελάτη = Μαρία Οικονόμου
+click Αποθήκευση | win=Στοιχεία Πελάτη
+click Επιβεβαίωση
+wait 3
+
+log ---- job 1: 100 €, paid in full, «χωρίς κόστος τώρα» with a shared cost of 10 €
+click Συντόμευση Χρέωσης | win=##nav
+wait 3
+field ##qcwhoq = Οικονόμου
+wait 3
+click Μαρία Οικονόμου | win=pagecontent
+click Υπηρεσία | win=pagecontent
+field ##qcwhatq = Απολύμανση
+wait 3
+click Απολύμανση | win=pagecontent
+click Χρέωση ►
+field Οφειλόμενο ποσό | win=Στοιχεία Πληρωμής = 100
+field Πληρωμένο ποσό | win=Στοιχεία Πληρωμής = 100
+click Χωρίς κόστος τώρα → Εκκαθάριση με συνεργάτη | win=Στοιχεία Πληρωμής
+click ~#-1 Κόστος χωρίς όνομα | win=Στοιχεία Πληρωμής
+click ~Απολυμάνσεις Νίκος
+click + Κράτηση | win=Στοιχεία Πληρωμής
+field ##cr | win=Στοιχεία Πληρωμής = Προϊόντα απολύμανσης
+field ##ca | win=Στοιχεία Πληρωμής = 10
+shot charge_settle_later
+click Αποθήκευση | win=Στοιχεία Πληρωμής
+click Επιβεβαίωση
+wait 5
+check SELECT COUNT(*) || '/' || MAX(partner_pct) || '/' || MAX(vat_rate) FROM settle_terms => 1/60.0/24.0
+check SELECT reason || '/' || amount || '/' || stage FROM settle_costs => Προϊόντα απολύμανσης/10.0/before_split
+check SELECT COUNT(*) FROM charges WHERE direction = 'out' => 0
+
+log ---- job 2: 100 €, 30 paid, same way, no costs (the client and the service are still chosen)
+click Συντόμευση Χρέωσης | win=##nav
+wait 3
+click Υπηρεσία | win=pagecontent
+field ##qcwhatq = Απολύμανση
+wait 3
+click Απολύμανση | win=pagecontent
+click Χρέωση ►
+field Οφειλόμενο ποσό | win=Στοιχεία Πληρωμής = 100
+field Πληρωμένο ποσό | win=Στοιχεία Πληρωμής = 30
+click Χωρίς κόστος τώρα → Εκκαθάριση με συνεργάτη | win=Στοιχεία Πληρωμής
+click ~#-1 Κόστος χωρίς όνομα | win=Στοιχεία Πληρωμής
+click ~Απολυμάνσεις Νίκος
+click Αποθήκευση | win=Στοιχεία Πληρωμής
+click Επιβεβαίωση
+wait 5
+check SELECT COUNT(*) FROM settle_terms => 2
+
+log ---- the partner's card → Εκκαθάριση δουλειών
+click Συνεργάτες | win=##nav
+wait 3
+click ~Απολυμάνσεις Νίκος | win=pagecontent
+wait 5
+click Εκκαθάριση δουλειών
+wait 5
+shot settle_tab
+click ##excel | win=Καρτέλα συνεργάτη | n=1
+click Αρίθμηση γραμμών (#)
+click Κλείσιμο
+wait 3
+shot settle_tab_numbered
+log ---- job 2 (not paid yet): its ΦΠΑ % and partner % typed in the row, a deduction from the «Κρατήσεις» window
+field ##vatcell | n=2 = 13
+wait 3
+field ##pctcell | n=2 = 55
+wait 3
+check SELECT partner_pct || '/' || vat_rate FROM settle_terms ORDER BY charge_id DESC LIMIT 1 => 55.0/13.0
+click + κράτηση
+field ##cr | win=Κρατήσεις δουλειάς = Αμοιβή υπαλλήλου
+field ##ca | win=Κρατήσεις δουλειάς = 7
+shot deductions_window
+click Αποθήκευση | win=Κρατήσεις δουλειάς
+wait 3
+check SELECT COUNT(*) || '/' || MAX(amount) FROM settle_costs WHERE charge_id = (SELECT MAX(charge_id) FROM settle_terms) => 1/7.0
+shot settle_tab_edited
+click ~Επιλογή όλων των έτοιμων
+wait 2
+shot settle_selected
+click ~Εφαρμογή εκκαθάρισης
+click Επιβεβαίωση
+wait 5
+check SELECT COUNT(*) || '/' || MAX(payable) || '/' || MAX(our_profit) FROM settlement_lines => 1/52.56/28.26
+check SELECT COUNT(*) || '/' || amount_due || '/' || status FROM charges WHERE direction = 'out' => 1/52.56/pending
+click Και οι εκκαθαρισμένες
+wait 3
+shot settle_done
+scrollto Κλείσιμο οριστικά | win=Καρτέλα συνεργάτη
+click Κλείσιμο οριστικά
+click Επιβεβαίωση
+wait 3
+check SELECT status FROM settlements => closed
+shot settle_closed
+quit

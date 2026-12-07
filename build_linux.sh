@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux build of PropertyManager (counterpart of build_imgui.bat).
-# Needs: cmake, g++, libglfw3-dev, libgl-dev  (Debian/Ubuntu: apt install cmake g++ libglfw3-dev libgl-dev)
+# Needs: cmake, g++, libglfw3-dev, libgl-dev, nlohmann-json3-dev  (Debian/Ubuntu: apt install cmake g++ libglfw3-dev libgl-dev nlohmann-json3-dev)
 # Optional, for the in-app video player: apt install libavformat-dev libavcodec-dev libswscale-dev libavutil-dev
 set -euo pipefail
 cd "$(dirname "$0")"

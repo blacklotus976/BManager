@@ -133,6 +133,26 @@ int main() {
           for (auto& r : d) if (r.entity == "partner" && r.record_id == pid && r.hidden) { found = true; CHECK(c.restoreDeletion(r.id)); }
           CHECK(found && c.countPartners("", false) == 2); }                            // restoring brings him back
         CHECK(c.removeService(svc) && c.getServiceById(svc).id == svc && c.countServices("") >= 0);   // a hidden service still exists for the books
+
+        {   // corrections from «Ιστορικό ενεργειών»: a new amount and a new paid sum, owed follows; the money moves with it
+            Payment k = ch; k.amount_due = 50; k.amount_paid = 0;
+            const int kid = c.addPaymentsWithReceipt({k}, "διόρθωση", nullptr);
+            CHECK(kid > 0);
+            CHECK(c.reviseCharge(kid, 60, 20, "λάθος τιμή"));                   // price 50 -> 60, he paid 20
+            Payment n = c.getPaymentById(kid);
+            CHECK(ToCents(n.amount_due) == 6000 && ToCents(n.amount_paid) == 2000 && ToCents(n.balance) == 4000);
+            CHECK(c.getMoneyForCharge(kid).size() == 1 && ToCents(c.getMoneyForCharge(kid)[0].amount) == 2000);
+            CHECK(!c.reviseCharge(kid, 10, 20, "")); c.takeLastError();          // paid more than the new price: refused, nothing changes
+            n = c.getPaymentById(kid);
+            CHECK(ToCents(n.amount_due) == 6000 && ToCents(n.amount_paid) == 2000);
+            CHECK(c.reviseCharge(kid, 15, 15, "έκπτωση"));                      // down under what was paid: the money is trimmed too
+            n = c.getPaymentById(kid);
+            CHECK(ToCents(n.amount_due) == 1500 && ToCents(n.amount_paid) == 1500 && ToCents(n.balance) == 0);
+            CHECK(ToCents(c.getMoneyForCharge(kid)[0].amount) == 1500);
+            CHECK(c.reviseCharge(kid, 15, 0, ""));                              // nothing was paid after all: the payment goes
+            CHECK(c.getMoneyForCharge(kid).empty() && ToCents(c.getPaymentById(kid).balance) == 1500);
+            CHECK(!c.reviseCharge(999999, 1, 0, "")); c.takeLastError();
+        }
     }
     std::printf(fails ? "%d FAILED\n" : "OK\n", fails);
     return fails ? 1 : 0;

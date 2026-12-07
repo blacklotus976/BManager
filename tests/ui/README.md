@@ -21,6 +21,9 @@ step and saves its own screenshots.
   `90_demo_cube.txt` runs on the demo data (`demo`; give `BM_TEST_CUBE=364,-650,400,0` so the cube opens on a whole year):
   services and packages by month (the cube has no contracts tab), the layer slider updating the tables, the reversed view, the cube's export, and a long
   list's export with the «all pages / only this page» question.
+  `08_server_login.txt` runs through the .NET server (`run_server.ps1`). `09_settlement.txt` (`fresh`): Εκκαθάριση με
+  συνεργάτη: a service's suggested split, two jobs charged «χωρίς κόστος τώρα» (one paid in full with a cost line, one in
+  part), the partner's Εκκαθαριστικό with row numbers, applying and closing it.
   `91_demo_collect.txt` (also `demo`): collecting — the home page's owings (a client's services, one bill, part of it, a
   contract's installments), a client's card (its open owings, one bill, all of them), a service's card, paying a partner.
 
@@ -35,13 +38,14 @@ One per line, `#` = comment:
 | `drag <target> => dx,dy`, `dragto <target> => <target>` | press, move in steps, release |
 | `press <target>`, `moveby dx,dy[,frames]`, `release` | a drag in pieces (screenshots in the middle) |
 | `scrollto <target>` | mouse wheel over the nearest window that scrolls (give `win=` when the target is not drawn yet) |
-| `waitfor / expect / expectno <target>`, `wait <frames>` | |
+| `waitfor / expect / expectno <target>`, `wait <frames>`, `sleep <seconds>` (clock time) | |
 | `check <SQL> => <expected first value>` | read-only connection to the test database |
 | `shot <name>`, `log <text>`, `list <target>` (every match with its place), `quit` | |
 | `vtx <n>` | fails if a window's draw list has `n` vertices or more (the cube must stay under 65,536) |
 
 `<target>`: the label (the part before `##`, or the whole label such as `##bpn`), `~text` = contains; options after ` | `:
-`win=<part of the window name>`, `n=<which match on the page, in drawing order>`. `{d}`, `{ym}`, `{ymd}`, `{dmy}` (dd.mm.yyyy, as the app shows dates) = today.
+`win=<part of the window name>`, `n=<which match on the page, in drawing order>`, `secs=<N>` (keep waiting at least N
+seconds of clock time: frames are not time in this window, e.g. for the server starting). `{d}`, `{ym}`, `{ymd}`, `{dmy}` (dd.mm.yyyy, as the app shows dates) = today.
 A target that does not show up (or stays covered by another window / behind a modal) fails after a few seconds with a
 screenshot and the reason; the script goes on. Results: `uitest.log` and the screenshots in `out/<script>/`.
 

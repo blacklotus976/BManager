@@ -1,0 +1,622 @@
+// Συνεργάτες: partners, their jobs and documents, a partner's card.
+#include "Ui.h"
+#include "Settle.h"
+static void DrawPartnerOpenOwings(int pid) {
+    static std::map<int, Cached<std::vector<DataConn::PartnerJob>>> cache;
+    const auto& rows = cache[pid].get("", [&] {
+        auto v = g_app.conn->partnerJobs(pid, "", "", SortSpec{}, 0, 1000000, 0, true);
+        std::sort(v.begin(), v.end(), [](const DataConn::PartnerJob& a, const DataConn::PartnerJob& b) { return a.date < b.date; });
+        return v; });
+    long long tot = 0; for (auto& j : rows) tot += ToCents(j.balance);
+    const std::string head = rows.empty() ? std::string("Του χρωστάμε: τίποτα###ptowe")
+        : "Του χρωστάμε (όλες οι ημερομηνίες): " + std::to_string(rows.size()) + (rows.size() == 1 ? " κόστος · " : " κόστη · ") + Eur(FromCents(tot)) + "###ptowe";
+    ImGui::PushStyleColor(ImGuiCol_Text, rows.empty() ? kColIn : kColWeOwe);
+    ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+    const bool open = ImGui::CollapsingHeader(head.c_str());
+    ImGui::PopStyleColor();
+    if (!open || rows.empty()) return;
+    ImGui::TextDisabled((kReceipts ? "«Πληρωμή» σε μία γραμμή: όλο ή μέρος, με το τιμολόγιο ή την απόδειξή του" : "«Πληρωμή» σε μία γραμμή: όλο ή μέρος"));
+    enum { PO_DATE, PO_WHAT, PO_FOR, PO_COST, PO_PAID, PO_LEFT, PO_ACT, PO_N };
+    static const ListColDef cols[PO_N] = { LC("Ημ/νία"), LC("Τι"), LC("Για (πελάτη / πολυκατοικία)"), LC("Κόστος"), LC("Πληρώσαμε"), LC("Χρωστάμε"), LCA };
+    static std::map<int, ListView> grids;
+    auto text = [](const DataConn::PartnerJob& j, int c) -> std::string {
+        switch (c) { case PO_DATE: return DateGr(j.date); case PO_WHAT: return j.service; case PO_FOR: return j.jointLabel.empty() ? j.client : j.jointLabel;
+                     case PO_COST: return Eur(j.amount); case PO_PAID: return Eur(j.paid); case PO_LEFT: return Eur(j.balance); default: return ""; } };
+    auto text_num_ptopenowe = [&](const DataConn::PartnerJob& j, int c) -> double {
+        switch (c) { case PO_DATE: return std::nan(""); case PO_WHAT: return std::nan(""); case PO_FOR: return std::nan("");
+                     case PO_COST: return (double)(j.amount); case PO_PAID: return (double)(j.paid); case PO_LEFT: return (double)(j.balance); default: return std::nan(""); }  return std::nan(""); };
+    grids[pid].Numbers({ {PO_COST, LN_MONEY, true}, {PO_PAID, LN_MONEY, false}, {PO_LEFT, LN_MONEY, false} });
+    DrawMiniListN("ptopenowe", grids[pid], cols, PO_N, rows, text, [&](const DataConn::PartnerJob& j, int c) {
+        if (c == PO_ACT) { if (ImGui::SmallButton("Πληρωμή")) OpenPayOut(j); ImGui::SameLine(); if (ImGui::SmallButton("Προβολή")) OpenPaymentView(j.charge_id); }
+        else if (c == PO_LEFT) ImGui::TextColored(kColWeOwe, "%s", text(j, c).c_str());
+        else if (c == PO_PAID) { if (ToCents(j.paid) > 0) ImGui::TextColored(kColOut, "%s", text(j, c).c_str()); else ImGui::TextDisabled("—"); }
+        else CellText(text(j, c).c_str()); }, [](const DataConn::PartnerJob& j) { OpenPaymentView(j.charge_id); }, text_num_ptopenowe);
+    ImGui::Spacing();
+}
+
+static void DrawPartnerAnalysis(int pid) {
+    static std::map<int, std::pair<std::string, std::string>> range; auto& rg = range[pid];
+    static std::map<int, ListView> grids;
+    ImGui::PushID(pid);
+    DrawPartnerOpenOwings(pid);
+    DrawDateRange(("pan" + std::to_string(pid)).c_str(), rg.first, rg.second);
+    struct Data { std::vector<DataConn::PartnerJob> jobs; std::vector<DataConn::ClientChargeRow> rows; };
+    static std::map<int, Cached<Data>> cache;
+    const Data& d = cache[pid].get(rg.first + "|" + rg.second, [&] {
+        Data x; x.jobs = g_app.conn->partnerJobs(pid, rg.first, rg.second, SortSpec{}, 0, 100000, 0);
+        for (auto& j : x.jobs) { DataConn::ClientChargeRow r; r.charge_id = j.charge_id; r.date = j.date; r.service = j.service; r.client = j.client; r.due = j.amount; r.paid = j.paid; r.balance = j.balance; x.rows.push_back(r); }
+        return x; });
+    long long cost = 0, paid = 0, owe = 0; for (auto& j : d.jobs) { cost += ToCents(j.amount); paid += ToCents(j.paid); owe += ToCents(j.balance); }
+    ImGui::Spacing();
+    if (ImGui::BeginTable("pantiles", 4, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableNextRow();
+        struct Tl { const char* l; std::string v; ImVec4 c; };
+        const Tl tl[4] = { { "Μας χρέωσε", Eur(FromCents(cost)), kColOut }, { "Πληρώσαμε", Eur(FromCents(paid)), kColIn }, { "Οφείλουμε", Eur(FromCents(owe)), owe > 0 ? kColWeOwe : kColMuted },
+                           { "Δουλειές", std::to_string(d.jobs.size()), kColLink } };
+        for (int k = 0; k < 4; k++) { ImGui::TableNextColumn(); ImGui::PushID(k); StatTile(tl[k].l, tl[k].v, tl[k].c, nullptr, ImVec2(ImGui::GetContentRegionAvail().x, 70)); ImGui::PopID(); }
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    DrawLineGraphs("plg", d.rows, rg.first, rg.second, true);
+    ImGui::Spacing();
+    static const ListColDef cols[7] = { LC("Ημ/νία"), LC("Πελάτης"), LC("Υπηρεσία"), LC("Είδος"), LC("Κόστος"), LC("Πληρώσαμε"), LC("Οφείλουμε") };
+    auto text = [](const DataConn::PartnerJob& j, int c) -> std::string {
+        switch (c) { case 0: return DateGr(j.date); case 1: return j.client; case 2: return j.service; case 3: return j.kind == "joint" ? "κοινόχρηστο" : j.kind == "package" ? "πακέτο" : "υπηρεσία";
+                     case 4: return Eur(j.amount); case 5: return Eur(j.paid); default: return Eur(j.balance); } };
+    auto cell = [&](const DataConn::PartnerJob& j, int c) {
+        const std::string s = text(j, c);
+        if (c == 4) ImGui::TextColored(kColOut, "%s", s.c_str()); else if (c == 5) ImGui::TextColored(kColIn, "%s", s.c_str());
+        else if (c == 6) { if (j.balance > 0.005) ImGui::TextColored(kColWeOwe, "%s", s.c_str()); else ImGui::TextDisabled("%s", s.c_str()); }
+        else CellText(s.c_str()); };
+    ImGui::TextDisabled("Κλικ σε γραμμή: ανοίγει η χρέωση του κόστους με τις πληρωμές της.");
+    auto text_num_partnerjobs = [&](const DataConn::PartnerJob& j, int c) -> double {
+        switch (c) { case 0: return std::nan(""); case 1: return std::nan(""); case 2: return std::nan(""); case 3: return std::nan("");
+                     case 4: return (double)(j.amount); case 5: return (double)(j.paid); default: return std::nan(""); }  return std::nan(""); };
+    grids[pid].Numbers({ {4, LN_MONEY, true}, {5, LN_MONEY, false} });
+    DrawMiniListN("partnerjobs", grids[pid], cols, 7, d.jobs, text, cell, [](const DataConn::PartnerJob& j) { OpenPaymentView(j.charge_id); }, text_num_partnerjobs);
+    ImGui::PopID();
+}
+
+// =====================================================================================================
+// ΣΥΝΕΡΓΑΤΕΣ -- the people who do jobs for us (plumber, electrician, cleaner...). The list shows each partner with
+// what we paid / owe them; under it the most recent jobs; a click opens the partner's profile with every cost line
+// paid to them (open it to get back to the charge it belongs to; hover to see its payments).
+// =====================================================================================================
+static int g_partnerProfileId = 0;          // 0 = none open, -1 = the #-1 (no partner) line
+static bool g_partnerEditOpen = false;
+static Partner g_partnerEdit;
+static TextBuf pe_name, pe_trade, pe_phone, pe_email, pe_afm, pe_notes;
+static int g_partnerRemoveId = -1; static std::string g_partnerRemoveName;
+
+static TextBuf pe_iban; static std::vector<ExtraRow> pe_extra;
+static void OpenPartnerEdit(const Partner* p) {
+    g_partnerEdit = p ? g_app.conn->getPartner(p->id) : Partner{};       // all its details, whatever list it was opened from
+    pe_iban.set(g_partnerEdit.iban); pe_extra.clear();
+    for (auto& [k, x] : ExtraFromJson(g_partnerEdit.extra_json)) { pe_extra.emplace_back(); pe_extra.back().k.set(k); pe_extra.back().v.set(x); }
+    pe_name.set(g_partnerEdit.name); pe_trade.set(g_partnerEdit.trade); pe_phone.set(g_partnerEdit.phone);
+    pe_email.set(g_partnerEdit.email); pe_afm.set(g_partnerEdit.afm); pe_notes.set(g_partnerEdit.notes);
+    g_partnerEditOpen = true;
+}
+
+static void DrawPartnerDialogs() {
+    if (g_partnerEditOpen) { ImGui::OpenPopup("Συνεργάτης"); g_partnerEditOpen = false; }
+    if (ImGui::BeginPopupModal("Συνεργάτης", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        auto field = [&](const char* label, const char* id, TextBuf& b, float w = 360.0f) {
+            ImGui::AlignTextToFramePadding(); CellText(label); ImGui::SameLine(110);
+            ImGui::SetNextItemWidth(w); ImGui::InputText(id, b.data, sizeof(b.data));
+        };
+        field("Όνομα:", "##pn", pe_name); field("Ειδικότητα:", "##pt", pe_trade); field("Τηλέφωνο:", "##pp", pe_phone);
+        field("Email:", "##pe", pe_email); field("ΑΦΜ:", "##pa", pe_afm, 160.0f); field("IBAN:", "##pib", pe_iban);
+        ImGui::AlignTextToFramePadding(); CellText("Σημειώσεις:"); ImGui::SameLine(110);
+        ImGui::InputTextMultiline("##pno", pe_notes.data, sizeof(pe_notes.data), ImVec2(360, 70));
+        ImGui::TextDisabled("Επιπλέον στοιχεία");
+        for (size_t i = 0; i < pe_extra.size(); ) {
+            ImGui::PushID((int)i);
+            ImGui::SetNextItemWidth(150); ImGui::InputTextWithHint("##xk", "όνομα", pe_extra[i].k.data, sizeof(pe_extra[i].k.data)); ImGui::SameLine();
+            ImGui::SetNextItemWidth(220); ImGui::InputTextWithHint("##xv", "τιμή", pe_extra[i].v.data, sizeof(pe_extra[i].v.data)); ImGui::SameLine();
+            const bool gone = ImGui::SmallButton("x");
+            ImGui::PopID();
+            if (gone) pe_extra.erase(pe_extra.begin() + i); else i++;
+        }
+        if (ImGui::SmallButton("+ Προσθήκη στοιχείου")) pe_extra.emplace_back();
+        bool ok = pe_name.str().find_first_not_of(" \t") != std::string::npos;
+        ImGui::BeginDisabled(!ok);
+        if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) {
+            Partner p = g_partnerEdit; p.name = pe_name.str(); p.trade = pe_trade.str(); p.phone = pe_phone.str();
+            p.email = pe_email.str(); p.afm = pe_afm.str(); p.notes = pe_notes.str(); p.iban = pe_iban.str();
+            { ExtraList xl; for (auto& r : pe_extra) xl.push_back({r.k.str(), r.v.str()}); p.extra_json = ExtraToJson(xl); }
+            if (g_app.conn->savePartner(p) > 0) { g_app.reloadGen++; ImGui::CloseCurrentPopup(); }
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (g_partnerRemoveId > 0) { ImGui::OpenPopup("Διαγραφή συνεργάτη"); }
+    if (ImGui::BeginPopupModal("Διαγραφή συνεργάτη", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Διαγραφή του συνεργάτη «%s»;", g_partnerRemoveName.c_str());
+        ImGui::TextDisabled("Ο συνεργάτης κρύβεται από τις λίστες· οι δουλειές του μένουν στο ιστορικό και βρίσκεται στο Αρχείο διαγραφών (Ρυθμίσεις).");
+        if (ImGui::Button("Διαγραφή", ImVec2(150, 0))) {
+            g_app.conn->removePartner(g_partnerRemoveId); g_app.reloadGen++; g_partnerRemoveId = -1; ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(); if (ImGui::Button("Πίσω", ImVec2(120, 0))) { g_partnerRemoveId = -1; ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+}
+
+static const char* PartnerJobKind(const DataConn::PartnerJob& j) {
+    return j.kind == "joint" ? "Κοινόχρηστο" : j.kind == "package" ? "Πακέτο · χρέωση" : j.kind == "contract_package" ? "Πακέτο · σύμβαση" : j.kind == "contract_service" ? "Υπηρεσία · σύμβαση" : "Υπηρεσία · χρέωση";
+}
+static std::string PartnerJobStatus(const DataConn::PartnerJob& j, ImVec4& col) {
+    if (j.balance > 0.005) { col = kColWeOwe; return "Οφειλούμενο " + Eur(j.balance); }
+    col = kColOut; return "Πληρώθηκε";
+}
+// Τιμολόγια: what partners gave us for what we paid them. partnerId 0 = everybody. Files attach to the payment.
+void DrawPartnerDocs(int partnerId) {
+    static std::map<int, std::pair<std::string, std::string>> ranges; auto& rg = ranges[partnerId];
+    DrawDateRange(("pdoc" + std::to_string(partnerId)).c_str(), rg.first, rg.second);
+    static std::map<int, Cached<std::vector<DataConn::PartnerDoc>>> cache;
+    const auto& rows = cache[partnerId].get(rg.first + "|" + rg.second, [&] { return g_app.conn->getPartnerDocs(partnerId, rg.first, rg.second); });
+    using D = DataConn::PartnerDoc;
+    long long inv = 0, rec = 0; for (auto& d : rows) (d.type == "invoice" ? inv : rec) += ToCents(d.amount);
+    ImGui::Text("Τιμολόγια %s", Eur(FromCents(inv)).c_str()); ImGui::SameLine(); ImGui::Text("· Αποδείξεις %s", Eur(FromCents(rec)).c_str());
+    if (rows.empty()) { ImGui::TextDisabled("Κανένα παραστατικό. Καταχωρίζεται όταν πληρώνετε συνεργάτη («Πληρωμή» στα κόστη μας)."); return; }
+    static std::map<int, ListView> gs; static const ListColDef cols[8] = { LC("Τύπος"), LC("Αριθμός"), LC("Ημ/νία"), LC("Συνεργάτης"), LC("Για"), LC("Ποσό"), LC("Πληρώθηκε"), LC("Τρόπος") };
+    auto text = [](const D& d, int c) -> std::string { switch (c) { case 0: return d.type == "invoice" ? "Τιμολόγιο" : "Απόδειξη"; case 1: return d.number; case 2: return DateGr(d.date); case 3: return d.partner; case 4: return d.what; case 5: return Eur(d.amount); case 6: return DateGr(d.pay_date); default: return ReceiptMethodName(d.method); } };
+    static int openPay = -1;
+    auto text_num_pdocs = [&](const D& d, int c) -> double { switch (c) { case 0: return std::nan(""); case 1: return std::nan(""); case 2: return std::nan(""); case 3: return std::nan(""); case 4: return std::nan(""); case 5: return (double)(d.amount); case 6: return std::nan(""); default: return std::nan(""); }  return std::nan(""); };
+    gs[partnerId].Numbers({ {5, LN_MONEY, true} });
+    DrawMiniListN("pdocs", gs[partnerId], cols, 8, rows, text, [&](const D& d, int c) { CellText(text(d, c).c_str()); }, [](const D& d) { openPay = d.payment_id; }, text_num_pdocs);
+    if (openPay > 0) { SectionTitle("Αρχεία παραστατικού"); DrawAttachmentsPanel("payment", openPay); }
+}
+
+static const ListColDef kPartnerJobCols[PJ_COUNT] = {
+    { "Ημ/νία", ImGuiTableColumnFlags_WidthFixed, 110.0f, true },         { "Συνεργάτης", ImGuiTableColumnFlags_WidthFixed, 190.0f, true },
+    { "Υπηρεσία", ImGuiTableColumnFlags_WidthFixed, 240.0f, true },        { "Για", ImGuiTableColumnFlags_WidthFixed, 260.0f, true },
+    { "Ποσό", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },            { "Πληρωμένο", ImGuiTableColumnFlags_WidthFixed, 110.0f, true },
+    { "Κατάσταση", ImGuiTableColumnFlags_WidthFixed, 150.0f, true },       { "Είδος", ImGuiTableColumnFlags_WidthFixed, 110.0f, true },
+    { "", ImGuiTableColumnFlags_WidthFixed, 170.0f, false } };
+SortSpec PartnerJobSort(const SortSpec& s) {           // the SQL's own column numbers (0 date .. 7 kind)
+    return MapSort(s, {{PJ_DATE, 0}, {PJ_PARTNER, 1}, {PJ_SERVICE, 2}, {PJ_FOR, 3}, {PJ_AMOUNT, 4}, {PJ_PAID, 5}, {PJ_STATUS, 6}, {PJ_KIND, 7}});
+}
+
+// what each column of a cost line (partner job) shows: sorting, filters, Excel
+std::string PartnerJobText(const DataConn::PartnerJob& j, int c) {
+    ImVec4 col;
+    switch (c) { case PJ_DATE: return DateGr(j.date); case PJ_PARTNER: return j.partner; case PJ_SERVICE: return j.service; case PJ_FOR: return j.jointOpId > 0 ? "Κοινόχρηστο: " + j.jointLabel : j.client;
+                 case PJ_AMOUNT: return Eur(j.amount); case PJ_PAID: return Eur(j.paid); case PJ_STATUS: return PartnerJobStatus(j, col); case PJ_KIND: return PartnerJobKind(j); default: return ""; }
+}
+// The cost lines paid to partners, with the payments of a line shown while hovering it. showPartner: the recent-actions
+// table (all partners) shows who was paid; the profile of one partner hides that column and shows how much was paid.
+void DrawPartnerJobsTable(const char* id, const std::vector<DataConn::PartnerJob>& jobs, bool showPartner, float height, ListView& g) {
+    if (g.order.empty()) { for (int i = 0; i < PJ_COUNT; i++) g.order.push_back(i); }
+    g.Numbers({ {PJ_AMOUNT, LN_MONEY, true}, {PJ_PAID, LN_MONEY, false} });
+    if (!g.Begin(std::string("partner_jobs.") + id, id, kPartnerJobCols, PJ_COUNT, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
+                                         ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable, ImVec2(0, height))) return;
+    ImGui::TableSetColumnEnabled(g.Pos(showPartner ? PJ_PAID : PJ_PARTNER), false);
+    auto P = [&](int c) { return g.Pos(c); };
+    for (auto& j : jobs) {
+        ImGui::PushID(j.charge_id); g.Row();
+        auto tip = [&] {      // hovering a cell of the row: the payments made for this cost line
+            if (!ImGui::IsItemHovered()) return;
+            auto money = g_app.conn->getMoneyForCharge(j.charge_id);
+            ImGui::BeginTooltip();
+            CellText(j.service.c_str());
+            if (!j.notes.empty()) ImGui::TextDisabled("%s", j.notes.c_str());
+            ImGui::Separator();
+            if (money.empty()) ImGui::TextDisabled("Καμία πληρωμή ακόμα.");
+            for (auto& m : money) ImGui::Text("%s · %s · %s", DateGr(m.pay_date).c_str(), ReceiptMethodName(m.method).c_str(), Eur(m.allocated > 0 ? m.allocated : m.amount).c_str());
+            ImGui::EndTooltip();
+        };
+        std::string who = j.jointOpId > 0 ? "Κοινόχρηστο: " + j.jointLabel : (j.client.empty() ? std::string("—") : j.client);
+        ImGui::TableSetColumnIndex(P(PJ_DATE)); CellText(DateGr(j.date).c_str()); tip();
+        if (showPartner) { ImGui::TableSetColumnIndex(P(PJ_PARTNER)); CellText(j.partner.c_str()); tip(); }
+        ImGui::TableSetColumnIndex(P(PJ_SERVICE)); CellText(j.service.c_str()); tip();
+        ImGui::TableSetColumnIndex(P(PJ_FOR)); CellText(who.c_str()); tip();
+        ImGui::TableSetColumnIndex(P(PJ_AMOUNT)); CellText(Eur(j.amount).c_str());
+        if (!showPartner) { ImGui::TableSetColumnIndex(P(PJ_PAID)); ImGui::TextColored(kColOut, "%s", Eur(j.paid).c_str()); }
+        ImGui::TableSetColumnIndex(P(PJ_STATUS)); { ImVec4 c; std::string s = PartnerJobStatus(j, c); ImGui::TextColored(c, "%s", s.c_str()); }
+        ImGui::TableSetColumnIndex(P(PJ_KIND));
+        ImGui::TextColored(j.kind == "joint" ? ImVec4(0.95f, 0.75f, 0.30f, 1) : j.kind.rfind("contract", 0) == 0 ? ImVec4(0.75f, 0.65f, 1.0f, 1) : ImVec4(0.55f, 0.80f, 0.95f, 1), "%s", PartnerJobKind(j));
+        ImGui::TableSetColumnIndex(P(PJ_ACT));
+        // the window of that specific charge (joint, normal or package) with its owings and the payment resolution
+        if (ImGui::SmallButton("Άνοιγμα")) { if (j.jointOpId > 0) OpenJointView(j.jointOpId); else OpenPaymentView(j.charge_id); }
+        if (j.balance > 0.005) { ImGui::SameLine(); if (ImGui::SmallButton("Πληρωμή")) OpenPayOut(j); }      // we owe it: pay (all or part) now
+        ImGui::PopID();
+    }
+    g.End();
+}
+
+// One distinct list of a partner's jobs (kind 1 = for the clients' own services and packages, 2 = for joint charges), as a model:
+// every sort key and page change fetches that page again. partnerId 0 = every partner.
+void DrawPartnerJobsModel(const char* id, int partnerId, int kind, const std::string& from, const std::string& to, ListModel<DataConn::PartnerJob>& m, bool showPartner, float height) {
+    m.Init(PJ_COUNT, {{PJ_DATE, false}}, 20);
+    m.g.DrawClearFilters();
+    const auto& pg = m.LoadT(std::to_string(partnerId) + "|" + std::to_string(kind) + "|" + from + "|" + to,
+        [&](const SortSpec& s, int off, int lim) { return g_app.conn->partnerJobs(partnerId, from, to, PartnerJobSort(s), off, lim, kind); },
+        [&] { return g_app.conn->countPartnerJobs(partnerId, from, to, kind); },
+        PartnerJobText, PJ_COUNT);
+    if (pg.count == 0) { ImGui::TextDisabled(kind == 2 ? "Καμία δουλειά σε κοινόχρηστα σε αυτή την περίοδο." : "Καμία δουλειά σε υπηρεσίες πελατών σε αυτή την περίοδο."); return; }
+    m.numOf = [](const DataConn::PartnerJob& j, int c) -> double { return c == PJ_AMOUNT ? j.amount : c == PJ_PAID ? j.paid : std::nan(""); };
+    m.dbTotals = [=] { const auto v = g_app.conn->sumPartnerJobs(partnerId, from, to, kind, false, false); return v.size() < 3 ? std::vector<double>{} : ListDbSums({ {PJ_AMOUNT, v[0]}, {PJ_PAID, v[1]} }); };
+    DrawPartnerJobsTable(id, pg.rows, showPartner, height, m.g);
+    DrawPager(m.g.pager, (std::string(id) + "pg").c_str());
+}
+
+static std::set<int> g_partnerSettings;
+
+// ---------------------------------------------------------------------------
+// Εκκαθάριση δουλειών: the jobs this partner did that were charged «χωρίς κόστος τώρα». Nothing is owed to him for them until an
+// Εκκαθάριση: tick the jobs (only those the client paid in full), apply, and what we owe him goes into the books, to be paid
+// as any partner cost (with his Τιμολόγιο). Each row says why it exists (on its own, a package, a contract, installments)
+// and opens it. Closing an Εκκαθάριση freezes it for good.
+// ---------------------------------------------------------------------------
+static void DrawPartnerSettle(int pid) {
+    struct St { std::set<int> sel; int cutoff = 0; bool settled = false; std::string date; std::string msg;
+                int editId = -1; int ePartner = -1; TextBuf ePct, eVat; std::vector<SettleCostForm> eCosts; bool editOpen = false;
+                int dedId = -1; bool dedOpen = false; std::vector<SettleCostForm> dCosts;     // the «Κρατήσεις» window of one job
+                std::map<int, float> pctBuf, vatBuf; };                                         // a row's % / ΦΠΑ % while typed
+    static std::map<int, St> states;
+    St& st = states[pid];
+    if (st.date.empty()) st.date = CurrentDateString();
+    {   // the table has many columns and lists never scroll sideways: the card gets wide enough once, when the tab is opened
+        static std::set<int> grown;
+        const float want = std::min(1560.0f, ImGui::GetMainViewport()->WorkSize.x - 40.0f);
+        if (!grown.count(pid) && ImGui::GetWindowWidth() < want) {
+            ImGui::SetWindowSize(ImVec2(want, std::max(ImGui::GetWindowHeight(), std::min(860.0f, ImGui::GetMainViewport()->WorkSize.y - 40.0f))));
+            ImGui::SetWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + 20.0f, ImGui::GetWindowPos().y));
+        }
+        grown.insert(pid);
+    }
+    static std::map<int, Cached<std::vector<DataConn::SettleRow>>> cache;
+    const auto& rows = cache[pid].get(st.settled ? "all" : "open", [&] { return g_app.conn->settleRows(pid, st.settled); });
+    for (auto it = st.sel.begin(); it != st.sel.end();) {      // a selection only of rows that can still be settled
+        bool keep = false; for (auto& r : rows) if (r.charge_id == *it && r.fullyPaid && r.settlement_id < 0) keep = true;
+        it = keep ? std::next(it) : st.sel.erase(it);
+    }
+    auto numsOf = [](const DataConn::SettleRow& r) { return ComputeSettle(r.gross, r.partner_pct, r.vat_rate, r.ded_before_vat, r.ded_before_split, r.ded_after_split); };
+    auto dedTotal = [](const DataConn::SettleRow& r) { return r.ded_before_vat + r.ded_before_split + r.ded_after_split; };
+    // a row's % or ΦΠΑ % typed in the table: saved when the field is left (the job's other terms stay as they are)
+    auto saveSplit = [](int chargeId, double pct, double vat) {
+        DataConn::SettleTerms t = g_app.conn->getSettleTerms(chargeId);
+        if (t.charge_id < 0) return;
+        if (pct >= 0) t.partner_pct = std::clamp(pct, 0.0, 100.0);
+        if (vat >= 0) t.vat_rate = std::clamp(vat, 0.0, 100.0);
+        g_app.conn->setSettleTerms(t);
+    };
+
+    ImGui::TextWrapped("Δουλειές του συνεργάτη που χρεώθηκαν «χωρίς κόστος τώρα»: δεν του χρωστάμε τίποτα γι' αυτές μέχρι την εκκαθάριση. "
+                       "Επιλέξτε όσες θέλετε να εκκαθαριστούν τώρα (μόνο όσες έχει εξοφλήσει ο πελάτης) και «Εφαρμογή εκκαθάρισης».");
+    if (ImGui::Checkbox("Και οι εκκαθαρισμένες", &st.settled)) st.sel.clear();
+    ImGui::SameLine(); ImGui::TextDisabled("·"); ImGui::SameLine();
+    int ready = 0; for (auto& r : rows) if (r.fullyPaid && r.settlement_id < 0) ready++;
+    ImGui::BeginDisabled(ready == 0);
+    if (ImGui::SmallButton(("Επιλογή όλων των έτοιμων (" + std::to_string(ready) + ")").c_str())) for (auto& r : rows) if (r.fullyPaid && r.settlement_id < 0) st.sel.insert(r.charge_id);
+    ImGui::EndDisabled();
+    ImGui::SameLine(); if (ImGui::SmallButton("Καμία")) st.sel.clear();
+
+    enum { SC_SEL, SC_SERVICE, SC_CLIENT, SC_KIND, SC_DATE, SC_PAIDON, SC_GROSS, SC_COSTS, SC_VATPCT, SC_VAT, SC_NET, SC_PCT, SC_PSHARE, SC_PVAT, SC_PAYABLE, SC_PROFIT, SC_STATUS, SC_ACT, SC_N };
+    static const ListColDef cols[SC_N] = { { "", ImGuiTableColumnFlags_WidthFixed, 30.0f, false }, LC("Υπηρεσία"), LC("Πελάτης"), LC("Είδος"), LC("Χρέωση"), LC("Εξόφληση"),
+        LC("Μικτό"), LC("Κρατήσεις"), LC("ΦΠΑ %"), LC("ΦΠΑ"), LC("Καθαρό"), LC("% συν."), LC("Συνεργ."), LC("ΦΠΑ συν."), LC("Πληρωτέο"), LC("Κέρδος"), LC("Κατάσταση"), LCA };
+    static std::map<int, ListView> grids;
+    auto status = [](const DataConn::SettleRow& r) -> std::string {
+        if (r.settlement_id > 0) return "Εκκαθαρίστηκε #" + std::to_string(r.settlement_id) + " (" + DateGr(r.settled_on) + ")";
+        if (r.status == "future") return "Μελλοντική";
+        if (!r.fullyPaid) return "Οφείλει ο πελάτης " + Eur(r.balance);
+        return "Έτοιμη";
+    };
+    auto text = [&](const DataConn::SettleRow& r, int c) -> std::string {
+        const SettleNumbers n = numsOf(r);
+        switch (c) {
+            case SC_SERVICE: return r.service; case SC_CLIENT: return r.client; case SC_KIND: return r.kindLabel;
+            case SC_DATE: return DateGr(r.charge_date); case SC_PAIDON: return r.fullyPaid ? DateGr(r.paid_on) : std::string();
+            case SC_GROSS: return Eur(r.gross); case SC_VAT: return Eur(FromCents(n.vat)); case SC_NET: return Eur(FromCents(n.net));
+            case SC_PCT: return FormatPct(r.partner_pct) + "%"; case SC_VATPCT: return FormatPct(r.vat_rate) + "%";
+            case SC_COSTS: return r.costs.empty() ? std::string("—") : std::to_string(r.costs.size()) + " · " + Eur(dedTotal(r));
+            case SC_PSHARE: return Eur(FromCents(n.partnerShare)); case SC_PVAT: return Eur(FromCents(n.partnerVat)); case SC_PAYABLE: return Eur(FromCents(n.payable));
+            case SC_PROFIT: return Eur(FromCents(n.ourProfit)); case SC_STATUS: return status(r); default: return "";
+        } };
+    auto num = [&](const DataConn::SettleRow& r, int c) -> double {
+        const SettleNumbers n = numsOf(r);
+        switch (c) { case SC_GROSS: return r.gross; case SC_VAT: return FromCents(n.vat); case SC_NET: return FromCents(n.net);
+                     case SC_COSTS: return dedTotal(r); case SC_PSHARE: return FromCents(n.partnerShare);
+                     case SC_PVAT: return FromCents(n.partnerVat); case SC_PAYABLE: return FromCents(n.payable); case SC_PROFIT: return FromCents(n.ourProfit);
+                     default: return std::nan(""); } };
+    grids[pid].Numbers({ {SC_GROSS, LN_MONEY, 0}, {SC_VAT, LN_MONEY, 0}, {SC_NET, LN_MONEY, 0}, {SC_COSTS, LN_MONEY, 0}, {SC_PSHARE, LN_MONEY, 0},
+                         {SC_PVAT, LN_MONEY, 0}, {SC_PAYABLE, LN_MONEY, 0}, {SC_PROFIT, LN_MONEY, 0} });
+    if (rows.empty()) ImGui::TextDisabled("Καμία δουλειά «χωρίς κόστος τώρα» για αυτόν τον συνεργάτη%s.", st.settled ? "" : " που περιμένει εκκαθάριση");
+    else DrawMiniListN("partnersettle", grids[pid], cols, SC_N, rows, text, [&](const DataConn::SettleRow& r, int c) {
+        const bool can = r.fullyPaid && r.settlement_id < 0;
+        switch (c) {
+            case SC_SEL: {
+                if (!can) { ImGui::TextDisabled("—"); break; }
+                bool on = st.sel.count(r.charge_id) > 0;
+                if (ImGui::Checkbox("##sel", &on)) { if (on) st.sel.insert(r.charge_id); else st.sel.erase(r.charge_id); }
+                break; }
+            case SC_SERVICE: if (LinkCell(r.service)) OpenPaymentView(r.charge_id); break;
+            case SC_CLIENT: if (r.user_id > 0) { if (LinkCell(r.client)) OpenUserProfile(r.user_id); } else ImGui::TextDisabled("—"); break;
+            case SC_KIND:
+                if (r.kind == "contract" && r.contract_id > 0) { if (LinkCell(r.kindLabel)) OpenContractView(r.contract_id); }
+                else if (r.kind == "service") ImGui::TextDisabled("%s", r.kindLabel.c_str());
+                else { if (LinkCell(r.kindLabel)) OpenPaymentView(r.charge_id); }
+                break;
+            case SC_STATUS: {
+                const std::string t = status(r);
+                ImGui::TextColored(r.settlement_id > 0 ? kColMuted : can ? kColIn : kColOwed, "%s", t.c_str());
+                break; }
+            case SC_COSTS: {          // the job's deductions: click to see / change them (label, amount, where it applies)
+                const std::string t = text(r, c);
+                const bool open = r.settlement_id < 0 ? LinkCell(t == "—" ? std::string("+ κράτηση") : t) : (CellText(t.c_str()), false);
+                if (!r.costs.empty() && ImGui::IsItemHovered()) {
+                    std::string tip; for (auto& k : r.costs) tip += k.reason + ": " + Eur(k.amount) + " (" + kDedStageNames[k.stage == "before_vat" ? 0 : k.stage == "after_split" ? 2 : 1] + ")\n";
+                    ImGui::SetTooltip("%s", tip.c_str());
+                }
+                if (open) { st.dedId = r.charge_id; st.dedOpen = true; int dummyP = -1; TextBuf a, b; SettleFormFromTerms(g_app.conn->getSettleTerms(r.charge_id), dummyP, a, b, st.dCosts); }
+                break; }
+            case SC_PCT: case SC_VATPCT: {        // typed straight in the row, until the job is settled
+                if (r.settlement_id > 0) { CellText(text(r, c).c_str()); break; }
+                auto& buf = c == SC_PCT ? st.pctBuf : st.vatBuf;
+                const double now = c == SC_PCT ? r.partner_pct : r.vat_rate;
+                const ImGuiID wid = ImGui::GetID(c == SC_PCT ? "##pctcell" : "##vatcell");
+                if (ImGui::GetActiveID() != wid) buf[r.charge_id] = (float)now;
+                ImGui::SetNextItemWidth(std::max(52.0f, ImGui::GetContentRegionAvail().x));
+                ImGui::InputFloat(c == SC_PCT ? "##pctcell" : "##vatcell", &buf[r.charge_id], 0, 0, "%.2f");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(c == SC_PCT ? "Το ποσοστό του συνεργάτη για αυτή τη δουλειά (Enter ή κλικ έξω: αποθήκευση)" : "Ο ΦΠΑ αυτής της δουλειάς (Enter ή κλικ έξω: αποθήκευση)");
+                if (ImGui::IsItemDeactivatedAfterEdit() && std::fabs(buf[r.charge_id] - now) > 0.0001)
+                    saveSplit(r.charge_id, c == SC_PCT ? buf[r.charge_id] : -1.0, c == SC_VATPCT ? buf[r.charge_id] : -1.0);
+                break; }
+            case SC_PAYABLE: ImGui::TextColored(kColWeOwe, "%s", text(r, c).c_str()); break;
+            case SC_PROFIT: ImGui::TextColored(kColIn, "%s", text(r, c).c_str()); break;
+            case SC_ACT:
+                if (r.settlement_id < 0 && ImGui::SmallButton("Όροι")) {
+                    st.editId = r.charge_id; st.editOpen = true;
+                    SettleFormFromTerms(g_app.conn->getSettleTerms(r.charge_id), st.ePartner, st.ePct, st.eVat, st.eCosts);
+                }
+                break;
+            default: CellText(text(r, c).c_str());
+        } }, [](const DataConn::SettleRow& r) { OpenPaymentView(r.charge_id); }, num);
+
+    // what the ticked jobs come to, and the Εκκαθάριση
+    long long g = 0, v = 0, pay = 0, prof = 0, toState = 0;
+    for (auto& r : rows) if (st.sel.count(r.charge_id)) { auto n = numsOf(r); g += n.gross; v += n.vat; pay += n.payable; prof += n.ourProfit; toState += n.vatToState; }
+    ImGui::Spacing();
+    SectionTitle("Εκκαθάριση");
+    ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία αποκοπής:"); ImGui::SameLine();
+    ImGui::RadioButton("η ημ/νία της χρέωσης##co0", &st.cutoff, 0); ImGui::SameLine();
+    ImGui::RadioButton("η ημ/νία που εξοφλήθηκε##co1", &st.cutoff, 1);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Σε ποια ημερομηνία ανήκει κάθε δουλειά για τα βιβλία (π.χ. ποιο έτος).");
+    ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία εκκαθάρισης:"); ImGui::SameLine(); DatePicker("settledate", st.date, ImVec2(0, 1));
+    if (st.sel.empty()) ImGui::TextDisabled("Επιλέξτε δουλειές στον πίνακα.");
+    else ImGui::Text("%d δουλειές · μικτό %s · ΦΠΑ %s (στο κράτος %s, μετά τον ΦΠΑ του συνεργάτη) · πληρωτέο στον συνεργάτη %s · κέρδος μας %s",
+                     (int)st.sel.size(), Eur(FromCents(g)).c_str(), Eur(FromCents(v)).c_str(), Eur(FromCents(toState)).c_str(), Eur(FromCents(pay)).c_str(), Eur(FromCents(prof)).c_str());
+    ImGui::BeginDisabled(st.sel.empty());
+    if (ImGui::Button(("Εφαρμογή εκκαθάρισης (" + std::to_string(st.sel.size()) + ")").c_str())) {
+        std::vector<int> ids(st.sel.begin(), st.sel.end());
+        const std::string date = st.date, rule = st.cutoff == 1 ? "paid" : "charge";
+        RequestConfirm("Εκκαθάριση με συνεργάτη", {
+            {"Δουλειές", "-", std::to_string(ids.size())}, {"Μικτό", "-", Eur(FromCents(g))},
+            {"Πληρωτέο στον συνεργάτη", "-", Eur(FromCents(pay)) + " (μπαίνει στα οφειλόμενα του συνεργάτη)"},
+            {"Κέρδος μας", "-", Eur(FromCents(prof))}, {"Ημ/νία αποκοπής", "-", rule == "paid" ? "η ημ/νία εξόφλησης" : "η ημ/νία χρέωσης"} },
+            [pid, ids, date, rule]() {
+                const int sid = g_app.conn->applySettlement(pid, ids, date, rule, "");
+                states[pid].msg = sid > 0 ? "Έγινε η εκκαθάριση #" + std::to_string(sid) + ". Το πληρωτέο είναι στα «Του χρωστάμε» (Επισκόπηση)." : "";
+                if (sid > 0) states[pid].sel.clear();
+            });
+    }
+    ImGui::EndDisabled();
+    if (!st.msg.empty()) ImGui::TextColored(kColIn, "%s", st.msg.c_str());
+
+    // the Εκκαθαρίσεις done
+    static std::map<int, Cached<std::vector<DataConn::Settlement>>> sCache;
+    const auto& done = sCache[pid].get("", [&] { return g_app.conn->getSettlements(pid); });
+    if (!done.empty()) {
+        ImGui::Spacing(); SectionTitle("Εκκαθαρίσεις");
+        enum { ST_ID, ST_DATE, ST_CUT, ST_LINES, ST_GROSS, ST_VAT, ST_PAY, ST_PROFIT, ST_STATUS, ST_ACT, ST_N };
+        static const ListColDef scols[ST_N] = { LC("#"), LC("Ημ/νία"), LC("Αποκοπή"), LC("Δουλειές"), LC("Μικτό"), LC("ΦΠΑ"), LC("Πληρωτέο"), LC("Κέρδος μας"), LC("Κατάσταση"), LCA };
+        static std::map<int, ListView> sgrids;
+        auto stext = [](const DataConn::Settlement& x, int c) -> std::string {
+            switch (c) { case ST_ID: return std::to_string(x.id); case ST_DATE: return DateGr(x.settle_date); case ST_CUT: return x.cutoff_rule == "paid" ? "εξόφληση" : "χρέωση";
+                         case ST_LINES: return std::to_string(x.lines); case ST_GROSS: return Eur(x.gross); case ST_VAT: return Eur(x.vat); case ST_PAY: return Eur(x.payable);
+                         case ST_PROFIT: return Eur(x.profit); case ST_STATUS: return x.status == "closed" ? "Κλειστή (" + DateGr(x.closed_at.substr(0, 10)) + ")" : "Ανοιχτή"; default: return ""; } };
+        auto snum = [](const DataConn::Settlement& x, int c) -> double {
+            switch (c) { case ST_GROSS: return x.gross; case ST_VAT: return x.vat; case ST_PAY: return x.payable; case ST_PROFIT: return x.profit; default: return std::nan(""); } };
+        sgrids[pid].Numbers({ {ST_GROSS, LN_MONEY, 0}, {ST_VAT, LN_MONEY, 0}, {ST_PAY, LN_MONEY, 0}, {ST_PROFIT, LN_MONEY, 0} });
+        DrawMiniListN("partnersettlements", sgrids[pid], scols, ST_N, done, stext, [&](const DataConn::Settlement& x, int c) {
+            if (c == ST_ACT) {
+                if (x.status != "closed" && ImGui::SmallButton("Κλείσιμο οριστικά")) {
+                    const int id = x.id;
+                    RequestConfirm("Οριστικό κλείσιμο εκκαθάρισης", { {"Εκκαθάριση", "-", "#" + std::to_string(id) + " · " + DateGr(x.settle_date)},
+                        {"Μετά", "-", "δεν αλλάζει τίποτα σε αυτήν ούτε στις δουλειές της"} }, [id]() { g_app.conn->closeSettlement(id); });
+                }
+            } else if (c == ST_STATUS) ImGui::TextColored(x.status == "closed" ? kColMuted : kColWeOwe, "%s", stext(x, c).c_str());
+            else CellText(stext(x, c).c_str()); }, [](const DataConn::Settlement&) {}, snum);
+    }
+
+    // a job's deductions (κρατήσεις), until it is settled
+    if (st.dedOpen) { ImGui::OpenPopup("Κρατήσεις δουλειάς"); st.dedOpen = false; }
+    ImGui::SetNextWindowSize(ImVec2(720, 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Κρατήσεις δουλειάς", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const DataConn::SettleRow* row = nullptr; for (auto& r : rows) if (r.charge_id == st.dedId) row = &r;
+        if (row) ImGui::TextDisabled("Χρέωση #%d · %s · %s · %s", row->charge_id, row->service.c_str(), row->client.c_str(), Eur(row->gross).c_str());
+        ImGui::TextWrapped("Ό,τι αφαιρείται από αυτή τη δουλειά πριν από το κέρδος: αιτία, ποσό, και πού εφαρμόζεται (πριν τον ΦΠΑ, πριν τη μοιρασιά με τον συνεργάτη, ή μετά, από το δικό μας μέρος).");
+        double dv = 0, ds = 0, da = 0;
+        const bool ok = DrawDeductionsList(st.dCosts, dv, ds, da);
+        if (ok && row) {
+            SettleNumbers n = ComputeSettle(row->gross, row->partner_pct, row->vat_rate, dv, ds, da);
+            ImGui::TextColored(kColMuted, "Με αυτές: καθαρό %s · συνεργάτης %s + ΦΠΑ %s = %s · εμείς %s", Eur(FromCents(n.net)).c_str(),
+                               Eur(FromCents(n.partnerShare)).c_str(), Eur(FromCents(n.partnerVat)).c_str(), Eur(FromCents(n.payable)).c_str(), Eur(FromCents(n.ourProfit)).c_str());
+        }
+        ImGui::BeginDisabled(!ok);
+        if (ImGui::Button("Αποθήκευση##ded", ImVec2(150, 0))) {
+            DataConn::SettleTerms t = g_app.conn->getSettleTerms(st.dedId);
+            if (t.charge_id > 0) {
+                t.costs.clear();
+                for (auto& c : st.dCosts) { DataConn::SettleCost x; x.reason = c.reason.str(); ParseMoney(c.amount.str(), x.amount); x.stage = kDedStageCodes[c.bearer]; t.costs.push_back(x); }
+                g_app.conn->setSettleTerms(t);
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(); if (ImGui::Button("Ακύρωση##ded", ImVec2(150, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    // a job's terms (partner, %, ΦΠΑ, deductions), until it is settled
+    if (st.editOpen) { ImGui::OpenPopup("Όροι εκκαθάρισης"); st.editOpen = false; }
+    ImGui::SetNextWindowSize(ImVec2(760, 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Όροι εκκαθάρισης", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        double gross = 0; for (auto& r : rows) if (r.charge_id == st.editId) gross = r.gross;
+        ImGui::TextDisabled("Χρέωση #%d · %s", st.editId, Eur(gross).c_str());
+        const bool ok = DrawSettleTermsForm("editterms", st.ePartner, st.ePct, st.eVat, st.eCosts, gross);
+        ImGui::BeginDisabled(!ok);
+        if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) {
+            if (!g_app.conn->setSettleTerms(SettleTermsFromForm(st.editId, st.ePartner, st.ePct, st.eVat, st.eCosts))) st.msg.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(); if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+static void DrawPartnerProfile() {
+    if (g_partnerProfileId == 0) return;
+    static int lastId = -1; static std::string from, to; static ListModel<DataConn::PartnerJob> mClients; static std::string deleteMsg;
+    if (lastId != g_partnerProfileId) { lastId = g_partnerProfileId; from.clear(); to.clear(); mClients = ListModel<DataConn::PartnerJob>{}; deleteMsg.clear(); }
+    struct Prof { Partner p; bool found = false; DataConn::PartnerStat st; std::string lastJob; };
+    static Cached<Prof> cache;
+    std::string key = std::to_string(g_partnerProfileId) + "|" + from + "|" + to + "|" + "stats";
+    const Prof& pf = cache.get(key, [&] {
+        Prof r;
+        if (g_partnerProfileId > 0) { r.p = g_app.conn->getPartner(g_partnerProfileId); r.found = r.p.id > 0; }
+        if (g_partnerProfileId == -1) { r.p.id = -1; r.p.name = "#-1 Κόστος χωρίς όνομα συνεργάτη"; r.p.trade = "Πληρωμές χωρίς καταχωρημένο συνεργάτη"; r.found = true; }
+        for (auto& s : g_app.conn->partnerStats(from, to)) if (s.partner_id == g_partnerProfileId) r.st = s;
+        r.lastJob = r.st.lastJob;
+        return r; });
+    if (!pf.found) { g_partnerProfileId = 0; return; }
+    bool open = true;
+    ImGui::SetNextWindowSize(ImVec2(1000, 760), ImGuiCond_Appearing);
+    std::string title = "Καρτέλα συνεργάτη: " + pf.p.name + "###partnerprofile";
+    if (ImGui::Begin(title.c_str(), &open)) {
+        ImGui::SetWindowFontScale(1.3f); ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1.0f), "%s", pf.p.name.c_str()); ImGui::SetWindowFontScale(1.0f);
+        if (pf.p.id > 0) { ImGui::SameLine(ImGui::GetContentRegionMax().x - 130); if (ImGui::Button("Ρυθμίσεις", ImVec2(120, 0))) g_partnerSettings.insert(g_partnerProfileId); }
+        ImGui::Text("%s%s%s%s%s", pf.p.trade.empty() ? "" : pf.p.trade.c_str(), pf.p.phone.empty() ? "" : "  ·  ", pf.p.phone.c_str(),
+                    pf.p.email.empty() ? "" : "  ·  ", pf.p.email.c_str());
+        if (!pf.p.afm.empty()) ImGui::TextDisabled("ΑΦΜ %s", pf.p.afm.c_str());
+        if (!pf.p.notes.empty()) ImGui::TextWrapped("%s", pf.p.notes.c_str());
+        ImGui::Spacing();
+        if (pf.p.id > 0 && ImGui::BeginTabBar("partnertabs")) {      // what is there, and the Εκκαθάριση δουλειών (jobs charged «χωρίς κόστος τώρα»)
+            if (ImGui::BeginTabItem("Επισκόπηση")) { DrawPartnerAnalysis(pf.p.id); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("Εκκαθάριση δουλειών")) { DrawPartnerSettle(pf.p.id); ImGui::EndTabItem(); }
+            ImGui::EndTabBar();
+        }
+        else if (pf.p.id <= 0) DrawPartnerAnalysis(g_partnerProfileId);
+        if (g_partnerSettings.count(g_partnerProfileId)) {      // edit, invoices and receipts, delete: here, not on the main page
+            bool setOpen = true; ImGui::SetNextWindowSize(ImVec2(760, 560), ImGuiCond_FirstUseEver);
+            if (ImGui::Begin(("Ρυθμίσεις: " + pf.p.name + "###partnerset").c_str(), &setOpen)) {
+                if (pf.p.id > 0 && ImGui::Button("Επεξεργασία στοιχείων")) OpenPartnerEdit(&pf.p);
+                if (kReceipts && pf.p.id > 0) {      // what he gave us for what we paid: invoices (Τιμολόγια) and receipts, with their files
+                    SectionTitle("Τιμολόγια & αποδείξεις του συνεργάτη");
+                    DrawPartnerDocs(pf.p.id);
+                }
+
+                // the very end: edit and delete this partner
+                if (pf.p.id > 0) {
+                    ImGui::Spacing(); ImGui::Separator();
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1.0f));
+                    if (ImGui::Button("Διαγραφή συνεργάτη")) { g_partnerRemoveId = pf.p.id; g_partnerRemoveName = pf.p.name; deleteMsg.clear(); }
+                    ImGui::PopStyleColor();
+                    ImGui::TextDisabled("Ο συνεργάτης κρύβεται από τις λίστες· οι δουλειές του μένουν στο ιστορικό και στο Αρχείο διαγραφών.");
+                }
+            }
+            ImGui::End(); if (!setOpen) g_partnerSettings.erase(g_partnerProfileId);
+        }
+    }
+    ImGui::End();
+    if (!open) g_partnerProfileId = 0;
+}
+
+void OpenPartnerProfile(int id) { g_partnerProfileId = id; GoToPage(PAGE_PARTNERS); }
+void OpenOffersPage() { GoToPage(PAGE_OFFERS); }
+void OpenNoteFromSearch(const Note& n) { GoToPage(PAGE_NOTES); OpenEditNote(n); }
+
+void DrawPartnersScreen() {
+    enum { PT_NAME, PT_TRADE, PT_PHONE, PT_EMAIL, PT_JOBS, PT_OWED, PT_LAST, PT_IBAN, PT_EXTRA, PT_CREATED, PT_COUNT };
+    static const ListColDef cols[PT_COUNT] = {
+        { "Όνομα", ImGuiTableColumnFlags_WidthFixed, 230.0f, true },       { "Ειδικότητα", ImGuiTableColumnFlags_WidthFixed, 190.0f, true },
+        { "Τηλέφωνο", ImGuiTableColumnFlags_WidthFixed, 140.0f, true },    { "Email", ImGuiTableColumnFlags_WidthFixed, 220.0f, true },
+        { "Δουλειές", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },    { "Οφειλόμενα", ImGuiTableColumnFlags_WidthFixed, 130.0f, true },
+        { "Τελευταία δουλειά", ImGuiTableColumnFlags_WidthFixed, 150.0f, true },
+        { "IBAN", ImGuiTableColumnFlags_WidthFixed, 150.0f, true }, { "Επιπλέον", ImGuiTableColumnFlags_WidthFixed, 150.0f, true },
+        { "Ημ/νία Εισαγωγής", ImGuiTableColumnFlags_WidthFixed, 130.0f, true } };
+    static ListModel<DataConn::PartnerRow> pm; static char q[128] = "";
+    static std::string rfrom, rto; static ListView rg; Pager& rpager = rg.pager;
+    pm.Init(PT_COUNT, { { PT_NAME, true } }, 20);
+    { static bool once = false; if (!once) { once = true; pm.g.order = { PT_NAME, PT_TRADE, PT_PHONE, PT_EMAIL, PT_IBAN, PT_JOBS, PT_OWED, PT_LAST, PT_EXTRA, PT_CREATED }; } }      // who, how to reach and pay them, their work, then notes (the saved order, if any, replaces it)
+    if (rg.pager.pageSize == 10 || rg.pager.pageSize == 0) rg.pager.pageSize = 20;
+    ListView& g = pm.g;
+
+    if (ImGui::Button("+ Νέος συνεργάτης")) OpenPartnerEdit(nullptr);
+    ImGui::SameLine(); 
+
+    // the page comes from the database: every sort click / page change / search asks it again
+    auto ptFetch = [&](const SortSpec& s, int off, int lim) { auto v = g_app.conn->pagePartnerRows(q, s, off, lim);
+        for (auto& r : v) { const Partner full = g_app.conn->getPartner(r.p.id); r.p.iban = full.iban; r.p.extra_json = full.extra_json; } return v; };      // created_at comes with the page
+    auto ptText = [](const DataConn::PartnerRow& r, int c) -> std::string {
+        switch (c) { case PT_NAME: return r.p.name; case PT_TRADE: return r.p.trade; case PT_PHONE: return r.p.phone; case PT_EMAIL: return r.p.email;
+                     case PT_JOBS: return std::to_string(r.jobs); case PT_OWED: return Eur(r.owed); case PT_LAST: return r.last.empty() ? std::string() : DateGr(r.last); case PT_IBAN: return r.p.iban; case PT_EXTRA: return ExtraText(r.p.extra_json);
+                     case PT_CREATED: return ShowDate(r.p.created_at.substr(0, 10)); default: return ""; } };
+    ImGui::SameLine(); g.DrawClearFilters();
+    const auto& data = pm.LoadF(q, ptFetch, [&] { return g_app.conn->countPartnerRows(q); }, ptText, PT_COUNT);
+    auto ptNum = [](const auto& r, int c) -> double { return c == PT_OWED ? r.owed : c == PT_JOBS ? (double)r.jobs : std::nan(""); };
+    pm.SetData(q, ptFetch, ptText, PT_COUNT);
+    pm.numOf = ptNum;
+    pm.dbTotals = [qs = std::string(q)] { const auto v = g_app.conn->sumPartnerRows(qs);      // the database's sums of the same query
+        return v.size() < 2 ? std::vector<double>{} : ListDbSums({ {PT_JOBS, v[0]}, {PT_OWED, v[1]} }); };
+    const auto& rows = data.rows;
+    ImGui::SameLine(); ImGui::TextDisabled("%d συνεργάτες", g.pager.total);
+    ImGui::TextDisabled("Κλικ στο όνομα ενός συνεργάτη: η καρτέλα του με όλες τις δουλειές (εκεί και η επεξεργασία / διαγραφή). Το «Κόστος για εμάς» κάθε χρέωσης μπορεί να συνδεθεί με συνεργάτη.");
+    float avail = ImGui::GetContentRegionAvail().y;
+    ImGui::BeginChild("partnerlist", ImVec2(0, std::max(180.0f, avail * 0.45f)), false);
+    if (rows.empty() && g.cf.any()) ImGui::TextDisabled("Κανένας συνεργάτης με αυτά τα φίλτρα.");
+    else {
+        float h = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.6f;
+        g.Numbers({ {PT_OWED, LN_MONEY, true}, {PT_JOBS, LN_INT, false} });
+        if (g.Begin("partners", "partners", cols, PT_COUNT, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
+                                                    ImGuiTableFlags_Resizable, ImVec2(0, std::max(100.0f, h)))) {
+            auto P = [&](int c) { return g.Pos(c); };
+            if (g.pager.offset == 0 && !g.cf.any()) {      // always there: no cost at all, and a cost with no partner named
+                ImGui::TableNextRow(); ImGui::TableSetColumnIndex(P(PT_NAME)); ImGui::TextDisabled("#0 Χωρίς κόστος");
+                ImGui::TableSetColumnIndex(P(PT_TRADE)); ImGui::TextDisabled("Δεν υπάρχει κόστος, δεν χρειάζεται συνεργάτης");
+                ImGui::TableNextRow(); ImGui::TableSetColumnIndex(P(PT_NAME)); if (ImGui::Selectable("#-1 Κόστος χωρίς όνομα", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) g_partnerProfileId = -1;
+                ImGui::TableSetColumnIndex(P(PT_TRADE)); ImGui::TextDisabled("Υπάρχει κόστος, αλλά δεν καταγράφεται συνεργάτης");
+            }
+            for (const auto& r : rows) {
+                const Partner& p = r.p;
+                ImGui::PushID(p.id); g.Row();
+                ImGui::TableSetColumnIndex(P(PT_NAME)); if (ImGui::Selectable(p.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) g_partnerProfileId = p.id;
+                ImGui::TableSetColumnIndex(P(PT_TRADE)); CellText(p.trade.c_str());
+                ImGui::TableSetColumnIndex(P(PT_PHONE)); CellText(p.phone.c_str());
+                ImGui::TableSetColumnIndex(P(PT_EMAIL)); CellText(p.email.c_str());
+                ImGui::TableSetColumnIndex(P(PT_JOBS)); ImGui::Text("%d", r.jobs);
+                ImGui::TableSetColumnIndex(P(PT_OWED)); if (r.owed > 0.005) ImGui::TextColored(kColOwed, "%s", Eur(r.owed).c_str()); else ImGui::TextDisabled("—");
+                ImGui::TableSetColumnIndex(P(PT_LAST)); if (r.last.empty()) ImGui::TextDisabled("—"); else CellText(DateGr(r.last).c_str());
+                ImGui::TableSetColumnIndex(P(PT_IBAN)); CellText(p.iban.c_str());
+                ImGui::TableSetColumnIndex(P(PT_EXTRA)); CellText(ExtraText(p.extra_json).c_str());
+                ImGui::TableSetColumnIndex(P(PT_CREATED)); CellText(ShowDate(p.created_at.substr(0, 10)).c_str());
+                ImGui::PopID();
+            }
+            g.End();
+        }
+        DrawPager(g.pager, "partnerspg");
+    }
+    ImGui::EndChild();
+
+    SectionTitle("Πρόσφατες ενέργειες");
+    ImGui::TextDisabled("Ό,τι έχουμε πληρώσει σε συνεργάτες. Μία γραμμή ανά κόστος · «Άνοιγμα»: η αντίστοιχη χρέωση · κύλιση για τις πληρωμές της.");
+    if (DrawDateRange("recrange", rfrom, rto)) { rg.pager.Reset(); }
+    static ListModel<DataConn::PartnerJob> mrClients;
+    DrawPartnerJobsModel("recentc", 0, 1, rfrom, rto, mrClients, true, std::max(100.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.8f));
+
+    DrawPartnerProfile();
+    DrawPartnerDialogs();
+}

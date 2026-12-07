@@ -58,6 +58,16 @@ int main() {
         CHECK(db.getReceiptPaymentIds(rFull).size() == 1);
         CHECK(db.getReceiptIdForPayment(part) < 0);
 
+        // v44: the receipted charge keeps what its receipt says (amount, client) and is not deleted while the receipt is
+        // issued; the corrections v40 allows (notes, date, apartment, the money) still work
+        { Payment e = db.getPaymentById(full); e.amount_due = 20; e.amount_paid = 15;
+          CHECK(!db.editPayment(full, e) && db.takeLastError().find("απόδειξη") != std::string::npos);
+          CHECK(ToCents(db.getPaymentById(full).amount_due) == 1500);
+          e = db.getPaymentById(full); e.notes = "διόρθωση σημείωσης"; e.day = 2;
+          CHECK(db.editPayment(full, e) && db.getPaymentById(full).notes == "διόρθωση σημείωσης");
+          CHECK(!db.removePayment(full) && db.takeLastError().find("απόδειξη") != std::string::npos);
+          CHECK(db.getPaymentById(full).id == full && db.getReceiptIdForPayment(full) == rFull); }
+
         // a package paid in full (one batch, three services): one receipt per service
         std::vector<Payment> pkg(3);
         for (auto& p : pkg) { p.user_id = 1; p.service_id = svc; p.year = 2026; p.month = 10; p.day = 1;

@@ -182,6 +182,14 @@ public:
     bool removePartner(int id) override;
     std::vector<PartnerRow> pagePartnerRows(const std::string& text, const SortSpec& sort, int offset, int limit) override;
     int countPartnerRows(const std::string& text) override;
+    bool getServiceSplit(int serviceId, double& partnerPct, double& vatRate) override;
+    bool setServiceSplit(int serviceId, double partnerPct, double vatRate) override;
+    bool setSettleTerms(const SettleTerms& t) override;
+    SettleTerms getSettleTerms(int chargeId) override;
+    std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) override;
+    int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override;
+    std::vector<Settlement> getSettlements(int partnerId) override;
+    bool closeSettlement(int id) override;
     std::vector<DeletionRow> pageDeletions(const std::string& text, const SortSpec& sort, int offset, int limit) override;
     int countDeletions(const std::string& text) override;
     bool restoreDeletion(int id) override;
@@ -220,7 +228,7 @@ public:
 
     bool addPayment(const Payment& payment) override;
     int addPaymentBatch(const std::vector<Payment>& payments, const std::string& label) override;
-    void setAuditActor(const std::string& actor) override { auditActor_ = actor; }
+    void setAuditActor(const std::string& actor) override;      // "" = this PC's own name again (user@computer)
     void setAuditReason(const std::string& reason) override { auditReason_ = reason; }
     AuditCheck verifyAuditLog() override;
     bool editPayment(int id, const Payment& payment) override;
@@ -240,6 +248,7 @@ public:
                                                  const std::string& idQuery = "", const std::string& serviceIdQuery = "",
                                                  const std::string& userIdQuery = "") override;
 
+    std::vector<AuditRow> auditRows(long long beforeId, int limit, const std::string& from = "", const std::string& to = "") override;
     std::vector<std::string> getTimelineActions(const std::string& dateFilter, int offset, int limit,
                                                  const std::string& category = "", bool friendly = false) override;
     void logAction(const std::string& table, int recordId, const std::string& action, const std::string& oldData, const std::string& newData, const std::string& category = "db") override;
@@ -409,4 +418,6 @@ public:
     std::vector<ServiceItem> getServiceItems(int serviceId) override;
     bool setServiceItems(int serviceId, const std::vector<ServiceItem>& items) override;
     bool logStoreUse(int chargeId, const std::vector<ServiceItem>& used, const std::string& date) override;
+    bool reviseCharge(int chargeId, double newDue, double newPaid, const std::string& reason) override;
+    int jointOpOfCharge(int chargeId) override;
 };
