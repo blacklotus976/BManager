@@ -173,7 +173,7 @@ float NavBarH() { return std::floor(g_navCompact ? std::max(50.0f, ImGui::GetFon
 
 static const char* PageLabel(int page) {
     for (auto& it : kNavItems) if (it.page == page) return it.label;
-    return page == PAGE_HISTORY ? "Ιστορικό & Ανάλυση" : page == PAGE_QUICKCHARGE ? "Συντόμευση Χρέωσης" : page == PAGE_SETTINGS ? "Ρυθμίσεις" : page == PAGE_DASHBOARD ? "Αναλυτικά σύνολα" : "BManager";
+    return page == PAGE_HISTORY ? "Ιστορικό & Ανάλυση" : page == PAGE_QUICKCHARGE ? "Χρέωση" : page == PAGE_SETTINGS ? "Ρυθμίσεις" : page == PAGE_DASHBOARD ? "Αναλυτικά σύνολα" : "BManager";
 }
 std::string ExportTitle() {
     ImGuiContext& g = *GImGui;
@@ -234,73 +234,107 @@ void DrawNavBar() {
         if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (w - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, caption);
         ImGui::PopID();
     };
-    for (auto& it : kNavItems) { item(it.page, it.icon, it.label, it.caption); ImGui::SameLine(); }
-    // Συντόμευση Χρέωσης and Ιστορικό & Ανάλυση: wider buttons with their names, side by side in the middle of the free space between
-    // the icons and the settings (the charge one first)
-    {   const float rowEnd = ImGui::GetCursorPosX(), gearX = ImGui::GetWindowWidth() - minW * 3.6f - 22.0f;      // (the «Μενού», the «Αα» and the gear on the right)
-        const char* label = "Ιστορικό & Ανάλυση";
-        const char* qlabel = "Συντόμευση Χρέωσης";
-        const float w = ImGui::CalcTextSize(label).x + 64.0f, qw = ImGui::CalcTextSize(qlabel).x + 64.0f, gap = 10.0f;
-        auto wide = [&](int page, int icon, const char* lab, float bw, const char* tip) {
-            ImGui::PushID(page);
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            const bool sel = g_page == page;
-            if (ImGui::InvisibleButton(lab, ImVec2(bw, barH))) g_page = page;
-            const bool hov = ImGui::IsItemHovered();
-            if (hov) ImGui::SetTooltip("%s", tip);
-            const ImVec2 q0(p.x + 4, p.y + barH * 0.17f), q1(p.x + bw - 4, p.y + barH * 0.83f);
-            dl->AddRectFilled(q0, q1, ImGui::GetColorU32(sel ? ImVec4(0.20f, 0.42f, 0.62f, 0.75f) : hov ? ImVec4(0.22f, 0.30f, 0.42f, 0.9f) : ImVec4(0.16f, 0.20f, 0.28f, 0.9f)), 8.0f);
-            dl->AddRect(q0, q1, ImGui::GetColorU32(sel ? kColLink : ImVec4(0.40f, 0.52f, 0.70f, 0.6f)), 8.0f, 0, 1.2f);
-            const ImU32 col = ImGui::GetColorU32(sel ? ImVec4(0.92f, 0.96f, 1.0f, 1) : ImVec4(0.80f, 0.86f, 0.94f, 1));
-            DrawNavIcon(dl, ImVec2(p.x + 24, p.y + barH * 0.5f), iconS * 0.92f, icon, col);
-            dl->AddText(ImVec2(p.x + 44, p.y + (barH - ImGui::GetTextLineHeight()) * 0.5f), col, lab);
-            ImGui::PopID();
-        };
-        if (gearX - rowEnd > w + qw + gap + 12.0f) {
-            ImGui::SetCursorPosX(rowEnd + (gearX - rowEnd - w - qw - gap) * 0.5f);
-            wide(PAGE_QUICKCHARGE, IC_BOLT, qlabel, qw, "Χρέωση σε δύο κινήσεις: ποιον χρεώνουμε, τι χρεώνουμε");
-            ImGui::SameLine(0, gap);
-            wide(PAGE_HISTORY, IC_CUBE, label, w, "Ο κύβος: πελάτες × υπηρεσίες / πακέτα / συμβάσεις × χρόνος");
-        } else { item(PAGE_QUICKCHARGE, IC_BOLT, qlabel, "Χρέωση"); ImGui::SameLine(); item(PAGE_HISTORY, IC_CUBE, label, "Ανάλυση"); }         // a narrow window: icons with a word
-        ImGui::SameLine();
-    }
-    // the menu's look, the size of the letters, then the settings at the far end
-    const float tw = g_navCompact ? minW : std::max(minW, font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, "Γράμματα").x + 16.0f);
-    {   const char* cap = g_navCompact ? "" : "Μενού";
-        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap);
-        const float mw = g_navCompact ? minW : std::max(minW, cs.x + 16.0f);
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - minW - tw - mw - 10.0f));
+    // A group that opens while the mouse is on it: its trigger, and the items it holds beside it (to the left of the trigger).
+    // A click on the trigger keeps it open until one of its items is picked or the mouse clicks elsewhere.
+    struct Group { bool open = false, pinned = false; float leaveT = 0; ImVec2 mn{}, mx{}; };
+    auto groupUpdate = [&](Group& gr, bool popupOpen) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        const bool inside = m.x >= gr.mn.x && m.x < gr.mx.x && m.y >= gr.mn.y && m.y < gr.mx.y;
+        if (gr.pinned && ImGui::IsMouseClicked(0) && !inside && !popupOpen) gr.pinned = false;
+        if (inside || gr.pinned || popupOpen) { gr.open = true; gr.leaveT = 0; }
+        else if (gr.open && (gr.leaveT += ImGui::GetIO().DeltaTime) > 0.15f) { gr.open = false; gr.leaveT = 0; }
+    };
+    // the trigger: three dots (more) or a gear (settings), with its word
+    auto trigger = [&](const char* id, int icon, const char* caption, Group& gr, const char* tip) {
+        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, caption);
+        const float w = g_navCompact ? minW : std::max(minW, cs.x + 16.0f);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("Εμφάνιση μενού", ImVec2(mw, barH))) g_navCompact = !g_navCompact;
-        const bool hov = ImGui::IsItemHovered();
-        if (hov) ImGui::SetTooltip(g_navCompact ? "Μενού με ονόματα: κάτω από κάθε εικονίδιο γράφεται τι είναι" : "Μικρό μενού: μόνο τα εικονίδια (το όνομα φαίνεται όταν το ποντίκι μένει πάνω τους)");
-        if (hov) dl->AddRectFilled(p, ImVec2(p.x + mw, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
-        const ImU32 col = ImGui::GetColorU32(hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
-        // three lines with dots: a list (full) / with an arrow folding it (compact)
-        const float cx = p.x + mw * 0.5f, cy = p.y + barH * (g_navCompact ? 0.5f : 0.37f), hs = iconS * 0.42f, th = std::max(1.6f, iconS * 0.08f);
-        for (int i = -1; i <= 1; i++) {
-            dl->AddCircleFilled(ImVec2(cx - hs, cy + i * hs * 0.62f), th * 0.9f, col);
-            dl->AddLine(ImVec2(cx - hs * 0.55f, cy + i * hs * 0.62f), ImVec2(cx + hs, cy + i * hs * 0.62f), col, g_navCompact && i != 0 ? th * 0.6f : th);
+        if (ImGui::InvisibleButton(id, ImVec2(w, barH))) gr.pinned = true;
+        const bool hov = ImGui::IsItemHovered(); (void)tip;       // no tooltip: the group opens at once and shows the names itself
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + barH), ImGui::GetColorU32(gr.open ? ImVec4(0.20f, 0.30f, 0.44f, 0.55f) : hov ? ImVec4(1, 1, 1, 0.07f) : ImVec4(0, 0, 0, 0)));
+        const ImU32 col = ImGui::GetColorU32(gr.open || hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
+        const ImVec2 c(p.x + w * 0.5f, p.y + barH * (g_navCompact ? 0.5f : 0.37f));
+        if (icon < 0) for (int i = -1; i <= 1; i++) dl->AddCircleFilled(ImVec2(c.x + i * iconS * 0.30f, c.y), std::max(2.0f, iconS * 0.09f), col);
+        else DrawNavIcon(dl, c, iconS, icon, col);
+        if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (w - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, caption);
+        return w;
+    };
+    // the main row: every page but the ones kept behind «…»
+    auto inMore = [](int page) { return page == PAGE_OFFERS || page == PAGE_NOTES || page == PAGE_STORY || page == PAGE_LEDGER || page == PAGE_SEARCH; };
+    for (auto& it : kNavItems) if (!inMore(it.page)) { item(it.page, it.icon, it.label, it.caption); ImGui::SameLine(); }
+    // «…»: Χρεώσεις, Αναζήτηση, Σημειώσεις, Ενέργειες, Χρέωση, Ιστορικό & Ανάλυση; the dots stay last
+    {   static Group more; groupUpdate(more, false);
+        const ImVec2 g0 = ImGui::GetCursorScreenPos();
+        const int before = g_page;
+        const bool lit = inMore(g_page) || g_page == PAGE_QUICKCHARGE || g_page == PAGE_HISTORY;
+        // the dots first, where they always are; the pages open to their right (nothing moves under the mouse)
+        const float tw0 = trigger("Περισσότερα", -1, "Περισσότερα", more, "Προσφορές, Χρεώσεις, Αναζήτηση, Σημειώσεις, Ενέργειες, Χρέωση, Ιστορικό & Ανάλυση");
+        if (lit && !more.open) dl->AddRectFilled(ImVec2(g0.x, g0.y + barH - 3), ImVec2(g0.x + tw0, g0.y + barH), ImGui::GetColorU32(kColLink));     // the page shown is in here
+        float endX = g0.x + tw0;
+        if (more.open) {
+            for (auto& it : kNavItems) if (inMore(it.page)) { ImGui::SameLine(); item(it.page, it.icon, it.label, it.caption); }
+            ImGui::SameLine(); item(PAGE_QUICKCHARGE, IC_BOLT, "Χρέωση", "Χρέωση");
+            ImGui::SameLine(); item(PAGE_HISTORY, IC_CUBE, "Ιστορικό & Ανάλυση", "Ανάλυση");
+            endX = ImGui::GetItemRectMax().x;
+            dl->AddRectFilled(ImVec2(g0.x + tw0, g0.y + barH - 2), ImVec2(endX, g0.y + barH), ImGui::GetColorU32(ImVec4(0.40f, 0.52f, 0.70f, 0.5f)));   // the open group, underlined
         }
-        if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (mw - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, cap);
+        more.mn = g0; more.mx = ImVec2(endX, g0.y + barH);
+        if (g_page != before) { more.pinned = false; more.open = false; }
         ImGui::SameLine();
     }
-    {   const char* cap = g_navCompact ? "" : "Γράμματα";
-        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap);
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - minW - tw - 8.0f));
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("Μέγεθος γραμμάτων", ImVec2(tw, barH))) ImGui::OpenPopup("##textsize");
-        const bool hov = ImGui::IsItemHovered();
-        if (hov) ImGui::SetTooltip("Μέγεθος γραμμάτων: μεγαλύτερα ή μικρότερα γράμματα σε όλο το πρόγραμμα\n(και με Ctrl + / Ctrl − / Ctrl 0)");
-        if (hov) dl->AddRectFilled(p, ImVec2(p.x + tw, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
-        const ImU32 col = ImGui::GetColorU32(hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
-        const float bigFs = iconS * 1.05f, smallFs = iconS * 0.75f;
-        const ImVec2 bs = font->CalcTextSizeA(bigFs, FLT_MAX, 0.0f, "Α"), ss = font->CalcTextSizeA(smallFs, FLT_MAX, 0.0f, "α");
-        const float gx = p.x + (tw - bs.x - ss.x - 2.0f) * 0.5f, gy = p.y + barH * (g_navCompact ? 0.5f : 0.37f);
-        dl->AddText(font, bigFs, ImVec2(gx, gy - bs.y * 0.5f), col, "Α");
-        dl->AddText(font, smallFs, ImVec2(gx + bs.x + 2.0f, gy + bs.y * 0.5f - ss.y), col, "α");
-        if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (tw - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, cap);
-        ImGui::SetNextWindowPos(ImVec2(p.x + tw, p.y + barH), ImGuiCond_Always, ImVec2(1.0f, 0.0f));     // under the button, growing to the left
+    // on the right: «Ρυθμίσεις» opens to its left the menu's look, the size of the letters and the settings page
+    {   static Group sets; const bool popupOpen = ImGui::IsPopupOpen("##textsize"); groupUpdate(sets, popupOpen);
+        const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, "Ρυθμίσεις");
+        const float trW = g_navCompact ? minW : std::max(minW, cs.x + 16.0f);
+        const float tw = g_navCompact ? minW : std::max(minW, font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, "Γράμματα").x + 16.0f);
+        const float mw = g_navCompact ? minW : std::max(minW, font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, "Μενού").x + 16.0f);
+        const float sw = trW;
+        const float groupW = sets.open ? mw + tw + sw + trW + 6.0f : trW;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - groupW - 6.0f));
+        const ImVec2 g0 = ImGui::GetCursorScreenPos();
+        const int before = g_page;
+        if (sets.open) {
+            {   const char* cap = g_navCompact ? "" : "Μενού";
+                const ImVec2 mcs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap);
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton("Εμφάνιση μενού", ImVec2(mw, barH))) g_navCompact = !g_navCompact;
+                const bool hov = ImGui::IsItemHovered();
+                if (hov) ImGui::SetTooltip(g_navCompact ? "Μενού με ονόματα: κάτω από κάθε εικονίδιο γράφεται τι είναι" : "Μικρό μενού: μόνο τα εικονίδια (το όνομα φαίνεται όταν το ποντίκι μένει πάνω τους)");
+                if (hov) dl->AddRectFilled(p, ImVec2(p.x + mw, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
+                const ImU32 col = ImGui::GetColorU32(hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
+                const float cx = p.x + mw * 0.5f, cy = p.y + barH * (g_navCompact ? 0.5f : 0.37f), hs = iconS * 0.42f, th = std::max(1.6f, iconS * 0.08f);
+                for (int i = -1; i <= 1; i++) {
+                    dl->AddCircleFilled(ImVec2(cx - hs, cy + i * hs * 0.62f), th * 0.9f, col);
+                    dl->AddLine(ImVec2(cx - hs * 0.55f, cy + i * hs * 0.62f), ImVec2(cx + hs, cy + i * hs * 0.62f), col, g_navCompact && i != 0 ? th * 0.6f : th);
+                }
+                if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (mw - mcs.x) * 0.5f, p.y + barH * 0.72f - mcs.y * 0.5f), col, cap);
+                ImGui::SameLine();
+            }
+            {   const char* cap = g_navCompact ? "" : "Γράμματα";
+                const ImVec2 tcs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, cap);
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton("Μέγεθος γραμμάτων", ImVec2(tw, barH))) ImGui::OpenPopup("##textsize");
+                const bool hov = ImGui::IsItemHovered();
+                if (hov) ImGui::SetTooltip("Μέγεθος γραμμάτων: μεγαλύτερα ή μικρότερα γράμματα σε όλο το πρόγραμμα\n(και με Ctrl + / Ctrl − / Ctrl 0)");
+                if (hov) dl->AddRectFilled(p, ImVec2(p.x + tw, p.y + barH), ImGui::GetColorU32(ImVec4(1, 1, 1, 0.07f)));
+                const ImU32 col = ImGui::GetColorU32(hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
+                const float bigFs = iconS * 1.05f, smallFs = iconS * 0.75f;
+                const ImVec2 bs = font->CalcTextSizeA(bigFs, FLT_MAX, 0.0f, "Α"), ss = font->CalcTextSizeA(smallFs, FLT_MAX, 0.0f, "α");
+                const float gx = p.x + (tw - bs.x - ss.x - 2.0f) * 0.5f, gy = p.y + barH * (g_navCompact ? 0.5f : 0.37f);
+                dl->AddText(font, bigFs, ImVec2(gx, gy - bs.y * 0.5f), col, "Α");
+                dl->AddText(font, smallFs, ImVec2(gx + bs.x + 2.0f, gy + bs.y * 0.5f - ss.y), col, "α");
+                if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (tw - tcs.x) * 0.5f, p.y + barH * 0.72f - tcs.y * 0.5f), col, cap);
+                ImGui::SameLine();
+            }
+            item(PAGE_SETTINGS, IC_GEAR, "Ρυθμίσεις", "Ρυθμίσεις"); ImGui::SameLine();
+        }
+        const ImVec2 tp = ImGui::GetCursorScreenPos();
+        const float tw1 = trigger("##settingsgrp", IC_GEAR, g_navCompact ? "" : "Επιλογές", sets, "Μενού, μέγεθος γραμμάτων, ρυθμίσεις");
+        if (g_page == PAGE_SETTINGS && !sets.open) dl->AddRectFilled(ImVec2(tp.x, tp.y + barH - 3), ImVec2(tp.x + tw1, tp.y + barH), ImGui::GetColorU32(kColLink));
+        sets.mn = g0; sets.mx = ImVec2(tp.x + tw1, g0.y + barH);
+        if (g_page != before) { sets.pinned = false; sets.open = false; }
+        // the letters' popup: under the bar, at the right
+        ImGui::SetNextWindowPos(ImVec2(tp.x + tw1, tp.y + barH), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
         if (ImGui::BeginPopup("##textsize")) {
             ImGui::TextUnformatted("Μέγεθος γραμμάτων");
             ImGui::Separator();
@@ -315,10 +349,7 @@ void DrawNavBar() {
             ImGui::SameLine(); ImGui::TextDisabled("Ctrl + / Ctrl − / Ctrl 0");
             ImGui::EndPopup();
         }
-        ImGui::SameLine();
     }
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - minW - 6.0f));
-    item(PAGE_SETTINGS, IC_GEAR, "Ρυθμίσεις", "Ρυθμίσεις");
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);

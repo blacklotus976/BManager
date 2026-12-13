@@ -123,7 +123,7 @@ public sealed class Clock(IOptions<BackendOptions> options)
 // stores in record_deletions. Table names come only from this fixed list; values are always parameters.
 public static class Snapshots
 {
-    private static readonly HashSet<string> Tables = ["users", "buildings", "apartments", "residencies", "services", "charges", "allocations", "payments"];
+    private static readonly HashSet<string> Tables = ["users", "buildings", "apartments", "residencies", "services", "charges", "allocations", "payments", "monthly_bills", "monthly_bill_reasons", "joint_shares"];
 
     public static async Task<string> RowsJson(BManagerDb db, string table, string where, params object[] args)
     {

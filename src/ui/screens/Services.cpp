@@ -1,4 +1,5 @@
 // Υπηρεσίες and Πακέτα Υπηρεσιών: lists, forms, the service / package cards.
+#include "Validate.h"
 #include "Ui.h"
 static std::vector<int> g_detailServiceIds;
 static std::vector<int> g_pkgViewIds;                // package viewers (windows) that are open
@@ -56,8 +57,8 @@ void ResetServiceDialogFields() {
 // DrawJointDialog's roster picker), plus an inline "+ Νέα Υπηρεσία" to create
 // a brand-new component service on the spot if the one they want doesn't
 // exist yet (mirrors DrawJointDialog's inline "+ Νέος" user creation).
-static void DrawPackageServiceForm() {
-    ImGui::InputText("Ετικέτα πακέτου", sb_pkgLabel.data, sizeof(sb_pkgLabel.data));
+[[maybe_unused]] static void DrawPackageServiceForm() {
+    UiInputText("Ετικέτα πακέτου", sb_pkgLabel.data, sizeof(sb_pkgLabel.data));
     ImGui::Separator();
     ImGui::Text("Επιλογή υπηρεσιών που περιλαμβάνει το πακέτο:");
     if (sb_pkgSelected.size() != g_app.services.size()) sb_pkgSelected.assign(g_app.services.size(), 0);
@@ -70,7 +71,7 @@ static void DrawPackageServiceForm() {
 
     ImGui::TextDisabled("Δεν βρίσκετε την υπηρεσία; Δημιουργήστε μία νέα:");
     ImGui::SetNextItemWidth(220);
-    ImGui::InputTextWithHint("##pkgnewsvc", "Νέα υπηρεσία (π.χ. Πετρέλαιο)", sb_pkgNewServiceLabel.data, sizeof(sb_pkgNewServiceLabel.data));
+    UiInputTextWithHint("##pkgnewsvc", "Νέα υπηρεσία (π.χ. Πετρέλαιο)", sb_pkgNewServiceLabel.data, sizeof(sb_pkgNewServiceLabel.data));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90);
     InputMoney("€##pkgnewprice", &sb_pkgNewServicePrice);
@@ -94,6 +95,118 @@ static void DrawPackageServiceForm() {
     }
 }
 
+double PkgDraft::lineSum(int sid) const {
+    auto f = lineFinal.find(sid);
+    if (f != lineFinal.end() && f->second) { auto t = lineTotal.find(sid); return t != lineTotal.end() ? t->second : 0.0; }
+    auto q = qty.find(sid); auto p = price.find(sid);
+    return FromCents(ToCents(p != price.end() ? p->second : 0.0) * (q != qty.end() ? q->second : 0));
+}
+double PkgDraft::linesTotal() const {
+    long long c = 0;
+    for (auto& [sid, n] : qty) c += ToCents(lineSum(sid));
+    return FromCents(c);
+}
+void DrawPkgDraft(PkgDraft& d, const char* id) {
+    ImGui::PushID(id);
+    ImGui::SetNextItemWidth(420); UiInputTextWithHint("##pkname", "όνομα πακέτου (π.χ. Ετήσια συντήρηση)", d.label.data, sizeof(d.label.data));
+    ImGui::SetNextItemWidth(200); UiInputTextWithHint("##pkcode", "ΚΩΔ (προαιρετικά)", d.code.data, sizeof(d.code.data));
+    ImGui::SameLine(); ImGui::SetNextItemWidth(200); UiInputTextWithHint("##pkspec", "ΕΙΔ.ΚΩΔ (προαιρετικά)", d.special.data, sizeof(d.special.data));
+    // 1) pick: every service, paged, with a search; a tick puts it in the table below
+    ImGui::TextDisabled("1. Τικ στις υπηρεσίες που μπαίνουν στο πακέτο (πάνω).  2. Πόσες φορές και τιμή της μίας (κάτω).");
+    ImGui::SetNextItemWidth(420);
+    if (UiInputTextWithHint("##pkfind", "αναζήτηση υπηρεσίας (όνομα, ΚΩΔ)…", d.find.data, sizeof(d.find.data))) d.page = 0;
+    const std::string f = d.find.str();
+    std::vector<const Service*> hits;
+    for (auto& s : g_app.services) if (f.empty() || SubstrCI(s.label + " " + s.code, f)) hits.push_back(&s);
+    const int per = 8, pages = std::max(1, ((int)hits.size() + per - 1) / per);
+    d.page = std::clamp(d.page, 0, pages - 1);
+    if (ImGui::BeginTable("##pkpick", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp, ImVec2(680, 0))) {
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 70); ImGui::TableSetupColumn("Υπηρεσία", 0, 4); ImGui::TableSetupColumn("ΚΩΔ", 0, 1.5f); ImGui::TableSetupColumn("Τιμή", 0, 1.2f);
+        ImGui::TableHeadersRow();
+        for (int i = d.page * per; i < std::min((int)hits.size(), (d.page + 1) * per); i++) {
+            const Service& s = *hits[i]; ImGui::PushID(s.id); ImGui::TableNextRow();
+            bool on = d.qty.count(s.id) > 0;
+            ImGui::TableNextColumn();
+            if (ImGui::Checkbox("##on", &on)) { if (on) { d.qty[s.id] = 1; d.price[s.id] = s.suggested_price; } else { d.qty.erase(s.id); d.price.erase(s.id); d.lineFinal.erase(s.id); d.lineTotal.erase(s.id); d.partners.erase(s.id); } }
+            if (on) { ImGui::SameLine(); if (ImGui::SmallButton("+1")) d.qty[s.id] = std::min(99, d.qty[s.id] + 1); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Μία φορά ακόμα (διπλή, τριπλή…)"); }
+            ImGui::TableNextColumn(); CellText(s.label.c_str());
+            ImGui::TableNextColumn(); if (s.code.empty()) ImGui::TextDisabled("—"); else CellText(s.code.c_str());
+            ImGui::TableNextColumn(); CellText(Eur(s.suggested_price).c_str());
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::BeginDisabled(d.page == 0); if (ImGui::SmallButton("< Προηγ.##pkpg")) d.page--; ImGui::EndDisabled();
+    ImGui::SameLine(); ImGui::Text("Σελίδα %d / %d  ·  %d υπηρεσίες", d.page + 1, pages, (int)hits.size());
+    ImGui::SameLine(); ImGui::BeginDisabled(d.page >= pages - 1); if (ImGui::SmallButton("Επόμ. >##pkpg")) d.page++; ImGui::EndDisabled();
+    // 2) what is in the package: how many times, the price of one, the line total
+    ImGui::Spacing(); SectionTitle("Στο πακέτο");
+    if (d.qty.empty()) ImGui::TextDisabled("Καμία υπηρεσία ακόμα: τικ σε κάποια από πάνω.");
+    else {
+        ImGui::TextDisabled("Για κάθε γραμμή: φορές × τιμή, ή κατευθείαν τελικό ποσό. Κάθε φορά μπορεί να πάει σε συνεργάτη (ίδιος ή άλλος).");
+        int drop = -1;
+        for (auto& [sid, n] : d.qty) {
+            const Service* sv = nullptr; for (auto& x : g_app.services) if (x.id == sid) { sv = &x; break; }
+            ImGui::PushID(sid);
+            ImGui::BeginChild("##pkline", ImVec2(680, 0), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY);
+            ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1), "%s", sv ? (sv->code.empty() ? sv->label : sv->label + "  [" + sv->code + "]").c_str() : "?");
+            ImGui::SameLine(560); ImGui::TextColored(kColLink, "%s", Eur(d.lineSum(sid)).c_str());
+            ImGui::SameLine(650); if (ImGui::SmallButton("×")) drop = sid;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Βγαίνει από το πακέτο");
+            ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Φορές"); ImGui::SameLine();
+            ImGui::SetNextItemWidth(110); if (ImGui::InputInt("##n", &n)) n = std::clamp(n, 1, 99);
+            bool& fin = d.lineFinal[sid];
+            ImGui::SameLine(0, 18); if (ImGui::RadioButton("× τιμή##m0", !fin)) fin = false;
+            ImGui::SameLine(); if (ImGui::RadioButton("τελικό ποσό##m1", fin)) { if (!fin) d.lineTotal[sid] = FromCents(ToCents(d.price[sid]) * n); fin = true; }
+            ImGui::SameLine(0, 12); ImGui::SetNextItemWidth(100);
+            if (!fin) { InputMoney("€ η μία##p", &d.price[sid]); d.price[sid] = std::max(0.0, d.price[sid]); }
+            else { InputMoney("€ όλες μαζί##t", &d.lineTotal[sid]); d.lineTotal[sid] = std::max(0.0, d.lineTotal[sid]); }
+            // a partner for each copy: the same one twice = he does both; or one each
+            auto& pp = d.partners[sid]; pp.resize(n, -1);
+            for (int k = 0; k < n; k++) {
+                ImGui::PushID(k);
+                ImGui::AlignTextToFramePadding();
+                if (n == 1) ImGui::TextDisabled("Συνεργάτης"); else ImGui::TextDisabled("%dη φορά", k + 1);
+                ImGui::SameLine(90); PickPartner("##pkpart", pp[k], 280);
+                if (pp[k] > 0) { ImGui::SameLine(); if (ImGui::SmallButton("κανένας")) pp[k] = -1; }
+                if (k == 0 && n > 1 && pp[0] > 0) { ImGui::SameLine(); if (ImGui::SmallButton("ίδιος σε όλες")) for (auto& x : pp) x = pp[0]; }
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+            ImGui::PopID();
+        }
+        if (drop > 0) { d.qty.erase(drop); d.price.erase(drop); d.lineFinal.erase(drop); d.lineTotal.erase(drop); d.partners.erase(drop); }
+    }
+    ImGui::Spacing();
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Τιμή πακέτου:"); ImGui::SameLine();
+    if (ImGui::RadioButton("από τις υπηρεσίες (τιμή × φορές)", !d.fixed)) d.fixed = false;
+    ImGui::SameLine(); if (ImGui::RadioButton("τελική τιμή", d.fixed)) { if (!d.fixed) d.fixedPrice = d.linesTotal(); d.fixed = true; }
+    if (d.fixed) { ImGui::SameLine(); ImGui::SetNextItemWidth(110); InputMoney("€##pkfixed", &d.fixedPrice); d.fixedPrice = std::max(0.0, d.fixedPrice); }
+    ImGui::TextColored(kColLink, "Σύνολο: %s", Eur(d.total()).c_str());
+    if (d.fixed) { ImGui::SameLine(); ImGui::TextDisabled("(οι υπηρεσίες μοιράζονται την τελική τιμή· από τις τιμές τους: %s)", Eur(d.linesTotal()).c_str()); }
+    ImGui::PopID();
+}
+int SavePkgDraft(PkgDraft& d) {
+    const std::string name = VTrim(d.label.str());
+    if (name.empty()) { d.err = "Γράψτε ένα όνομα."; return -1; }
+    if (d.qty.empty()) { d.err = "Διαλέξτε τουλάχιστον μία υπηρεσία."; return -1; }
+    const int mid = g_app.conn->addMasterService(name);
+    if (mid < 0) { d.err = g_app.conn->takeLastError(); return -1; }
+    for (auto& [sid, n] : d.qty) {
+        g_app.conn->addMasterServiceComponent(mid, sid);
+        const Service* s = nullptr; for (auto& x : g_app.services) if (x.id == sid) s = &x;
+        const bool fin = d.lineFinal.count(sid) && d.lineFinal[sid];
+        const double p = fin ? (d.lineTotal.count(sid) ? d.lineTotal[sid] : 0.0) / n : (d.price.count(sid) ? d.price[sid] : 0.0);   // a final amount is kept as its price of one
+        const bool own = !s || std::fabs(s->suggested_price - p) > 0.004;
+        if (n != 1 || own) g_app.conn->setPackageLine(mid, sid, n, own ? p : -1);
+        if (d.partners.count(sid)) { auto v = d.partners[sid]; v.resize(n, -1); g_app.conn->setPackagePartners(mid, sid, v); }
+    }
+    if (d.fixed) g_app.conn->setPackageFixedPrice(mid, d.fixedPrice);
+    if (!VTrim(d.code.str()).empty() || !VTrim(d.special.str()).empty()) g_app.conn->setPackageCodes(mid, VTrim(d.code.str()), VTrim(d.special.str()));
+    g_app.reloadServices(); g_app.reloadJoint();
+    return mid;
+}
+
 // a suggested price as the start of a money field: empty when the service has none (the amount is then typed)
 std::string SuggestedMoney(double v) { return v > 0.005 ? FormatMoney(v) : std::string(); }
 
@@ -104,7 +217,7 @@ void DrawServiceDialog() {
     g_serviceDialogWasOpen = g_showServiceDialog;
     if (!g_showServiceDialog) { sb_itemsFor = -2; return; }
     ImGui::SetNextWindowSize(ImVec2(460, 0), ImGuiCond_Appearing);
-    if (BeginGuardedModal("Στοιχεία Υπηρεσίας", g_showServiceDialog, ImGuiWindowFlags_AlwaysAutoResize, []() {
+    if (BeginGuardedModal("Στοιχεία Υπηρεσίας", g_showServiceDialog, ImGuiWindowFlags_None, []() {
         std::vector<FieldDiff> d; if (!g_serviceDialogIsEdit) return d;
         Service o = g_app.conn->getServiceById(g_serviceDialogId);
         DiffAdd(d, "Ετικέτα", o.label, sb_label.str()); DiffAdd(d, "ΚΩΔ", o.code, sb_code.str()); DiffAdd(d, "Σημειώσεις", o.extra_notes, sb_notes.str());
@@ -119,36 +232,42 @@ void DrawServiceDialog() {
             ImGui::Separator();
         }
         if (sb_isPackage && !g_serviceDialogIsEdit) {
-            DrawPackageServiceForm();
+            static PkgDraft d; static bool fresh = true;
+            if (fresh) { d.reset(); fresh = false; }
+            DrawPkgDraft(d, "svcdlgpkg");
             ImGui::Spacing();
-            int selCount = 0; for (char c : sb_pkgSelected) if (c) selCount++;
-            if (selCount == 0) ImGui::TextColored(ImVec4(1,0.5f,0.3f,1), "Επιλέξτε τουλάχιστον 1 υπηρεσία.");
-            ImGui::BeginDisabled(selCount == 0 || sb_pkgLabel.str().empty());
-            if (ImGui::Button("Δημιουργία Πακέτου", ImVec2(180, 0))) {
-                std::string label = sb_pkgLabel.str();
-                std::vector<int> serviceIds;
-                for (size_t i = 0; i < sb_pkgSelected.size(); i++) if (sb_pkgSelected[i]) serviceIds.push_back(g_app.services[i].id);
-                RequestConfirm("Νέο πακέτο υπηρεσιών", { {"Ετικέτα", "-", label}, {"Υπηρεσίες", "-", std::to_string(serviceIds.size())} },
-                    [label, serviceIds]() {
-                        int mid = g_app.conn->addMasterService(label);
-                        if (mid >= 0) for (int sid : serviceIds) g_app.conn->addMasterServiceComponent(mid, sid);
-                        g_app.reloadServices();
-                        g_app.reloadJoint();
-                    });
+            const std::string name = VTrim(d.label.str());
+            if (name.empty()) ImGui::TextColored(ImVec4(1,0.5f,0.3f,1), "Γράψτε ένα όνομα.");
+            else if (d.qty.empty()) ImGui::TextColored(ImVec4(1,0.5f,0.3f,1), "Επιλέξτε τουλάχιστον 1 υπηρεσία.");
+            if (!d.err.empty()) ImGui::TextColored(kColOut, "%s", d.err.c_str());
+            ImGui::BeginDisabled(d.qty.empty() || name.empty());
+            if (FormButton("Δημιουργία Πακέτου", ImVec2(180, 0))) {
+                std::string lines; for (auto& [sid, n] : d.qty) lines += (lines.empty() ? "" : ", ") + (n > 1 ? std::to_string(n) + "× " : std::string()) + g_app.serviceLabel(sid);
+                RequestConfirm("Νέο πακέτο υπηρεσιών", { {"Ετικέτα", "-", name}, {"Υπηρεσίες", "-", lines}, {"Τιμή", "-", Eur(d.total()) + (d.fixed ? " (τελική)" : "")} },
+                    [] { SavePkgDraft(d); fresh = true; });
                 g_showServiceDialog = false;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_showServiceDialog = false; ImGui::CloseCurrentPopup(); }
+            if (FormCancel("Ακύρωση", ImVec2(150, 0))) { fresh = true; g_showServiceDialog = false; ImGui::CloseCurrentPopup(); }
             ImGui::EndPopup();
             return;
         }
 
         // A service is an independent catalog entry: only its own attributes here.
-        ImGui::InputText("Ετικέτα", sb_label.data, sizeof(sb_label.data));
-        ImGui::InputTextWithHint("ΚΩΔ", "ο δικός σας κωδικός (προαιρετικά)", sb_code.data, sizeof(sb_code.data));
-        ImGui::InputTextMultiline("Σημειώσεις", sb_notes.data, sizeof(sb_notes.data), ImVec2(0, 60));
+        // the same rules as the list's first row: a name, not one already used; a code used once
+        std::string labelErr = VTrim(sb_label.str()).empty() ? "Υποχρεωτικό." : CheckLength(sb_label.str(), 120), codeErr = CheckLength(sb_code.str(), 30);
+        for (auto& x : g_app.services) if (!g_serviceDialogIsEdit || x.id != g_serviceDialogId) {
+            if (labelErr.empty() && FoldGreek(x.label) == FoldGreek(VTrim(sb_label.str()))) labelErr = "Υπάρχει ήδη υπηρεσία «" + x.label + "».";
+            if (codeErr.empty() && !x.code.empty() && FoldGreek(x.code) == FoldGreek(VTrim(sb_code.str()))) codeErr = "Ο κωδικός υπάρχει ήδη: «" + x.label + "».";
+        }
+        const ImVec4 red(0.9f, 0.3f, 0.3f, 1);
+        UiInputText("Ετικέτα", sb_label.data, sizeof(sb_label.data));
+        if (!labelErr.empty()) ImGui::TextColored(red, "%s", labelErr.c_str());
+        UiInputTextWithHint("ΚΩΔ", "ο δικός σας κωδικός (προαιρετικά)", sb_code.data, sizeof(sb_code.data));
+        if (!codeErr.empty()) ImGui::TextColored(red, "%s", codeErr.c_str());
+        UiInputTextMultiline("Σημειώσεις", sb_notes.data, sizeof(sb_notes.data), ImVec2(0, 60));
         if (g_serviceDialogIsEdit) ImGui::TextDisabled("ID (της βάσης): %d", g_serviceDialogId);
         InputMoney("Προτεινόμενη τιμή (€)", &sb_price);
         InputMoney("Κόστος για εμάς (€)", &sb_cost);
@@ -168,8 +287,8 @@ void DrawServiceDialog() {
         ImGui::Spacing();
         const bool badPrice = sb_price < 0.0 || sb_cost < 0.0;
         if (badPrice) ImGui::TextColored(ImVec4(1,0.5f,0.3f,1), "Τιμή και κόστος δεν γίνονται αρνητικά.");
-        ImGui::BeginDisabled(badPrice || sb_label.str().empty());
-        if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) {
+        ImGui::BeginDisabled(badPrice || !labelErr.empty() || !codeErr.empty());
+        if (FormButton("Αποθήκευση", ImVec2(150, 0))) {
             if (g_serviceDialogIsEdit) {
                 Service ns; ns.label = sb_label.str(); ns.code = sb_code.str(); ns.extra_notes = sb_notes.str(); ns.suggested_price = sb_price; ns.cost_price = sb_cost;
                 Service old = g_app.conn->getServiceById(g_serviceDialogId);
@@ -200,7 +319,14 @@ void DrawServiceDialog() {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_showServiceDialog = false; ImGui::CloseCurrentPopup(); }
+        if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_showServiceDialog = false; ImGui::CloseCurrentPopup(); }
+        if (g_serviceDialogIsEdit && g_serviceDialogId > 0) {
+            const int sid = g_serviceDialogId;
+            DeleteButtonBottomRight("Διαγραφή υπηρεσίας", "Υπηρεσία", sb_label.str(), nullptr, [sid]() -> std::string {
+                if (!g_app.conn->removeService(sid)) return g_app.conn->takeLastError();
+                g_detailServiceIds.erase(std::remove(g_detailServiceIds.begin(), g_detailServiceIds.end(), sid), g_detailServiceIds.end());
+                g_app.reloadServices(); g_app.reloadJoint(); return ""; }, [] { g_showServiceDialog = false; });
+        }
         ImGui::EndPopup();
     }
 }
@@ -281,6 +407,23 @@ void DrawServicesScreen() {
                 ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                 ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable)) {
             auto P = [&](int logical) { return g_servicesList.Pos(logical); };
+            // the empty first row: a new service written straight into the list (name, price, cost, notes, code)
+            {   using F = ListView::AddField; std::vector<F> f(5);
+                f[0].col = 1; f[0].required = ListView::Always();
+                f[0].check = [](const std::string& t) { for (auto& x : g_app.services) if (FoldGreek(x.label) == FoldGreek(VTrim(t))) return "Υπάρχει ήδη υπηρεσία «" + x.label + "»."; return CheckLength(t, 120); }; f[0].how = "Το όνομα της υπηρεσίας (μοναδικό), π.χ. Καθαρισμός κλιμακοστασίου.";
+                f[1].col = 2; f[1].hint = "τιμή, π.χ. 50"; f[1].check = CheckMoneyNonNeg;
+                f[2].col = 4; f[2].hint = "κόστος"; f[2].check = CheckMoneyNonNeg;
+                f[3].col = 3; f[3].check = [](const std::string& t) { return CheckLength(t, 500); }; f[3].how = "Σημειώσεις (προαιρετικά).";
+                f[4].col = 7; f[4].check = [](const std::string& t) { for (auto& x : g_app.services) if (!x.code.empty() && FoldGreek(x.code) == FoldGreek(VTrim(t))) return "Ο κωδικός υπάρχει ήδη: «" + x.label + "»."; return CheckLength(t, 30); }; f[4].how = "Ο δικός σας κωδικός (μοναδικός, προαιρετικά).";
+                g_servicesList.AddRow(f, [](const ListView::AddVals& v, std::string& err) {
+                    auto get = [&](int c) { auto it = v.find(c); return it == v.end() ? std::string() : it->second; };
+                    Service ns; ns.label = get(1); ns.extra_notes = get(3); ns.code = get(7);
+                    if (!get(2).empty()) ParseMoney(get(2), ns.suggested_price);
+                    if (!get(4).empty()) ParseMoney(get(4), ns.cost_price);
+                    if (g_app.conn->addServiceGetId(-1, ns) <= 0) { err = g_app.conn->takeLastError(); if (err.empty()) err = "Η υπηρεσία δεν αποθηκεύτηκε."; return false; }
+                    g_app.reloadServices(); g_app.reloadJoint();
+                    return true; });
+            }
             for (auto& s : page) {
                 ImGui::PushID(s.id);
                 g_servicesList.Row();
@@ -294,7 +437,7 @@ void DrawServicesScreen() {
                 ImGui::TableSetColumnIndex(P(7)); CellText(s.code.c_str());
                 ImGui::TableSetColumnIndex(P(8)); { auto f = itemsOf.find(s.id); if (f == itemsOf.end() || f->second.empty()) ImGui::TextDisabled("—"); else CellText(f->second.c_str()); }
                 ImGui::TableSetColumnIndex(P(6));
-                if (ImGui::SmallButton("Χρέωση")) OpenChargeService(s.id);
+                if (ImGui::SmallButton("Χρέωση")) OpenQuickCharge(-1, 0, s.id);
                 ImGui::PopID();
             }
             g_servicesList.End();
@@ -317,33 +460,68 @@ static int g_selectedPackageId = -1;
 static int g_pkgEditId = -1;
 static void DrawPackageEditor() {
     if (g_pkgEditId <= 0) return;
-    static int loaded = -1; static TextBuf name; static int addSvc = -1;
-    if (loaded != g_pkgEditId) { loaded = g_pkgEditId; name.set(g_app.conn->getPackageLabel(g_pkgEditId)); addSvc = -1; }
+    static int loaded = -1; static TextBuf name, code, special; static int addSvc = -1;
+    if (loaded != g_pkgEditId) { loaded = g_pkgEditId; name.set(g_app.conn->getPackageLabel(g_pkgEditId)); addSvc = -1; code.set(""); special.set("");
+        for (auto& m : g_app.conn->getMasterServices()) if (m.id == g_pkgEditId) { code.set(m.code); special.set(m.special_code); } }
     bool open = true;
     ImGui::SetNextWindowSize(ImVec2(560, 460), ImGuiCond_FirstUseEver);
     ImGui::Begin("Επεξεργασία πακέτου###pkgedit", &open, ImGuiWindowFlags_NoCollapse);
     ImGui::TextDisabled("Οι αλλαγές ισχύουν για τις επόμενες χρεώσεις. Όσα χρεώθηκαν ήδη μένουν όπως ήταν.");
-    ImGui::SetNextItemWidth(360); ImGui::InputText("Όνομα", name.data, sizeof(name.data));
+    ImGui::SetNextItemWidth(360); UiInputText("Όνομα", name.data, sizeof(name.data));
     ImGui::SameLine();
-    if (ImGui::Button("Αποθήκευση ονόματος") && !name.str().empty()) {
+    if (FormButton("Αποθήκευση ονόματος") && !name.str().empty()) {
         int id = g_pkgEditId; std::string nm = name.str(), old = g_app.conn->getPackageLabel(id);
         RequestConfirm("Μετονομασία πακέτου", { {"Όνομα", old, nm} }, [id, nm]() { g_app.conn->renameMasterService(id, nm); g_app.reloadServices(); });
     }
+    ImGui::SetNextItemWidth(160); UiInputText("ΚΩΔ##pkc", code.data, sizeof(code.data));
+    ImGui::SameLine(); ImGui::SetNextItemWidth(160); UiInputText("ΕΙΔ.ΚΩΔ##pks", special.data, sizeof(special.data));
+    ImGui::SameLine();
+    if (FormButton("Αποθήκευση κωδικών")) {
+        const int id = g_pkgEditId; const std::string c = VTrim(code.str()), sc = VTrim(special.str());
+        std::string oc, osc; for (auto& m : g_app.conn->getMasterServices()) if (m.id == id) { oc = m.code; osc = m.special_code; }
+        RequestConfirm("Κωδικοί πακέτου", { {"ΚΩΔ", oc.empty() ? "-" : oc, c.empty() ? "-" : c}, {"ΕΙΔ.ΚΩΔ", osc.empty() ? "-" : osc, sc.empty() ? "-" : sc} },
+                       [id, c, sc]() { g_app.conn->setPackageCodes(id, c, sc); g_app.reloadServices(); });
+    }
     SectionTitle("Υπηρεσίες του πακέτου");
     auto comps = g_app.conn->getMasterServiceComponents(g_pkgEditId);
+    {   // the price of the package: from its lines (price × times) or a fixed final price
+        static int fpFor = -1; static bool fixed = false; static double fp = 0;
+        if (fpFor != g_pkgEditId) { fpFor = g_pkgEditId; fp = g_app.conn->getPackageFixedPrice(g_pkgEditId); fixed = fp >= 0; if (!fixed) fp = 0; }
+        long long lines = 0; for (auto& c : comps) lines += ToCents(c.own_price >= 0 ? c.own_price : g_app.conn->getServiceById(c.id).suggested_price) * c.qty;
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Τιμή πακέτου:"); ImGui::SameLine();
+        if (ImGui::RadioButton("από τις υπηρεσίες (τιμή × φορές)", !fixed) && fixed) { fixed = false; g_app.conn->setPackageFixedPrice(g_pkgEditId, -1); g_app.reloadServices(); }
+        ImGui::SameLine(); if (ImGui::RadioButton("τελική τιμή", fixed) && !fixed) { fixed = true; fp = FromCents(lines); g_app.conn->setPackageFixedPrice(g_pkgEditId, fp); g_app.reloadServices(); }
+        if (fixed) { ImGui::SameLine(); ImGui::SetNextItemWidth(110); InputMoney("€##pkedfixed", &fp);
+                     if (ImGui::IsItemDeactivatedAfterEdit()) { fp = std::max(0.0, fp); g_app.conn->setPackageFixedPrice(g_pkgEditId, fp); g_app.reloadServices(); } }
+        ImGui::TextColored(kColLink, "Σύνολο: %s", Eur(fixed ? fp : FromCents(lines)).c_str());
+        if (fixed) { ImGui::SameLine(); ImGui::TextDisabled("(από τις τιμές των υπηρεσιών: %s)", Eur(FromCents(lines)).c_str()); }
+    }
     {   static ListView pg2; static int pgId = -1; if (pgId != g_pkgEditId) { pgId = g_pkgEditId; pg2 = ListView{}; }
-        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Τιμή"), LCA };
-        auto text = [](const auto& c, int k) -> std::string { return k == 0 ? c.label : k == 1 ? Eur(c.suggested_price) : std::string(); };
-        pg2.Numbers({ {1, LN_MONEY, true} });
-        DrawMiniListN("package_services", pg2, cols, 3, comps, text,
+        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Φορές"), LC("Τιμή μίας"), LC("Σύνολο"), LCA };
+        auto text = [](const auto& c, int k) -> std::string { return k == 0 ? g_app.serviceLabel(c.id) : k == 1 ? std::to_string(c.qty) : k == 2 ? Eur(c.unit_price) : k == 3 ? Eur(c.suggested_price) : std::string(); };
+        pg2.Numbers({ {1, LN_INT, true}, {3, LN_MONEY, true} });
+        DrawMiniListN("package_services", pg2, cols, 5, comps, text,
             [&](const auto& c, int k) {
-                if (k != 2) { CellText(text(c, k).c_str()); return; }
+                if (k == 1) {      // how many times: changed right here
+                    int n = c.qty; ImGui::SetNextItemWidth(-1);
+                    if (ImGui::InputInt("##q", &n) ) { n = std::clamp(n, 1, 999); g_app.conn->setPackageLine(g_pkgEditId, c.id, n, c.own_price); g_app.reloadServices(); }
+                    return;
+                }
+                if (k == 2) {      // the price of one in this package (empty = the service's own price)
+                    static std::map<int, double> edit; static int editing = -1; double& v = edit[c.id];
+                    if (editing != c.id) v = c.own_price >= 0 ? c.own_price : g_app.conn->getServiceById(c.id).suggested_price;
+                    ImGui::SetNextItemWidth(-1); InputMoney("##p", &v);
+                    if (ImGui::IsItemActive()) editing = c.id; else if (editing == c.id) editing = -1;
+                    if (ImGui::IsItemDeactivatedAfterEdit()) { g_app.conn->setPackageLine(g_pkgEditId, c.id, c.qty, std::max(0.0, v)); g_app.reloadServices(); }
+                    return;
+                }
+                if (k != 4) { CellText(text(c, k).c_str()); return; }
                 if (ImGui::SmallButton("Αφαίρεση")) {
                     int pid = g_pkgEditId, sid = c.id; std::string lbl = c.label;
                     RequestConfirm("Αφαίρεση υπηρεσίας από το πακέτο", { {"Υπηρεσία", lbl, "(αφαιρείται, μένει στο ιστορικό)"} },
                                    [pid, sid]() { g_app.conn->removeMasterServiceComponent(pid, sid); g_app.reloadServices(); });
                 } },
-            [](const auto&) {}, [](const auto& c, int k) -> double { return k == 1 ? c.suggested_price : std::nan(""); });
+            [](const auto&) {}, [](const auto& c, int k) -> double { return k == 1 ? (double)c.qty : k == 3 ? c.suggested_price : std::nan(""); });
     }
     ImGui::TextDisabled("Προσθήκη:"); ImGui::SameLine();
     PickService("pkgaddsvc", addSvc, 300.0f);
@@ -351,6 +529,13 @@ static void DrawPackageEditor() {
     if (ImGui::Button("+ Προσθήκη") && addSvc > 0) {
         g_app.conn->addMasterServiceComponent(g_pkgEditId, addSvc); g_app.reloadServices(); addSvc = -1;
     }
+    ImGui::Spacing(); ImGui::Separator(); ImGui::Dummy(ImVec2(0, 0));
+    {   const int pid = g_pkgEditId;
+        DeleteButtonBottomRight("Απόσυρση πακέτου", "Πακέτο", g_app.conn->getPackageLabel(pid), nullptr, [pid]() -> std::string {
+            g_app.conn->removeMasterService(pid); g_app.reloadServices();
+            g_pkgViewIds.erase(std::remove(g_pkgViewIds.begin(), g_pkgViewIds.end(), pid), g_pkgViewIds.end());
+            return ""; }, [] { g_pkgEditId = -1; }); }
+
     ImGui::End();
     if (!open) { g_pkgEditId = -1; loaded = -1; }
 }
@@ -367,17 +552,18 @@ void DrawMasterServicesScreen() {
     // ---------------- LEFT: every package, searched / sorted / paged in SQL ----------------
     DrawPackageEditor();
     {
-    enum { PC_NAME, PC_N, PC_PARTS, PC_TOTAL, PC_COST, PC_CREATED, PC_ACT, PC_COUNT };
+    enum { PC_NAME, PC_N, PC_PARTS, PC_TOTAL, PC_COST, PC_CREATED, PC_ACT, PC_CODE, PC_SPECIAL, PC_COUNT };
     static const ListColDef kPkgCols[PC_COUNT] = {
         { "Πακέτο", ImGuiTableColumnFlags_WidthFixed, 220.0f, true }, { "Υπηρεσίες", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },
         { "Τι περιλαμβάνει (τιμή ανά υπηρεσία)", ImGuiTableColumnFlags_WidthStretch, 1.0f, false },
         { "Σύνολο τιμής", ImGuiTableColumnFlags_WidthFixed, 120.0f, true }, { "Σύνολο κόστους", ImGuiTableColumnFlags_WidthFixed, 150.0f, true },
         { "Ημ/νία Εισαγωγής", ImGuiTableColumnFlags_WidthFixed, 130.0f, true },
-        { "", ImGuiTableColumnFlags_WidthFixed, 390.0f, false } };
+        { "", ImGuiTableColumnFlags_WidthFixed, 390.0f, false },
+        { "ΚΩΔ", ImGuiTableColumnFlags_WidthFixed, 110.0f, true }, { "ΕΙΔ.ΚΩΔ", ImGuiTableColumnFlags_WidthFixed, 110.0f, true } };
     static ListView g; static char q[128] = "";
-    if (g.order.empty()) { for (int i = 0; i < PC_COUNT; i++) g.order.push_back(i); g.sort.keys = { { PC_NAME, true } }; }
+    if (g.order.empty()) { g.order = { PC_CODE, PC_SPECIAL, PC_NAME, PC_N, PC_PARTS, PC_TOTAL, PC_COST, PC_CREATED, PC_ACT }; g.sort.keys = { { PC_NAME, true } }; }
     
-    SortSpec pkgSort = MapSort(g.sort.keys, {{PC_NAME, 0}, {PC_N, 1}, {PC_TOTAL, 2}, {PC_COST, 3}, {PC_CREATED, 4}});
+    SortSpec pkgSort = MapSort(g.sort.keys, {{PC_NAME, 0}, {PC_N, 1}, {PC_TOTAL, 2}, {PC_COST, 3}, {PC_CREATED, 4}, {PC_CODE, 5}, {PC_SPECIAL, 6}});
     struct Pg { std::vector<DataConn::PackageRow> rows; int count = 0; };
     static Cached<Pg> cache;
     const Pg& pg = cache.get(std::string(q) + "|" + SortKeyStr(pkgSort) + "|" + std::to_string(g.pager.offset) + "|" +
@@ -387,7 +573,7 @@ void DrawMasterServicesScreen() {
     static ListModel<DataConn::PackageRow> pkM; std::vector<DataConn::PackageRow> pkRows = pg.rows;
     g.DrawClearFilters();
     pkM.Override(g, pkgSort, q, [&](const SortSpec& ss, int off, int lim) { return g_app.conn->pagePackages(q, ss, off, lim); },
-        [](const DataConn::PackageRow& r, int c) -> std::string { switch (c) { case PC_NAME: return r.pkg.label; case PC_N: return std::to_string(r.components); case PC_PARTS: return r.parts; case PC_TOTAL: return Eur(r.total); case PC_COST: return Eur(r.totalCost); case PC_CREATED: return ShowDate(r.pkg.created_at.substr(0, 10)); default: return ""; } }, PC_COUNT, pkRows, g.pager.total);
+        [](const DataConn::PackageRow& r, int c) -> std::string { switch (c) { case PC_NAME: return r.pkg.label; case PC_CODE: return r.pkg.code; case PC_SPECIAL: return r.pkg.special_code; case PC_N: return std::to_string(r.components); case PC_PARTS: return r.parts; case PC_TOTAL: return Eur(r.total); case PC_COST: return Eur(r.totalCost); case PC_CREATED: return ShowDate(r.pkg.created_at.substr(0, 10)); default: return ""; } }, PC_COUNT, pkRows, g.pager.total);
     ImGui::TextDisabled("%d πακέτα", pg.count);
     if (g_selectedPackageId <= 0 && !pg.rows.empty()) g_selectedPackageId = pg.rows[0].pkg.id;
     float h = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.6f;
@@ -405,6 +591,8 @@ void DrawMasterServicesScreen() {
             (void)sel;
             { const int here = ImGui::TableGetColumnIndex(); ImGui::TableSetColumnIndex(0); if (RowClick("##row")) OpenPackageView(r.pkg.id); ImGui::TableSetColumnIndex(here); }
             CellText(r.pkg.label.c_str()); UI_NOTE(r.pkg.label.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            ImGui::TableSetColumnIndex(P(PC_CODE)); CellText(r.pkg.code.c_str());
+            ImGui::TableSetColumnIndex(P(PC_SPECIAL)); CellText(r.pkg.special_code.c_str());
             ImGui::TableSetColumnIndex(P(PC_N)); ImGui::Text("%d", r.components);
             ImGui::TableSetColumnIndex(P(PC_PARTS));
             CellText((r.parts).c_str());
@@ -419,7 +607,7 @@ void DrawMasterServicesScreen() {
             ImGui::TableSetColumnIndex(P(PC_COST)); if (r.totalCost > 0.005) ImGui::TextColored(kColOut, "%s", Eur(r.totalCost).c_str()); else ImGui::TextDisabled("—");
             ImGui::TableSetColumnIndex(P(PC_CREATED)); CellText(ShowDate(r.pkg.created_at.substr(0, 10)).c_str());
             ImGui::TableSetColumnIndex(P(PC_ACT));
-            if (ImGui::SmallButton("Χρέωση")) OpenPackageCharge(r.pkg.id);
+            if (ImGui::SmallButton("Χρέωση")) OpenQuickCharge(-1, 1, r.pkg.id);
             ImGui::PopID();
         }
         g.End();
@@ -648,26 +836,24 @@ void DrawServiceDetailWindow() {
         ImGui::SetNextWindowSize(ImVec2(900, 700), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 940.0f - cascade, 70.0f + cascade), ImGuiCond_FirstUseEver);
         ImGui::Begin(title.c_str(), &open);
-        ImGui::TextDisabled("ID %d%s ·", s.id, s.code.empty() ? "" : ("  ·  ΚΩΔ " + s.code).c_str()); ImGui::SameLine();
-        if (s.suggested_price > 0.005) ImGui::TextColored(kColIn, "Τιμή: %s", Eur(s.suggested_price).c_str()); else ImGui::TextDisabled("Τιμή: —");
-        ImGui::SameLine(); if (s.cost_price > 0.005) ImGui::Text("· Κόστος: %s", Eur(s.cost_price).c_str()); else ImGui::TextDisabled("· Κόστος: —");
-        {   const float bw = ImGui::CalcTextSize("Ρυθμίσεις").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - bw));
-            if (ImGui::Button("Ρυθμίσεις")) {
+        if (ImGui::Button("Χρέωση")) { OpenQuickCharge(-1, 0, s.id); open = false; }     // the card makes way for Χρέωση
+        DrawAnalysis("s" + std::to_string(sid), 0, {sid}, false, 0, [&] {
+            DrawDetailsBox("sdet", "Στοιχεία υπηρεσίας", {
+                { "Υπηρεσία", s.label }, { "ΚΩΔ", s.code },
+                { "Προτεινόμενη τιμή", s.suggested_price > 0.005 ? Eur(s.suggested_price) : std::string() }, { "Κόστος για εμάς", s.cost_price > 0.005 ? Eur(s.cost_price) : std::string() },
+                { "DB ID", std::to_string(s.id) }, { "Ημ/νία Εισαγωγής", ShowDate(s.created_at) },
+                { "Σημειώσεις", s.extra_notes } }, [&] {
                 g_serviceDialogIsEdit = true; g_serviceDialogId = s.id;
                 sb_label.set(s.label); sb_code.set(s.code); sb_notes.set(s.extra_notes); sb_price = s.suggested_price; sb_cost = s.cost_price;
                 { double sp = -1, sv = 24; sb_splitOn = g_app.conn->getServiceSplit(s.id, sp, sv); sb_splitPct = sb_splitOn ? (float)sp : 60.0f; sb_splitVat = (float)sv; }
-                g_showServiceDialog = true;
-            } }
-        if (!s.extra_notes.empty()) ImGui::TextWrapped("%s", s.extra_notes.c_str());
-        if (!s.created_at.empty()) ImGui::TextDisabled("Ημ/νία Εισαγωγής: %s", ShowDate(s.created_at).c_str());
-        if (ImGui::SmallButton("Χρέωση")) OpenChargeService(s.id);
-        {   // the store products this service uses today (only today's: what it used before is on each product's card)
+                g_showServiceDialog = true; });
+            ImGui::Spacing();
+            // the store products this service uses today (only today's: what it used before is on each product's card)
             static std::map<int, Cached<std::vector<DataConn::StoreItem>>> pc;
             const auto& prods = pc[sid].get(std::to_string(sid), [sid] { std::vector<DataConn::StoreItem> v;
                 for (auto& x : g_app.conn->getServiceItems(sid)) { DataConn::StoreItem it = g_app.conn->getStoreItem(x.item_id); it.suggested_cost = x.qty; v.push_back(it); }   // (suggested_cost holds the qty per charge here)
                 return v; });
-            ImGui::SameLine(0, 20); ImGui::TextDisabled("Προϊόντα αποθήκης:");
+            ImGui::TextDisabled("Προϊόντα αποθήκης:");
             if (prods.empty()) { ImGui::SameLine(); ImGui::TextDisabled("κανένα"); }
             for (auto& p : prods) {
                 ImGui::SameLine(); ImGui::PushID(p.id);
@@ -675,22 +861,11 @@ void DrawServiceDetailWindow() {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s ανά χρέωση · απόθεμα %s%s", QtyStr(p.suggested_cost).c_str(), QtyStr(p.stock).c_str(), p.low() ? " (χαμηλό)" : "");
                 ImGui::PopID();
             }
-        }
-        CardContractsSwitch("s" + std::to_string(sid));
-        DrawAnalysis("s" + std::to_string(sid), 0, {sid}, false);
-
-        // the very end: deleting the service
-        ImGui::Spacing(); ImGui::Separator();
-        ImGui::TextDisabled("Η διαγραφή κρύβει την υπηρεσία από τις λίστες· τίποτα δεν χάνεται από τη βάση. Βρίσκεται στις Ρυθμίσεις ► Αρχείο διαγραφών (με δυνατότητα επαναφοράς).");
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1.0f));
-        if (ImGui::Button("Διαγραφή υπηρεσίας")) {
-            std::string label = s.label;
-            RequestConfirm("Διαγραφή υπηρεσίας", { {"Ετικέτα", label, "(διαγραφή)"} }, [sid]() {
-                if (g_app.conn->removeService(sid)) { g_detailServiceIds.erase(std::remove(g_detailServiceIds.begin(), g_detailServiceIds.end(), sid), g_detailServiceIds.end()); }
-                g_app.reloadServices(); g_app.reloadJoint();
-            });
-        }
-        ImGui::PopStyleColor();
+            {   // the packages it is part of
+                std::string in; for (auto& ms : g_app.conn->getMasterServices()) for (auto& c : g_app.conn->getMasterServiceComponents(ms.id)) if (c.id == sid) in += (in.empty() ? "" : ", ") + ms.label + (c.qty > 1 ? " (×" + std::to_string(c.qty) + ")" : std::string());
+                ImGui::TextDisabled("Σε πακέτα:"); ImGui::SameLine(); if (in.empty()) ImGui::TextDisabled("κανένα"); else ImGui::TextWrapped("%s", in.c_str());
+            }
+        });
         ImGui::End();
         if (!open) g_detailServiceIds.erase(std::remove(g_detailServiceIds.begin(), g_detailServiceIds.end(), sid), g_detailServiceIds.end());
     }
@@ -704,45 +879,35 @@ void DrawPackageViewWindow() {
         std::string label = g_app.conn->getPackageLabel(pid);
         auto comps = g_app.conn->getMasterServiceComponents(pid);
         std::vector<int> svc; double price = 0, cost = 0;
-        for (auto& c : comps) { svc.push_back(c.id); price += c.suggested_price; cost += g_app.conn->getServiceCost(c.id); }
+        for (auto& c : comps) { svc.push_back(c.id); price += c.suggested_price; cost += g_app.conn->getServiceCost(c.id) * c.qty; }
         bool open = true;
         ImGuiIO& io = ImGui::GetIO();
         float cascade = (float)i * 26.0f;
         ImGui::SetNextWindowSize(ImVec2(900, 720), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 940.0f - cascade, 60.0f + cascade), ImGuiCond_FirstUseEver);
         ImGui::Begin(("Καρτέλα πακέτου: " + label + "###package_" + std::to_string(pid)).c_str(), &open);
-        ImGui::TextColored(kColIn, "Σύνολο τιμής: %s", Eur(price).c_str());
-        ImGui::SameLine(); ImGui::TextColored(kColOut, "· Σύνολο κόστους: %s", Eur(cost).c_str());
-        ImGui::SameLine(); ImGui::TextColored(price - cost >= 0 ? kColIn : kColOut, "· Κέρδος: %s", Eur(MoneySub(price, cost)).c_str());
-        if (ImGui::SmallButton("Χρέωση")) OpenPackageCharge(pid);
-        ImGui::SameLine(); if (ImGui::SmallButton("Επεξεργασία")) g_pkgEditId = pid;
-        CardContractsSwitch("p" + std::to_string(pid));
-        if (ImGui::CollapsingHeader("Τι περιλαμβάνει")) {
+        if (ImGui::Button("Χρέωση")) { OpenQuickCharge(-1, 1, pid); open = false; }
+        DrawAnalysis("p" + std::to_string(pid), 0, svc, false, pid, [&] {
+            {   const double fixed = g_app.conn->getPackageFixedPrice(pid); const bool hasFixed = fixed >= 0;
+                DrawDetailsBox("pdet", "Στοιχεία πακέτου", {
+                    { "Πακέτο", label }, { "ΚΩΔ", [&] { for (auto& m : g_app.conn->getMasterServices()) if (m.id == pid) return m.code; return std::string(); }() },
+                    { "ΕΙΔ.ΚΩΔ", [&] { for (auto& m : g_app.conn->getMasterServices()) if (m.id == pid) return m.special_code; return std::string(); }() }, { "Τιμή", hasFixed ? Eur(fixed) + " (τελική τιμή)" : Eur(price) + " (από τις υπηρεσίες)" },
+                    { "Κόστος", Eur(cost) }, { "Κέρδος", Eur(MoneySub(hasFixed ? fixed : price, cost)) } }, [pid] { g_pkgEditId = pid; }); }
+            ImGui::Spacing();
+            SectionTitle("Τι περιλαμβάνει");
             {
                 static const ListColDef cols[3] = { LC("Υπηρεσία"), LC("Τιμή"), LC("Κόστος") };
                 static std::map<int, ListView> gs; ListView& g = gs[pid];
-                auto text = [](const Service& c, int k) -> std::string { double cs = g_app.conn->getServiceCost(c.id); return k == 0 ? c.label : k == 1 ? Eur(c.suggested_price) : (cs > 0.005 ? Eur(cs) : std::string("—")); };
+                auto text = [](const Service& c, int k) -> std::string { double cs = c.cost_price; return k == 0 ? c.label : k == 1 ? Eur(c.suggested_price) : (cs > 0.005 ? Eur(cs) : std::string("—")); };
                 auto cell = [](const Service& c, int k) {
                     if (k == 0) CellText(c.label.c_str());
                     else if (k == 1) CellText(Eur(c.suggested_price).c_str());
-                    else { double cs = g_app.conn->getServiceCost(c.id); if (cs > 0.005) CellText(Eur(cs).c_str()); else ImGui::TextDisabled("—"); } };
+                    else { double cs = c.cost_price; if (cs > 0.005) CellText(Eur(cs).c_str()); else ImGui::TextDisabled("—"); } };
                 g.Numbers({ {1, LN_MONEY, 1}, {2, LN_MONEY, -1} }); g.RowParts({ "Κέρδος" });
                 DrawMiniListN("pkgcomp", g, cols, 3, comps, text, cell, [](const Service& c) { OpenServiceDetail(c.id); },
-                    [](const Service& c, int k) -> double { if (k == 1) return c.suggested_price; if (k == 2) { const double cs = g_app.conn->getServiceCost(c.id); return cs > 0.005 ? cs : std::nan(""); } return std::nan(""); });
+                    [](const Service& c, int k) -> double { if (k == 1) return c.suggested_price; if (k == 2) { const double cs = c.cost_price; return cs > 0.005 ? cs : std::nan(""); } return std::nan(""); });
             }
-        }
-        DrawAnalysis("p" + std::to_string(pid), 0, svc, false, pid);
-
-        ImGui::Spacing(); ImGui::Separator();
-        ImGui::TextDisabled("Η απόσυρση κρύβει το πακέτο από τις λίστες. Οι χρεώσεις του και το ιστορικό του μένουν.");
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1.0f));
-        if (ImGui::Button("Απόσυρση πακέτου")) {
-            RequestConfirm("Απόσυρση πακέτου (κρύβεται· οι χρεώσεις του και το ιστορικό του μένουν)", { {"Πακέτο", label, "(απόσυρση)"} }, [pid]() {
-                g_app.conn->removeMasterService(pid); g_app.reloadServices();
-                g_pkgViewIds.erase(std::remove(g_pkgViewIds.begin(), g_pkgViewIds.end(), pid), g_pkgViewIds.end());
-            });
-        }
-        ImGui::PopStyleColor();
+        });
         ImGui::End();
         if (!open) g_pkgViewIds.erase(std::remove(g_pkgViewIds.begin(), g_pkgViewIds.end(), pid), g_pkgViewIds.end());
     }

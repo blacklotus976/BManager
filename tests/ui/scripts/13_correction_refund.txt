@@ -1,0 +1,64 @@
+# After 01, 02 and 10 (same work folder): a resident pays her share of the active month, then the month is corrected down;
+# what she paid beyond her new share becomes an open refund we owe her apartment («Οφείλεται επιστροφή…», direction out).
+wait 10
+log ---- E1. open the active month of the building
+click Διαχείριση | win=##nav
+wait 4
+click ##row
+wait 4
+click Ενεργά έξοδα | win=mgwindow
+wait 3
+check SELECT COUNT(*) FROM charges WHERE notes LIKE 'Οφείλεται επιστροφή%' => 0
+
+log ---- E2. the first resident pays her share of it in full
+scrollto Είσπραξη | win=activebills | n=1
+click Είσπραξη | n=1
+wait 3
+click Καταχώριση | win=Νέα είσπραξη
+click Επιβεβαίωση
+wait 5
+check SELECT COUNT(*) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id JOIN monthly_bills b ON b.op_id = o.id WHERE b.id = (SELECT MAX(id) FROM monthly_bills) AND c.direction = 'in' AND c.amount_paid > 0 => 1
+
+log ---- E3. correcting the month: the cleaning was 40, not 70
+click Διόρθωση εξόδων…
+wait 3
+field ##a | win=Μηνιαία έξοδα = 40
+click Ίσα σε όλους
+wait 2
+shot E3_correction_after_payment
+scrollto Αποθήκευση διόρθωσης | win=Μηνιαία έξοδα
+click Αποθήκευση διόρθωσης
+wait 5
+check SELECT printf('%.2f', total) FROM monthly_bills WHERE id = (SELECT MAX(id) FROM monthly_bills) => 60.00
+log one open refund, the size of what was paid beyond the new share
+check SELECT COUNT(*) FROM charges WHERE direction = 'out' AND status = 'pending' AND notes LIKE 'Οφείλεται επιστροφή%' => 1
+log paid 22.50 (90 / 4); the new share is 15.00 (60 / 4), so 7.50 goes back
+check SELECT printf('%.2f', amount_due) FROM charges WHERE notes LIKE 'Οφείλεται επιστροφή%' => 7.50
+shot E3_refund_owed
+click Κλείσιμο
+wait 3
+
+log ---- E4. the monthly history: every month with how it went; a row opens the month's card
+click Ιστορικό εξόδων | win=mgwindow
+wait 4
+shot E4_history
+click 12.2026 | win=mgwindow
+wait 4
+shot E4_month_card
+wait 2
+scrollto Κλείσιμο | win=Έξοδα
+click Κλείσιμο | win=Έξοδα
+wait 2
+
+log ---- E5. scoring: services, clients, contracts & packages - nothing else
+click Αξιολόγηση | win=##nav
+wait 4
+shot E5_scoring_services
+expectno Πολυκατοικίες: αποθεματικό
+click Πελάτες | win=pagecontent
+wait 3
+shot E5_scoring_clients
+click Συμβάσεις & πακέτα | win=pagecontent
+wait 3
+shot E5_scoring_contracts
+quit

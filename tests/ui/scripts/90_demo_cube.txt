@@ -1,5 +1,7 @@
 # the cube on a copy of the new demo data (a year: services, packages), by month; the layer slider updates the tables at once
 wait 10
+click Περισσότερα | win=##nav
+wait 2
 click Ιστορικό & Ανάλυση | win=##nav
 wait 20
 click ##unit
@@ -43,6 +45,8 @@ click Πακέτα Υπηρεσιών | win=##nav
 wait 10
 shot G8_packages_page
 log ---- a long list (several pages): the question, all pages, in the order on screen
+click Περισσότερα | win=##nav
+wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 click Αποδείξεις | win=pagecontent
 click Πελάτες | win=pagecontent
@@ -64,6 +68,8 @@ click Μόνο η σελίδα που φαίνεται
 click Εξαγωγή…
 wait 10
 log ---- the lower table as sums only (ΣΥΝΟΛΑ), then back
+click Περισσότερα | win=##nav
+wait 2
 click Ιστορικό & Ανάλυση | win=##nav
 wait 10
 click ΣΥΝΟΛΑ

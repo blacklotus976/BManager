@@ -17,10 +17,17 @@ static std::set<int> userOn, svcOn; static bool selInit = false;
 static char userFind[64] = "", svcFind[64] = "";
 // the three subtabs: what runs on the second axis. Each keeps its own selection, focus and naming.
 static int mode = 0, loadedMode = -1;                 // 0 services, 1 packages, 2 contracts
-static const char* kModeTab[] = { "Υπηρεσίες", "Πακέτα υπηρεσιών", "Συμβάσεις" };
-static const char* kModeAxis[] = { "Υπηρεσίες", "Πακέτα", "Συμβάσεις" };
-static const char* kModeOne[] = { "Η υπηρεσία", "Το πακέτο", "Η σύμβαση" };
-static const char* kQtyWord[] = { "χρεώσεις", "πακέτα", "συμβάσεις" };
+// 0-2 clients × services / packages / contracts; 3-5 partners × services / packages / contracts (what they cost us: 1 direct cost,
+// 2 εκκαθάριση, both); 6-8 managed buildings × common costs / money into the reserve / money taken from it
+static int srcMask[9] = { 7, 3, 1, 3, 3, 3, 1, 1, 1 }, loadedSrc = -1;
+static int DbMode(int m) { return m < 3 ? m : m < 6 ? 10 + m - 3 : 20 + m - 6; }  // where the charges come from: services 1 on their own, 2 in packages, 4 contracts; packages 1 sold, 2 as contracts
+static std::string rangeF, rangeT; static bool rangeInit = false;      // the period as picked (empty = all)
+static const char* kModeTab[] = { "Υπηρεσίες", "Πακέτα υπηρεσιών", "Συμβάσεις", "Συνεργάτες × Υπηρεσίες", "Συνεργάτες × Πακέτα", "Συνεργάτες × Συμβάσεις",
+                                  "Πολυκατοικίες × Κοινά έξοδα", "Πολυκατοικίες × Αποθεματικό (μπήκαν)", "Πολυκατοικίες × Αποθεματικό (χρησιμοποιήθηκε)" };
+static const char* kModeAxis[] = { "Υπηρεσίες", "Πακέτα", "Συμβάσεις", "Υπηρεσίες", "Πακέτα", "Συμβάσεις", "Κοινά έξοδα", "Είδος εισόδου", "Πού πήγαν" };
+static const char* kModeOne[] = { "Η υπηρεσία", "Το πακέτο", "Η σύμβαση", "Η υπηρεσία", "Το πακέτο", "Η σύμβαση", "Το έξοδο", "Το είδος", "Ο αποδέκτης" };
+static const char* kQtyWord[] = { "χρεώσεις", "πακέτα", "συμβάσεις", "κόστη", "κόστη", "κόστη", "αιτίες", "κινήσεις", "κινήσεις" };
+static const char* kRowName[] = { "Πελάτες", "Πελάτες", "Πελάτες", "Συνεργάτες", "Συνεργάτες", "Συνεργάτες", "Πολυκατοικίες", "Πολυκατοικίες", "Πολυκατοικίες" };
 // Αντίστροφη όψη: the cube and the tables light up what does NOT sell (nothing sold = hottest, the best seller = coldest)
 static bool inverse = false; static float leverT = 0.0f;
 static const char* kUnits[] = { "Ημέρα", "Εβδομάδα", "Μήνας", "Τρίμηνο", "Έτος" };
@@ -65,7 +72,9 @@ static void Ortho(M3& r) {
     nrm(r.m[1]);
     r.m[2][0] = r.m[0][1] * r.m[1][2] - r.m[0][2] * r.m[1][1]; r.m[2][1] = r.m[0][2] * r.m[1][0] - r.m[0][0] * r.m[1][2]; r.m[2][2] = r.m[0][0] * r.m[1][1] - r.m[0][1] * r.m[1][0];
 }
-static M3 Iso() { return Mul(RotX(0.40f), RotY(-0.65f)); }
+// the side-diagonal tilt: the axis across comes toward us on the right, the depth runs away a little to the right, up stays up,
+// looked at a little from above (also the starting view)
+static M3 Iso() { return Mul(RotX(0.42f), RotY(-0.50f)); }
 struct Qt { float w, x, y, z; };
 static Qt ToQ(const M3& r) {
     const auto& m = r.m; Qt q; const float tr = m[0][0] + m[1][1] + m[2][2];
@@ -100,6 +109,19 @@ static M3 SnapNearest(const M3& r) {
     Ortho(o);                                        // row 2 = row 0 x row 1: always a proper turn
     return o;
 }
+// where the cube rests after a turn: the nearest square-on view tilted to a diagonal (a corner toward us), so the depth axis
+// is always seen as depth; of the four tilts, the one nearest to how it was let go
+static M3 SnapDiagonal(const M3& r) {
+    // whichever axes ended up as depth, across and up stay so; the cube then rests on the same side-diagonal every time
+    M3 d = Mul(Iso(), SnapNearest(r)); Ortho(d); return d;
+
+    const M3 s = SnapNearest(r); M3 best = s; float bs = -1e9f;
+    for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) {
+        const M3 c = Mul(Mul(RotX(0.40f * sx), RotY(0.65f * sy)), s);
+        float t = 0; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) t += c.m[i][j] * r.m[i][j];
+        if (t > bs) { bs = t; best = c; } }
+    Ortho(best); return best;
+}
 // the data axis pointing at the viewer most, how much, and from which side
 static int DepthAx(const M3& r, float* align = nullptr, float* nearS = nullptr) {
     int b = 0; for (int ax = 1; ax < 3; ax++) if (std::fabs(r.m[2][kDim[ax]]) > std::fabs(r.m[2][kDim[b]])) b = ax;
@@ -125,14 +147,14 @@ static int anim = 0; static float animT = 0; static int animDepth = 2, animRowAx
 static ImVec2 lowerMin, lowerMax;
 static double testFlatAt = 0; static int testMode = 0;  // tests only
 struct ModeState { std::set<int> userOn, svcOn, svcBeforeInverse; bool selInit = false, inverse = false, hadBefore = false; int focusAx = -1, focusId = -1, svcKey = 0, tableSlice = -1; };
-static ModeState modeState[3];
+static ModeState modeState[9];
 static void SwitchMode(int to) {
     if (to == mode) return;
     ModeState& o = modeState[mode];
     o.userOn = userOn; o.svcOn = svcOn; o.selInit = selInit; o.inverse = inverse; o.focusAx = focusAx; o.focusId = focusId; o.tableSlice = tableSlice;
     const ModeState& n = modeState[to];
     userOn = n.userOn; svcOn = n.svcOn; selInit = n.selInit; inverse = n.inverse; focusAx = n.focusAx; focusId = n.focusId; tableSlice = n.tableSlice;
-    mode = to; kAxisName[1] = kModeAxis[to]; leverT = inverse ? 1.0f : 0.0f; svcFind[0] = 0;
+    mode = to; kAxisName[0] = kRowName[to]; kAxisName[1] = kModeAxis[to]; leverT = inverse ? 1.0f : 0.0f; svcFind[0] = 0;
 }
 
 // ---- the data on the axes -------------------------------------------------------------------------
@@ -393,7 +415,7 @@ static void DrawCube(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const Axes& a, bool m
     if (showLayer) {
         const int lS = Slabs(a.n[ldep]), lSl = SlabOf(std::min(layer, a.n[ldep] - 1), a.n[ldep]);
         ImVec2 q[4]; PlaneQuad(p, kDim[ldep], kDir[ldep] * (-1.0f + (lSl + 0.5f) * 2.0f / lS), q);
-        dl->AddQuadFilled(q[0], q[1], q[2], q[3], IM_COL32(140, 220, 255, layerHot ? 30 : 8));
+        dl->AddQuadFilled(q[0], q[1], q[2], q[3], IM_COL32(140, 220, 255, layerHot ? 55 : 14));
         dl->AddQuad(q[0], q[1], q[2], q[3], IM_COL32(140, 220, 255, layerHot ? 220 : 90), layerHot ? 2.0f : 1.0f);
     }
     int visible = 0; float sumR = 0; for (auto& b : blobs) { const float r = money ? b.rM : b.rQ; if (r > 0) { visible++; sumR += r; } }
@@ -653,9 +675,9 @@ static void PickCell(const Face& f, const Axes& a, int r, int c) {
     std::string lo = from, hi = to; if (idx[2] >= 0) { auto br = BucketRange(idx[2]); lo = br.first; hi = br.second; }
     const int uid = idx[0] >= 0 ? a.u[idx[0]]->id : 0; int sid = 0; std::string sname;
     if (idx[1] >= 0) { sid = a.s[idx[1]]->id; sname = a.s[idx[1]]->name; }
-    auto hits = g_app.conn->cubeCellHits(mode, uid, sid > 0 ? sid : 0, sname, lo, hi, 5000);
+    auto hits = g_app.conn->cubeCellHits(DbMode(mode), uid, sid > 0 ? sid : 0, sname, lo, hi, 5000, srcMask[mode]);
     std::set<std::string> names; if (mode == 1) for (auto* s : a.s) names.insert(s->name);
-    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const DataConn::CubeHit& h) { return !userOn.count(h.user_id) || (mode == 1 ? !names.count(h.label) : !svcOn.count(h.svc)); }), hits.end());
+    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const DataConn::CubeHit& h) { return !userOn.count(h.user_id) || (h.kind == 0 && (mode == 1 ? !names.count(h.label) : !svcOn.count(h.svc))); }), hits.end());
     std::string title;
     for (int ax = 0; ax < 3; ax++) if (idx[ax] >= 0) title += (title.empty() ? "" : " · ") + AxisLabel(a, ax, idx[ax]);
     if (title.empty()) title = "Όλα";
@@ -663,7 +685,7 @@ static void PickCell(const Face& f, const Axes& a, int r, int c) {
     hitPick.hits = hits; hitPick.title = title; hitPick.open = true; hitPick.inWin = g_cubeWin;
 }
 static void DrawSheetBar() {
-    ImGui::AlignTextToFramePadding(); ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("##sheetfind", "Αναζήτηση γραμμής ή στήλης…", sheetSt.find, sizeof sheetSt.find);
+    ImGui::AlignTextToFramePadding(); ImGui::SetNextItemWidth(260); UiInputTextWithHint("##sheetfind", "Αναζήτηση γραμμής ή στήλης…", sheetSt.find, sizeof sheetSt.find);
     ImGui::SameLine(0, 16); ImGui::TextDisabled("Κλικ σε κελί: ανοίγει την καταγραφή · κλικ σε επικεφαλίδα: ταξινόμηση · σύνολα: δεξιά και κάτω");
 }
 static void DrawHitPopup(bool win = false);
@@ -802,6 +824,97 @@ static void DrawFaceSheet(const Face& f, const Axes& a, bool mny, float flash, I
     if (pickR != -2) PickCell(f, a, pickR, pickC);
     ImGui::SetCursorScreenPos(o); ImGui::Dummy(ImVec2(size.x, size.y));
 }
+// The chosen face as a list like every other one: sorting and filters in the header, the «⋯» menu, the enlarge-to-sheet
+// button, rows in pages (as many as fit, never more) and columns in pages (kColPage at a time), so it never overflows and only
+// what is on screen is ever built, however big the face. Each cell: «€ | quantity», coloured by its share; a click opens it.
+static void DrawFaceList(const Face& f, const Axes& a, ImVec2 size) {
+    static const int kColPage = 16;
+    static int colPage = 0; static size_t lastKey = 1;
+    static ListView g; static std::vector<std::string> names; static std::vector<ListColDef> defs;
+    if (f.R > a.n[f.rowAx] || f.C > a.n[f.colAx]) return;
+    const int nPages = std::max(1, (f.C + kColPage - 1) / kColPage);
+    colPage = std::clamp(colPage, 0, nPages - 1);
+    // the column pages: ◀ «Στήλες 1–16 από 120» ▶ (and a slider when there are many)
+    {   const int c0 = colPage * kColPage, c1 = std::min(f.C, c0 + kColPage);
+        ImGui::AlignTextToFramePadding();
+        ImGui::BeginDisabled(colPage == 0); if (ImGui::ArrowButton("##cpl", ImGuiDir_Left)) colPage--; ImGui::EndDisabled();
+        ImGui::SameLine(0, 4);
+        ImGui::Text("%s %d–%d από %d", kAxisName[f.colAx], f.C ? c0 + 1 : 0, c1, f.C);
+        ImGui::SameLine(0, 4);
+        ImGui::BeginDisabled(colPage >= nPages - 1); if (ImGui::ArrowButton("##cpr", ImGuiDir_Right)) colPage++; ImGui::EndDisabled();
+        if (nPages > 3) { ImGui::SameLine(0, 10); ImGui::SetNextItemWidth(160); int pg = colPage + 1; if (ImGui::SliderInt("##cpg", &pg, 1, nPages, "σελίδα στηλών %d")) colPage = pg - 1; }
+        ImGui::SameLine(0, 14); ImGui::TextDisabled("· κλικ σε κελί: οι χρεώσεις του · κλικ σε επικεφαλίδα: ταξινόμηση · κάθε κελί: € | %s", kQtyWord[mode]); }
+    const int c0 = colPage * kColPage, c1 = std::min(f.C, c0 + kColPage), nc = c1 - c0, ncols = nc + 2;
+    size_t key = (size_t)f.rowAx * 7 + (size_t)f.colAx * 131 + (size_t)c0 * 1000003u + (size_t)f.C * 31 + (size_t)f.R * 17 + (size_t)mode * 5;
+    for (int c = c0; c < c1; c++) key = key * 1099511628211ull + std::hash<std::string>()(AxisLabel(a, f.colAx, c));
+    if (key != lastKey) {       // other columns: a new list (the search stays)
+        lastKey = key; std::string q = g.q; g = ListView{}; std::snprintf(g.q, sizeof g.q, "%s", q.c_str());
+        names.clear(); defs.clear();
+        names.push_back(kAxisName[f.rowAx]);
+        for (int c = c0; c < c1; c++) names.push_back(AxisLabel(a, f.colAx, c));
+        names.push_back(nPages > 1 ? "Σύνολο γραμμής (όλες οι στήλες)" : "Σύνολο γραμμής");
+        for (auto& nm : names) defs.push_back({ nm.c_str(), ImGuiTableColumnFlags_WidthFixed, 0.0f, true });
+        g.freezeCols = 1; g.rememberOrder = false;
+        std::vector<ListNumCol> nums; for (int c = 1; c <= c1 - c0 + 1; c++) nums.push_back({ c, LN_MONEY, c <= c1 - c0 ? 1 : 0 });   // the value columns make the row sum (our own total column does not count twice)
+        g.Numbers(nums);
+        // the «Σύνολο» row underneath, over every page of rows; the row totals are our own last column (the whole row, not just this page of columns)
+        static bool sumsSet = false; if (!sumsSet) { sumsSet = true; ListView::Sums& su = ListView::SumsOf("cube_face"); su.mode = 2; su.allPages = true; }   // once: the user's choice in «⋯» then stays
+    }
+    std::vector<int> rows((size_t)f.R); for (int r = 0; r < f.R; r++) rows[(size_t)r] = r;
+    auto mOf = [&](int r, int col) -> double { return col == nc + 1 ? f.rsm[r] : f.m[(size_t)r * f.C + c0 + col - 1]; };
+    auto qOf = [&](int r, int col) -> long long { return col == nc + 1 ? (long long)f.rsq[r] : (long long)f.q[(size_t)r * f.C + c0 + col - 1]; };
+    auto text = [&](const int& r, int col) -> std::string {       // what sorting, filters and Excel read: the money (the quantity is drawn beside it)
+        if (col == 0) return AxisLabel(a, f.rowAx, r);
+        const double m = mOf(r, col); return m != 0 ? Eur(m) : std::string(); };
+    const std::vector<const int*> shown = g.Shown(rows, text, ncols);
+    g.pager.total = (int)shown.size(); if (g.pager.offset >= g.pager.total) g.pager.Reset();
+    g.BindShown(shown, rows, text, ncols, [&](const int& r, int col) -> double { return col == 0 ? std::nan("") : mOf(r, col); });
+    double mx = 1; for (size_t k = 0; k < f.m.size(); k++) mx = std::max(mx, std::fabs(f.m[k]));
+    double mxs = 1; for (int r = 0; r < f.R; r++) mxs = std::max(mxs, std::fabs(f.rsm[r]));
+    const ImU32 txt = IM_COL32(226, 233, 245, 255), dim = IM_COL32(120, 132, 156, 255), gold = IM_COL32(255, 225, 150, 255);
+    int pickR = -2, pickC = -2;
+    auto both = [&](double m, long long q) { return (m != 0 ? Num(m, true) : std::string("–")) + "  |  " + (q != 0 ? std::to_string(q) : std::string("–")); };
+    auto valueCell = [&](double m, long long q, double share, ImU32 col, bool isSum) -> bool {
+        const ImVec2 p = ImGui::GetCursorScreenPos(); const float w = std::max(ImGui::GetContentRegionAvail().x, 120.0f);
+        if (m != 0 || q != 0) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, isSum ? IM_COL32(255, 225, 150, 22) : IM_COL32(70, 150, 230, (int)(12 + 70 * std::sqrt(std::min(1.0, std::fabs(share))))));
+        else if (inverse && !isSum) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(220, 70, 60, 60));
+        const bool clicked = ImGui::Selectable("##c", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(w, ImGui::GetTextLineHeight()));
+        const std::string t = m != 0 || q != 0 ? both(m, q) : std::string(inverse ? "0 | 0" : "");
+        if (!t.empty()) { const ImVec2 ts = ImGui::CalcTextSize(t.c_str()); ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + w - ts.x - 2, p.y), m == 0 && q == 0 ? dim : col, t.c_str()); }
+        return clicked; };
+    const float pagerH = ImGui::GetFrameHeightWithSpacing() + 4.0f;
+    ImGui::PushID((int)(key & 0x7fffffff));
+    const bool began = g.Begin("cube_face", "##facelist", defs.data(), ncols, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX,
+                ImVec2(size.x, std::max(120.0f, size.y - pagerH)));
+    if (began) {
+        for (int i = g.pager.offset; i < std::min(g.pager.total, g.pager.offset + g.pager.pageSize); i++) {
+            const int r = *shown[(size_t)i];
+            ImGui::PushID(r); g.Row();
+            for (int d = 0; d < ncols; d++) {
+                if (!ImGui::TableSetColumnIndex(d)) continue;
+                const int col = g.order[d];
+                ImGui::PushID(col);
+                if (col == 0) {
+                    const std::string nm = AxisLabel(a, f.rowAx, r);
+                    if (ImGui::Selectable(nm.c_str(), false, ImGuiSelectableFlags_AllowOverlap)) { pickR = r; pickC = -1; }
+                } else {
+                    const double m = mOf(r, col); const long long q = qOf(r, col);
+                    const bool sum = col == nc + 1;
+                    if (valueCell(m, q, sum ? m / mxs : m / mx, sum ? gold : txt, sum)) { pickR = r; pickC = sum ? -1 : c0 + col - 1; }
+                    if (ImGui::IsItemHovered() && (m != 0 || q != 0))
+                        ImGui::SetTooltip("%s\n%s\n%s  ·  %lld %s", AxisLabel(a, f.rowAx, r).c_str(), sum ? "Σύνολο γραμμής" : AxisLabel(a, f.colAx, c0 + col - 1).c_str(), Eur(m).c_str(), q, kQtyWord[mode]);
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
+        g.End();
+    }
+    ImGui::PopID();
+    DrawPager(g.pager, "cubepg");
+    tgeo[0].ok = tgeo[1].ok = false;          // the flying cells land on the table as a whole
+    if (pickR != -2) PickCell(f, a, pickR, pickC);
+}
 static void DrawHitPopup(bool win) {
     if (hitPick.open && hitPick.inWin == win) { ImGui::OpenPopup("##cubehits"); hitPick.open = false; }
     ImGui::SetNextWindowSizeConstraints(ImVec2(560, 120), ImVec2(900, 520));
@@ -848,13 +961,15 @@ static void DrawHL(ImDrawList* dl, ImVec2 p, const std::string& s, const std::st
 // the controls of one side: how they are named, search, which ones are in; clicking a name picks it
 static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKey>& keys, std::set<int>& on, int& key, const char* const* keyNames, int nKeys, char* find, size_t findSz) {
     SectionTitle(title);
-    ImGui::TextDisabled("Εμφάνιση ως (πολλά μαζί)"); ImGui::SetNextItemWidth(-1);
+    ImGui::SetNextItemWidth(-1);
     if (key <= 0) key = 1;
     { std::string prev; for (int i = 0; i < nKeys; i++) if ((key >> i) & 1) prev += (prev.empty() ? "" : " - ") + std::string(keyNames[i]);
-      if (ImGui::BeginCombo("##key", prev.c_str())) {
+      if (ImGui::BeginCombo("##key", ("Εμφάνιση ως: " + prev).c_str())) {
           for (int i = 0; i < nKeys; i++) { bool b = ((key >> i) & 1) != 0; if (ImGui::Checkbox(keyNames[i], &b)) { if (b) key |= 1 << i; else if ((key & ~(1 << i)) != 0) key &= ~(1 << i); } }
           ImGui::EndCombo(); } }
-    ImGui::SetNextItemWidth(-1); ImGui::InputTextWithHint("##find", "Αναζήτηση", find, findSz);
+    ImGui::SetNextItemWidth(-1); UiInputTextWithHint("##find", "Αναζήτηση", find, findSz);
+    const bool findOpen = ImGui::IsItemActive() || (find[0] && ImGui::IsItemHovered());     // typing (or a search waiting under the mouse): the list opens beside
+    if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) ImGui::SetTooltip("Γράψτε: η λίστα ανοίγει δίπλα με ό,τι βρέθηκε");
     if (ImGui::SmallButton("Όλοι")) for (auto& k : keys) on.insert(k.id);
     ImGui::SameLine(); if (ImGui::SmallButton("Κανείς")) on.clear();
     ImGui::SameLine();
@@ -864,6 +979,31 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
     int none = 0; for (auto& k : keys) if (k.qty == 0) none++;
     ImGui::TextDisabled("%d από %d · κλικ στο όνομα: επιλογή", (int)on.size(), (int)keys.size());
     if (none > 0) ImGui::TextColored(inverse ? ImVec4(1.0f, 0.45f, 0.35f, 1) : ImVec4(0.55f, 0.58f, 0.65f, 1), "%d χωρίς τίποτα στο διάστημα", none);
+    double kmax = 0; for (auto& k : keys) kmax = std::max(kmax, std::fabs(k.money));
+    {   // the heat strip: every entry, best seller on the left, coloured by its money; ticked ones stand up. Hover: who; click: tick / untick
+        const float W = ImGui::GetContentRegionAvail().x, H = 22.0f; const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##heatstrip", ImVec2(std::max(1.0f, W), H));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p0, ImVec2(p0.x + W, p0.y + H), IM_COL32(20, 24, 32, 255), 4.0f);
+        const int n = (int)keys.size();
+        if (n > 0 && W > 4) {
+            const float sw = W / n;
+            int hov = -1; if (ImGui::IsItemHovered()) hov = std::clamp((int)((ImGui::GetIO().MousePos.x - p0.x) / sw), 0, n - 1);
+            for (int i = 0; i < n; i++) {
+                const auto& k = keys[(size_t)i]; const bool sel = on.count(k.id) > 0;
+                const double sh = kmax > 0 ? std::fabs(k.money) / kmax : 0;
+                const ImU32 c = k.qty == 0 ? IM_COL32(60, 66, 80, 255) : DataConn::Heat(std::sqrt(sh));
+                const float top = sel ? p0.y + 2 : p0.y + H * 0.45f;
+                dl->AddRectFilled(ImVec2(p0.x + i * sw, top), ImVec2(p0.x + (i + 1) * sw - (sw > 3 ? 1 : 0), p0.y + H - 2), sel ? c : WithAlpha(c, 0.45f));
+            }
+            if (hov >= 0) {
+                const auto& k = keys[(size_t)hov];
+                dl->AddRect(ImVec2(p0.x + hov * sw - 1, p0.y), ImVec2(p0.x + (hov + 1) * sw + 1, p0.y + H), IM_COL32(255, 255, 255, 200), 2.0f, 0, 1.5f);
+                ImGui::SetTooltip("%s\n%s · %d %s\n%s", k.name.c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode], on.count(k.id) ? "κλικ: αφαίρεση" : "κλικ: προσθήκη");
+                if (ImGui::IsItemClicked()) { if (on.count(k.id)) on.erase(k.id); else on.insert(k.id); }
+            }
+        }
+    }
     // the search looks in EVERY attribute; each entry is named as «Εμφάνιση ως» says, the other attributes under it, the match highlighted
     const std::string f = FoldGreek(find);
     auto fieldsOf = [](const DataConn::CubeKey& k) { return std::array<const std::string*, 7>{ &k.name, &k.code, &k.special, &k.address, &k.area, &k.postal, &k.phone }; };
@@ -877,13 +1017,50 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
     if (L.lastFind != find) { L.lastFind = find; L.loaded = 40; }
     const float lh = ImGui::GetTextLineHeight(), selH = lh * 2 + 4;
     char bar[160]; std::snprintf(bar, sizeof bar, "Λίστα: %d %s  ►##klist", (int)shown.size(), f.empty() ? "όλοι" : "βρέθηκαν");
-    const bool barHit = ImGui::Button(bar, ImVec2(-1, ImGui::GetFrameHeight() * 1.4f));
+    const bool barHit = ImGui::Button(bar, ImVec2(-1, 0));
     if (barHit) L.pinned = !L.pinned;
     const bool barHover = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Περάστε το ποντίκι: η λίστα ανοίγει δίπλα · κλικ: μένει ανοιχτή");
     const ImVec2 barMin = ImGui::GetItemRectMin(), barMax = ImGui::GetItemRectMax();
+    {   // what is in the cube on this side, always in view: the ticked ones in the order of the list (most money first), only
+        // the rows on screen are drawn (a clipper), and the list holds pointers only, so a big side costs nothing extra
+        static std::vector<const DataConn::CubeKey*> tick; tick.clear();
+        for (auto& k : keys) if (on.count(k.id)) tick.push_back(&k);
+        if (inverse) std::reverse(tick.begin(), tick.end());
+        double tm = 0; long long tq = 0; for (auto* k : tick) { tm += k->money; tq += k->qty; }
+        ImGui::TextColored(ImVec4(0.85f, 0.90f, 1.0f, 1), "Στον κύβο: %d", (int)tick.size());
+        if (!tick.empty()) { ImGui::SameLine(); ImGui::TextDisabled("· %s · %lld %s", Eur(RoundMoney(tm)).c_str(), tq, kQtyWord[mode]); }
+        const float hh = std::max(ImGui::GetTextLineHeightWithSpacing() * 5 + 8, ImGui::GetContentRegionAvail().y - 4);
+        ImGui::BeginChild(ax == 0 ? "##intick0" : "##intick1", ImVec2(0, hh), true);
+        if (tick.empty()) ImGui::TextDisabled("κανένας: τσεκάρετε από τη λίστα ή τη λωρίδα");
+        int drop = -1;
+        ImGuiListClipper clip; clip.Begin((int)tick.size());
+        while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+            const auto& k = *tick[(size_t)i]; ImGui::PushID(k.id);
+            if (ImGui::SmallButton("x")) drop = k.id;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Έξω από τον κύβο");
+            ImGui::SameLine();
+            const bool sel = focusAx == ax && focusId == k.id;
+            const std::string mt = k.qty ? Eur(k.money) : std::string("–");
+            const float mw = ImGui::CalcTextSize(mt.c_str()).x, w = ImGui::GetContentRegionAvail().x;
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##f", sel, ImGuiSelectableFlags_AllowOverlap, ImVec2(w, 0))) { if (sel) focusAx = focusId = -1; else { focusAx = ax; focusId = k.id; } }
+            UI_NOTE(k.name.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s · %d %s\nκλικ: φωτίζεται στον κύβο", k.name.c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode]);
+            ImDrawList* dl = ImGui::GetWindowDrawList(); const float lh2 = ImGui::GetTextLineHeight();
+            const double sh = kmax > 0 ? std::fabs(k.money) / kmax : 0;
+            dl->AddRectFilled(ImVec2(p0.x, p0.y + 3), ImVec2(p0.x + 4, p0.y + lh2 - 2), k.qty ? DataConn::Heat(std::sqrt(sh)) : IM_COL32(60, 66, 80, 255));
+            dl->PushClipRect(p0, ImVec2(p0.x + w - mw - 10, p0.y + lh2), true);
+            dl->AddText(ImVec2(p0.x + 8, p0.y), IM_COL32(226, 233, 245, 255), KeyText(k, key).c_str());
+            dl->PopClipRect();
+            dl->AddText(ImVec2(p0.x + w - mw - 2, p0.y), IM_COL32(170, 182, 205, 255), mt.c_str());
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        if (drop >= 0) { on.erase(drop); if (focusAx == ax && focusId == drop) focusAx = focusId = -1; }
+    }
     static int openAx = -1;                     // one list open at a time
-    if (barHover || L.pinned) openAx = ax;
+    if (barHover || L.pinned || findOpen) openAx = ax;
     const bool isOpen = openAx == ax;
     if (!isOpen) return;
     // the list window: next to the panel, toward the middle of the screen, as tall as the screen allows
@@ -898,7 +1075,7 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
         hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         ImGui::TextColored(ImVec4(0.85f, 0.90f, 1.0f, 1), "%s", title); ImGui::SameLine();
         ImGui::TextDisabled("· %d από %d τσεκαρισμένοι", (int)on.size(), (int)keys.size());
-        ImGui::SetNextItemWidth(-90); ImGui::InputTextWithHint("##find2", "Αναζήτηση", find, findSz); ImGui::SameLine();
+        ImGui::SetNextItemWidth(-90); UiInputTextWithHint("##find2", "Αναζήτηση", find, findSz); ImGui::SameLine();
         if (ImGui::SmallButton(L.pinned ? "Κλείσιμο" : "Καρφίτσωμα")) { L.pinned = !L.pinned; if (!L.pinned) openAx = -1; }
         ImGui::Checkbox("μόνο τσεκαρισμένοι", &L.onlyOn);
         if (L.onlyOn) { std::vector<DataConn::CubeKey*> o; for (auto* k : shown) if (on.count(k->id)) o.push_back(k); shown.swap(o); }
@@ -921,6 +1098,13 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
             DrawHL(dl, ImVec2(p0.x + 4, p0.y + 1), KeyText(k, key), f, c1);      // named the way «Εμφάνιση ως» says, like the tables
             std::string rest; { auto fl = fieldsOf(k); for (size_t q = 0; q < fl.size(); q++) if (!fl[q]->empty() && !((key >> q) & 1)) rest += (rest.empty() ? "" : " · ") + *fl[q]; }
             DrawHL(dl, ImVec2(p0.x + 4, p0.y + 2 + lh), rest, f, c2);
+            if (kmax > 0 && k.qty > 0) {      // its share of the money: a small bar on the right, coloured like the cube
+                const float sh = (float)(std::fabs(k.money) / kmax), bw = 70.0f, bx = p0.x + w - bw - 6, by = p0.y + 4;
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + 6), IM_COL32(255, 255, 255, 18), 3.0f);
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(2.0f, bw * sh), by + 6), DataConn::Heat(std::sqrt(sh)), 3.0f);
+                const std::string mt = Eur(k.money); const ImVec2 ts = ImGui::CalcTextSize(mt.c_str());
+                dl->AddText(ImVec2(p0.x + w - ts.x - 6, p0.y + 2 + lh), IM_COL32(170, 182, 205, 255), mt.c_str());
+            }
             dl->PopClipRect();
             ImGui::PopID();
         }
@@ -933,7 +1117,7 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
     }
     ImGui::End();
     // the mouse left both the bar and the list (and it is not pinned): it closes a moment later
-    if (barHover || hovered || L.pinned) L.leaveT = 0;
+    if (barHover || hovered || L.pinned || findOpen) L.leaveT = 0;
     else if ((L.leaveT += ImGui::GetIO().DeltaTime) > 0.35f) { openAx = -1; L.leaveT = 0; }
 }
 static void StartFlatten(int depth, float nearS, int slice) {
@@ -995,14 +1179,78 @@ void DrawHistoryScreen() {
     // ---- the three subtabs: what the second axis is ----
     static bool showUpper = true, showCubes = true;      // the eye: the whole upper half; the cube: the cubes (the clients and services lists then take the whole upper half)
     const ImVec2 tabRowPos = ImGui::GetCursorScreenPos();
-    if (ImGui::BeginTabBar("##hcmodes")) {
-        for (int m = 0; m < 2; m++) {      // services and packages (contracts, kModeTab[2], left out of the cube; the code behind it stays)
-            if (ImGui::BeginTabItem(kModeTab[m])) { if (anim == 0) SwitchMode(m); ImGui::EndTabItem(); }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(m == 0 ? "Πελάτες × υπηρεσίες × χρόνος: κάθε γραμμή υπηρεσίας (και μέσα σε πακέτα και συμβάσεις)"
-                                                         : m == 1 ? "Πελάτες × πακέτα υπηρεσιών × χρόνος: μία πώληση = μία χρέωση πακέτου"
-                                                                  : "Πελάτες × συμβάσεις (για ποια υπηρεσία ή πακέτο) × χρόνος: οι δόσεις τους");
+    {   // ---- what we look at, as one sentence: «Δείξε [Πελάτες × Υπηρεσίες | Πελάτες × Πακέτα] από [chips]» + ready-made views ----
+        auto seg = [](const char* label, bool on, const char* tip) {
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 14.0f); ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14, 5));
+            ImGui::PushStyleColor(ImGuiCol_Button, on ? ImVec4(0.25f, 0.50f, 0.85f, 1) : ImVec4(0.17f, 0.20f, 0.26f, 1));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ImVec4(0.30f, 0.57f, 0.92f, 1) : ImVec4(0.23f, 0.27f, 0.35f, 1));
+            ImGui::PushStyleColor(ImGuiCol_Text, on ? ImVec4(1, 1, 1, 1) : ImVec4(0.72f, 0.77f, 0.86f, 1));
+            const bool c = ImGui::Button(label);
+            ImGui::PopStyleColor(3); ImGui::PopStyleVar(2);
+            if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+            return c; };
+        auto chip = [&](const char* label, int bit, const char* tip) {
+            int& m = srcMask[mode]; const bool on = (m & bit) != 0;
+            if (seg(label, on, tip) && anim == 0) { if (!on) m |= bit; else if ((m & ~bit) != 0) m &= ~bit; }
+            ImGui::SameLine(0, 6); };
+        // who runs down the side: clients (what they bought), partners (what they cost us), buildings (their months and reserve)
+        const int who = mode < 3 ? 0 : mode < 6 ? 1 : 2;
+        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Δείξε"); ImGui::SameLine(0, 8);
+        if (seg("Πελάτες", who == 0, "Τι αγόρασαν οι πελάτες (έσοδα)") && anim == 0 && who != 0) SwitchMode(0);
+        ImGui::SameLine(0, 4);
+        if (seg("Συνεργάτες", who == 1, "Τι μας κόστισαν οι συνεργάτες (αρνητικά ποσά): άμεσο κόστος, εκκαθάριση ή και τα δύο") && anim == 0 && who != 1) SwitchMode(3);
+        ImGui::SameLine(0, 4);
+        if (seg("Πολυκατοικίες", who == 2, "Οι πολυκατοικίες που διαχειριζόμαστε: κοινά έξοδα των μηνών, το αποθεματικό") && anim == 0 && who != 2) SwitchMode(6);
+        ImGui::SameLine(0, 10); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("×"); ImGui::SameLine(0, 10);
+        if (who == 0) {
+            if (seg("Υπηρεσίες", mode == 0, "Κάθε γραμμή υπηρεσίας: μόνη της, μέσα σε πακέτο ή δόση σύμβασης (διαλέξτε δεξιά)") && anim == 0) SwitchMode(0);
+            ImGui::SameLine(0, 4);
+            if (seg("Πακέτα", mode == 1, "Πακέτα υπηρεσιών: όπως πουλήθηκαν ή ως συμβάσεις (διαλέξτε δεξιά)") && anim == 0) SwitchMode(1);
+        } else if (who == 1) {
+            if (seg("Υπηρεσίες", mode == 3, "Το κόστος κάθε υπηρεσίας ανά συνεργάτη") && anim == 0) SwitchMode(3);
+            ImGui::SameLine(0, 4);
+            if (seg("Πακέτα", mode == 4, "Το κόστος των πακέτων ανά συνεργάτη") && anim == 0) SwitchMode(4);
+            ImGui::SameLine(0, 4);
+            if (seg("Συμβάσεις", mode == 5, "Το κόστος των συμβάσεων (κάθε δόση στη δική της ημερομηνία) ανά συνεργάτη") && anim == 0) SwitchMode(5);
+        } else {
+            if (seg("Κοινά έξοδα", mode == 6, "Τα έξοδα των μηνών, κάτω από την κοινή συντόμευση που αντιστοιχούν (ΔΕΗ, Αμοιβή…)") && anim == 0) SwitchMode(6);
+            ImGui::SameLine(0, 4);
+            if (seg("Αποθεματικό: μπήκαν", mode == 7, "Ό,τι μπήκε στο αποθεματικό, ανά είδος") && anim == 0) SwitchMode(7);
+            ImGui::SameLine(0, 4);
+            if (seg("Αποθεματικό: χρησιμοποιήθηκε", mode == 8, "Ό,τι βγήκε από το αποθεματικό, ανά αποδέκτη") && anim == 0) SwitchMode(8);
         }
-        ImGui::EndTabBar();
+        if (who != 2) { ImGui::SameLine(0, 18); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("από"); ImGui::SameLine(0, 8); }
+        if (mode == 0) {
+            chip("μεμονωμένες", 1, "Υπηρεσίες που χρεώθηκαν μόνες τους");
+            chip("μέσα σε πακέτα", 2, "Οι υπηρεσίες ενός πακέτου, η καθεμία στη δική της ημερομηνία");
+            chip("δόσεις συμβάσεων", 4, "Κάθε δόση σύμβασης στη δική της ημερομηνία (όχι όλη η σύμβαση μαζί), κάτω από αυτό που αφορά");
+        } else if (mode == 1) {
+            chip("πωλήσεις πακέτων", 1, "Πακέτα που χρεώθηκαν ως πακέτο");
+            chip("ως σύμβαση", 2, "Συμβάσεις για πακέτο: κάθε δόση στη δική της ημερομηνία");
+        } else if (who == 1) {
+            chip("άμεσο κόστος", 1, "Ό,τι πληρώσαμε ή χρωστάμε στον συνεργάτη με τη χρέωση (γραμμή κόστους), στη δική της ημερομηνία");
+            chip("εκκαθάριση", 2, "Ό,τι του δόθηκε με Εκκαθάριση δουλειών, στην ημερομηνία της εκκαθάρισης· και τα δύο μαζί = το σύνολο");
+        }
+        ImGui::SameLine(0, 18);
+        ImGui::SetNextItemWidth(250);
+        if (ImGui::BeginCombo("##presets", "Έτοιμες ματιές…")) {
+            struct P { const char* name; int mode, src, unit, days; bool inv; };      // days < 0: from 1 January
+            static const P ps[] = {
+                { "Όλα μαζί, ανά μήνα, φέτος", 0, 7, 2, -1, false },
+                { "Συμβάσεις: τι πέφτει κάθε μήνα (12 μήνες)", 0, 4, 2, 365, false },
+                { "Πακέτα: πωλήσεις και συμβάσεις ανά τρίμηνο (2 χρόνια)", 1, 3, 3, 730, false },
+                { "Αυτή την εβδομάδα, ανά ημέρα", 0, 7, 0, 6, false },
+                { "Τελευταίες 12 εβδομάδες, ανά εβδομάδα", 0, 7, 1, 83, false },
+                { "Τι δεν πουλάει (6 μήνες)", 0, 7, 2, 182, true } };
+            for (auto& pr : ps) if (ImGui::Selectable(pr.name) && anim == 0) {
+                SwitchMode(pr.mode); srcMask[pr.mode] = pr.src; unit = pr.unit;
+                rangeT = CurrentDateString(); rangeF = pr.days < 0 ? rangeT.substr(0, 4) + "-01-01" : DateMinusDays(pr.days); rangeInit = true;
+                if (inverse != pr.inv) { inverse = pr.inv; leverT = inverse ? 1.0f : 0.0f; }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Συνηθισμένες ερωτήσεις με ένα κλικ: ρυθμίζει τι δείχνει, από πού, το διάστημα και το βήμα χρόνου");
+        ImGui::Spacing();
     }
     {   // top right, in the row of the tab: an eye (the upper half) and a cube (the cubes); faded = off
         const ImVec2 after = ImGui::GetCursorScreenPos();
@@ -1032,8 +1280,8 @@ void DrawHistoryScreen() {
         ImGui::SetCursorScreenPos(after);
     }
     // ---- top bar: the period and the time step ----
-    {   static std::string pf, pt; static bool init = false;
-        if (!init) { pf = from; pt = to; init = true; }
+    {   std::string& pf = rangeF; std::string& pt = rangeT;
+        if (!rangeInit) { pf = from; pt = to; rangeInit = true; }
         if (DrawDateRange("hcrange", pf, pt)) {}
         from = pf.empty() ? g_app.conn->firstChargeDate() : pf; to = pt.empty() ? CurrentDateString() : pt;      // «όλες»: from the first charge to today
         if (from.empty()) from = to; }
@@ -1042,8 +1290,9 @@ void DrawHistoryScreen() {
     ImGui::Combo("##unit", &unit, kUnits, IM_ARRAYSIZE(kUnits));
     if (from > to) std::swap(from, to);
     const long long ver = g_app.conn->dataVersion();
-    if (from != loadedFrom || to != loadedTo || unit != loadedUnit || ver != loadedVer || mode != loadedMode) {
-        { PROF_BEGIN(t0) data = g_app.conn->historyCube(from, to, unit, mode); PROF_ADD(load, t0)
+    if (from != loadedFrom || to != loadedTo || unit != loadedUnit || ver != loadedVer || mode != loadedMode || srcMask[mode] * 16 + mode != loadedSrc) {
+        loadedSrc = srcMask[mode] * 16 + mode;
+        { PROF_BEGIN(t0) data = g_app.conn->historyCube(from, to, unit, DbMode(mode), srcMask[mode]); PROF_ADD(load, t0)
 #ifdef BM_UI_TEST
           g_cprof.loads++;
 #endif
@@ -1062,7 +1311,7 @@ void DrawHistoryScreen() {
     Axes a = BuildAxes();
     static std::vector<Blob> blobs;
     {   // the particles only change with the data, the selection or the view: not every frame
-        size_t sg = (size_t)ver * 1000003u + data.cells.size() + (inverse ? 7 : 0) + (size_t)mode * 13 + (size_t)unit * 17 + std::hash<std::string>()(from + to);
+        size_t sg = (size_t)ver * 1000003u + data.cells.size() + (inverse ? 7 : 0) + (size_t)mode * 13 + (size_t)unit * 17 + std::hash<std::string>()(from + to) + (size_t)loadedSrc * 7919u;
         for (auto* k : a.u) sg = sg * 31 + (size_t)k->id;      // what is really on the axes now (the lever / panels may change the sets later in the frame)
         for (auto* k : a.s) sg = sg * 37 + (size_t)k->id;
         static size_t lastSg = 0; static bool have = false;
@@ -1102,7 +1351,7 @@ void DrawHistoryScreen() {
 
     if (showUpper) {
     ImGui::BeginChild("##hcleft", ImVec2(sideL, topH), true);
-    DrawKeyPanel("Πελάτες", 0, data.users, userOn, userKey, uKeys, 7, userFind, sizeof userFind);
+    DrawKeyPanel(kAxisName[0], 0, data.users, userOn, userKey, uKeys, 7, userFind, sizeof userFind);
     ImGui::EndChild();
     ImGui::SameLine(); if (showCubes) vsplit("##splL", fracL, 1.0f, 0.08f, 0.40f, 0.18f); else vsplit("##splL", fracH, 1.0f, 0.2f, 0.8f, 0.5f); ImGui::SameLine();
     // ---- centre: the two cubes ----
@@ -1131,7 +1380,7 @@ void DrawHistoryScreen() {
     const bool busy = anim != 0 || easeT < 1.0f;
     float leverX = 0;
     {   // controls of the cubes
-        ImGui::BeginDisabled(!nearFace || busy || a.n[0] == 0 || a.n[1] == 0);
+        ImGui::BeginDisabled(busy || a.n[0] == 0 || a.n[1] == 0);
         if (ImGui::Button("Ισοπέδωση")) StartFlatten(depth, nearS, -1);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Όλες οι στρώσεις του άξονα «%s» προστίθενται σε έναν πίνακα.", kAxisName[depth]);
         ImGui::SameLine();
@@ -1151,39 +1400,11 @@ void DrawHistoryScreen() {
         } else layerHot = false;
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Επαναφορά")) { EaseTo(Iso(), 0.6f); afterEase = 0; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ο κύβος γυρίζει στην αρχική του θέση (το ίδιο κάνει και ένα διπλό κλικ πάνω του).");
-        ImGui::SameLine();
-        if (ImGui::Button("Τι δείχνει;")) ImGui::OpenPopup("##cubehelp");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Πώς διαβάζεται ο κύβος, με απλά λόγια");
-        if (ImGui::BeginPopup("##cubehelp")) {
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "Πώς διαβάζεται ο κύβος");
-            ImGui::Separator();
-            ImGui::TextUnformatted("Ο κύβος δείχνει τι χρεώσαμε, σε ποιον και πότε, όλα μαζί σε μία εικόνα:");
-            ImGui::TextColored(ImVec4(0.43f, 0.69f, 1.00f, 1), "  ■ μπλε άξονας:");      ImGui::SameLine(); ImGui::TextUnformatted("οι πελάτες");
-            ImGui::TextColored(ImVec4(1.00f, 0.69f, 0.35f, 1), "  ■ πορτοκαλί άξονας:"); ImGui::SameLine(); ImGui::TextUnformatted("οι υπηρεσίες (ή τα πακέτα)");
-            ImGui::TextColored(ImVec4(0.47f, 0.86f, 0.55f, 1), "  ■ πράσινος άξονας:");   ImGui::SameLine(); ImGui::TextUnformatted("ο χρόνος (μέρες, εβδομάδες ή μήνες)");
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Κάθε σύννεφο από κουκκίδες είναι ένας πελάτης, μία υπηρεσία, μία περίοδος. Όσο πιο πυκνό, τόσο περισσότερα. "
-                                   "Το χρώμα λέει πόσα, σε σχέση με τα άλλα: μπλε τα λίγα, πράσινο τα μέτρια, κόκκινο τα περισσότερα (η μπάρα κάτω δεξιά).");
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Σύρετε τον κύβο με το ποντίκι για να τον γυρίσετε. Όταν μία πλευρά του σας κοιτάει ίσια, η «Ισοπέδωση» "
-                                   "προσθέτει όλο το βάθος σε έναν πίνακα και η «Προβολή» δείχνει μόνο μία στρώση. Οι πίνακες κάτω λένε τα ίδια με αριθμούς· "
-                                   "κλικ σε ένα κελί δείχνει τις χρεώσεις του.");
-            ImGui::Spacing();
-            ImGui::TextUnformatted("«Αντίστροφη όψη»: φωτίζει ό,τι ΔΕΝ πουλήθηκε (πελάτες και υπηρεσίες χωρίς χρέωση στο διάστημα).");
-            ImGui::PopTextWrapPos();
-            ImGui::Spacing();
-            if (ImGui::Button("Κλείσιμο##cubehelp")) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
-        ImGui::SameLine();
         const int fp = FocusPos(a);
         if (fp >= 0) {
             const std::string nm = AxisLabel(a, focusAx, fp);
             ImGui::BeginDisabled(busy);
-            if (ImGui::Button(focusAx == 0 ? "Ο πελάτης στον χρόνο" : (std::string(kModeOne[mode]) + " στον χρόνο").c_str())) GoToFocusAcrossTime();
+            if (ImGui::Button(focusAx == 0 ? (mode < 3 ? "Ο πελάτης στον χρόνο" : mode < 6 ? "Ο συνεργάτης στον χρόνο" : "Η πολυκατοικία στον χρόνο") : (std::string(kModeOne[mode]) + " στον χρόνο").c_str())) GoToFocusAcrossTime();
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s: %s ανά βήμα χρόνου", nm.c_str(), focusAx == 0 ? "ό,τι αγόρασε" : "οι πελάτες");
             ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.55f, 1), "%s", nm.c_str());
@@ -1193,25 +1414,9 @@ void DrawHistoryScreen() {
             ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "Γραμμές: %s · Στήλες: %s · Βάθος: %s", kAxisName[ra], kAxisName[ca], kAxisName[depth]);
         } else ImGui::TextDisabled("Σύρετε για να γυρίσετε · διπλό κλικ: αρχική θέση");
     }
-    {   // under the depth slider: the lever for the reversed view
-        ImGui::SetCursorScreenPos(ImVec2(leverX, ImGui::GetCursorScreenPos().y));
-        const bool was = inverse;
-        Lever("##inverse", &inverse, &leverT, "Κανονική όψη: ό,τι πουλάει φωτίζει", "Αντίστροφη όψη: ό,τι ΔΕΝ πουλάει φωτίζει",
-              "Αντίστροφη όψη: φωτίζει ό,τι δεν πουλάει.\nΚόκκινο = τίποτα σε αυτό το διάστημα, μπλε = ό,τι πουλάει περισσότερο.\nΙσχύει και για τους πίνακες κάτω (τα μηδενικά κελιά και σύνολα γίνονται κόκκινα).");
-        ImGui::SameLine(0, 30);
-        static float qtyT = 0.0f;
-        Lever("##cubeqty", &cubeQty, &qtyT, "Ο κύβος δείχνει χρήματα (€)", "Ο κύβος δείχνει ποσότητα",
-              "Τι δείχνει ο κύβος: τα χρήματα ή την ποσότητα (πόσες φορές). Οι πίνακες κάτω δείχνουν και τα δύο.");
-        if (inverse != was) {
-            ModeState& ms = modeState[mode];
-            if (inverse) {          // every catalog entry joins the cube, so what never sells is there to see (back as it was when switched off)
-                ms.svcBeforeInverse = svcOn; ms.hadBefore = true;
-                if (data.services.size() <= 60) for (auto& k : data.services) svcOn.insert(k.id);
-                else for (size_t i = data.services.size(); i > 0 && data.services.size() - i < 60; i--) svcOn.insert(data.services[i - 1].id);
-            } else if (ms.hadBefore) { svcOn = ms.svcBeforeInverse; ms.hadBefore = false; if (focusAx == 1 && !svcOn.count(focusId)) focusAx = focusId = -1; }
-        }
-    }
-    const ImVec2 cmn = ImGui::GetCursorScreenPos(), csz = ImGui::GetContentRegionAvail();
+    (void)leverX; (void)leverT;       // the levers (reversed view, money/quantity) are gone: normal view, money
+    const float timeH = 48.0f;      // the time strip under the cube
+    const ImVec2 cmn = ImGui::GetCursorScreenPos(), csz = ImVec2(ImGui::GetContentRegionAvail().x, std::max(60.0f, ImGui::GetContentRegionAvail().y - timeH));
     ImGui::InvisibleButton("##cubes", ImVec2(std::max(1.0f, csz.x), std::max(1.0f, csz.y)));
     static float spinX = 0, spinY = 0;           // turning speed (radians per second): the drag's momentum, fading out after release
     static bool coasting = false;
@@ -1222,7 +1427,7 @@ void DrawHistoryScreen() {
     }
     if (ImGui::IsItemDeactivated() && anim == 0 && afterEase == 0) {
         float al; DepthAx(R, &al);
-        if (al > 0.88f) { EaseTo(SnapNearest(R), 0.45f); spinX = spinY = 0; }     // close to a face: settle onto it
+        if (std::fabs(spinX) + std::fabs(spinY) <= 0.15f) { EaseTo(SnapDiagonal(R), 0.5f); spinX = spinY = 0; }   // let go: settle on the nearest diagonal
         else coasting = std::fabs(spinX) + std::fabs(spinY) > 0.15f;             // else drift on a little, slowing down
     }
     if (coasting && !ImGui::IsItemActive()) {
@@ -1230,7 +1435,7 @@ void DrawHistoryScreen() {
         else {
             R = Mul(RotX(spinX * dt), Mul(RotY(spinY * dt), R)); Ortho(R);
             spinX = Approach(spinX, 0.0f, 3.2f, dt); spinY = Approach(spinY, 0.0f, 3.2f, dt);
-            if (std::fabs(spinX) + std::fabs(spinY) < 0.05f) { coasting = false; spinX = spinY = 0; float al; DepthAx(R, &al); if (al > 0.88f) EaseTo(SnapNearest(R), 0.45f); }
+            if (std::fabs(spinX) + std::fabs(spinY) < 0.05f) { coasting = false; spinX = spinY = 0; EaseTo(SnapDiagonal(R), 0.5f); }
         }
     }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) && anim == 0) { coasting = false; spinX = spinY = 0; EaseTo(Iso(), 0.75f); }
@@ -1255,6 +1460,12 @@ void DrawHistoryScreen() {
         if (anim == 2) resetScroll = true;
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    {   // a calm stage behind the cube: a soft vertical gradient, a faint floor glow
+        const ImVec2 e(cmn.x + csz.x, cmn.y + csz.y);
+        dl->AddRectFilledMultiColor(cmn, e, IM_COL32(26, 32, 46, 255), IM_COL32(26, 32, 46, 255), IM_COL32(14, 17, 24, 255), IM_COL32(14, 17, 24, 255));
+        dl->AddCircleFilled(ImVec2(cmn.x + csz.x * 0.5f, cmn.y + csz.y * 0.62f), std::min(csz.x, csz.y) * 0.42f, IM_COL32(70, 120, 200, 14), 64);
+        dl->AddRect(cmn, e, IM_COL32(255, 255, 255, 16), 8.0f);
+    }
     const float gap = 8.0f, halfW = (csz.x - gap) * 0.5f;
     const ImVec2 m0 = cmn, m1 = ImVec2(cmn.x + halfW, cmn.y + csz.y), q0 = ImVec2(cmn.x + halfW + gap, cmn.y), q1 = ImVec2(cmn.x + csz.x, cmn.y + csz.y);
     if (a.n[0] == 0 || a.n[1] == 0) {
@@ -1275,6 +1486,42 @@ void DrawHistoryScreen() {
         const float lw = 120, hw = ImGui::CalcTextSize(hi).x, lx = cmn.x + csz.x - hw - lw - 12, ly = cmn.y + 10;
         for (int i = 0; i < 40; i++) dl->AddRectFilled(ImVec2(lx + i * lw / 40, ly), ImVec2(lx + (i + 1) * lw / 40, ly + 8), DataConn::Heat(i / 39.0));
         dl->AddText(ImVec2(lx - ImGui::CalcTextSize(lo).x - 6, ly - 4), IM_COL32(170, 182, 205, 255), lo); dl->AddText(ImVec2(lx + lw + 6, ly - 4), inverse ? IM_COL32(255, 160, 140, 255) : IM_COL32(170, 182, 205, 255), hi);
+    }
+    {   // the time strip: one block per time step, coloured by its money (what is on the axes now). Hover: the step; click: that step
+        // alone in the table below (clients × services), the cube's depth slider goes there too; click again: all the time steps
+        const int nt = a.n[2]; const ImVec2 p0(cmn.x, cmn.y + csz.y + 6); const float W = csz.x, H = timeH - 26;
+        ImGui::SetCursorScreenPos(p0);
+        ImGui::InvisibleButton("##timestrip", ImVec2(std::max(1.0f, W), H));
+        ImDrawList* tdl = ImGui::GetWindowDrawList();
+        tdl->AddRectFilled(p0, ImVec2(p0.x + W, p0.y + H), IM_COL32(18, 22, 30, 255), 5.0f);
+        static std::vector<double> tm; static size_t tmSig = 0;
+        size_t sig = (size_t)ver * 31 + data.cells.size() + (size_t)loadedSrc * 7 + (size_t)nt * 131; for (auto* k : a.u) sig = sig * 31 + (size_t)k->id; for (auto* k : a.s) sig = sig * 37 + (size_t)k->id;
+        if (sig != tmSig || (int)tm.size() != nt) { tmSig = sig; tm.assign((size_t)std::max(0, nt), 0.0);
+            for (auto& c : data.cells) { int idx[3]; if (CellIdx(a, c, idx) && idx[2] >= 0 && idx[2] < nt) tm[(size_t)idx[2]] += c.money; } }
+        if (nt > 0 && W > 4) {
+            double mxT = 0; for (double v : tm) mxT = std::max(mxT, std::fabs(v));
+            const float sw = W / nt; int hov = -1;
+            if (ImGui::IsItemHovered()) hov = std::clamp((int)((ImGui::GetIO().MousePos.x - p0.x) / sw), 0, nt - 1);
+            for (int i = 0; i < nt; i++) {
+                const double sh = mxT > 0 ? std::fabs(tm[(size_t)i]) / mxT : 0;
+                const bool picked = tableDepth == 2 && tableSlice == i;
+                const float top = p0.y + H - 3 - (H - 6) * (float)std::max(0.12, sh);
+                dl->AddRectFilled(ImVec2(p0.x + i * sw + (sw > 4 ? 1 : 0), top), ImVec2(p0.x + (i + 1) * sw - (sw > 4 ? 1 : 0), p0.y + H - 3),
+                                  sh > 0 ? DataConn::Heat(std::sqrt(sh)) : IM_COL32(52, 58, 72, 255), sw > 6 ? 2.0f : 0.0f);
+                if (picked) tdl->AddRect(ImVec2(p0.x + i * sw, p0.y + 1), ImVec2(p0.x + (i + 1) * sw, p0.y + H - 1), IM_COL32(255, 225, 150, 255), 2.0f, 0, 2.0f);
+            }
+            if (hov >= 0) {
+                tdl->AddRect(ImVec2(p0.x + hov * sw, p0.y), ImVec2(p0.x + (hov + 1) * sw, p0.y + H), IM_COL32(255, 255, 255, 210), 2.0f, 0, 1.5f);
+                ImGui::SetTooltip("%s\n%s\nκλικ: μόνο αυτό το βήμα στον πίνακα", AxisLabel(a, 2, hov).c_str(), Eur(tm[(size_t)hov]).c_str());
+                if (ImGui::IsItemClicked() && anim == 0) {
+                    if (tableDepth == 2 && tableSlice == hov) tableSlice = -1;
+                    else { tableDepth = 2; tableRowAx = 0; tableColAx = 1; tableSlice = hov; layer = hov; }
+                }
+            }
+            tdl->AddText(ImVec2(p0.x + 6, p0.y + H + 1), IM_COL32(130, 142, 166, 255), (AxisLabel(a, 2, 0)).c_str());
+            const std::string last = AxisLabel(a, 2, nt - 1); const float lw = ImGui::CalcTextSize(last.c_str()).x;
+            tdl->AddText(ImVec2(p0.x + W - lw - 6, p0.y + H + 1), IM_COL32(130, 142, 166, 255), last.c_str());
+        }
     }
     ImGui::EndChild();
     ImGui::SameLine(); vsplit("##splR", fracR, -1.0f, 0.08f, 0.40f, 0.18f); ImGui::SameLine();
@@ -1300,42 +1547,23 @@ void DrawHistoryScreen() {
     ImGui::BeginChild("##hclow", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     lowerMax = ImVec2(lowerMin.x + ImGui::GetWindowWidth(), lowerMin.y + ImGui::GetWindowHeight());
     {   char f0[96], f1[96], f2[96];
-        std::snprintf(f0, sizeof f0, "Πελάτες × %s (βάθος: χρόνος)", kAxisName[1]); std::snprintf(f1, sizeof f1, "Πελάτες × Χρόνος (βάθος: %s)", kAxisName[1]);
-        std::snprintf(f2, sizeof f2, "%s × Χρόνος (βάθος: πελάτες)", kAxisName[1]);
+        std::snprintf(f0, sizeof f0, "%s × %s (βάθος: χρόνος)", kAxisName[0], kAxisName[1]); std::snprintf(f1, sizeof f1, "%s × Χρόνος (βάθος: %s)", kAxisName[0], kAxisName[1]);
+        std::snprintf(f2, sizeof f2, "%s × Χρόνος (βάθος: %s)", kAxisName[1], kAxisName[0]);
         const char* faces[] = { f0, f1, f2 };
         const int shownDepth = afterEase == 2 ? pendingDepth : tableDepth;
         int fsel = shownDepth == 2 ? 0 : shownDepth == 1 ? 1 : 2;
-        ImGui::AlignTextToFramePadding(); CellText("Πλευρά:"); ImGui::SameLine(); ImGui::SetNextItemWidth(310);
-        if (ImGui::Combo("##face", &fsel, faces, 3)) {
-            const int nd = fsel == 0 ? 2 : fsel == 1 ? 1 : 0;
-            if (showUpper && showCubes && anim == 0 && easeT >= 1.0f && a.n[0] > 0 && a.n[1] > 0) {      // like the Ισοπέδωση button: the cube turns that face to you, the slices collapse, the cells fly into the tables
-                int ra, ca; DefaultFace(nd, ra, ca);
-                M3 tr{}; tr.m[0][kDim[ca]] = 1.0f; tr.m[1][kDim[ra]] = 1.0f; Ortho(tr);
-                pendingDepth = nd; tableSlice = -1; EaseTo(tr, 0.7f); afterEase = 2;
-            } else { tableDepth = nd; DefaultFace(tableDepth, tableRowAx, tableColAx); tableSlice = -1; }
-        }
-        ImGui::SameLine();
-        {   // two states: the full table, or only the sums
-            const ImVec4 on(0.26f, 0.48f, 0.78f, 1), off = ImGui::GetStyleColorVec4(ImGuiCol_Button);
-            for (int k = 0; k < 2; k++) {
-                const bool act = (k == 1) == totalsOnly;
-                ImGui::PushStyleColor(ImGuiCol_Button, act ? on : off);
-                if (ImGui::Button(k == 0 ? "ΑΝΑΛΥΤΙΚΗ ΠΡΟΒΟΛΗ" : "ΣΥΝΟΛΑ")) totalsOnly = k == 1;
-                ImGui::PopStyleColor();
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip(k == 0 ? "Ο πίνακας όπως είναι: κάθε γραμμή με κάθε στήλη" : "Μόνο τα σύνολα: κάθε γραμμή με το σύνολό της, κάθε στήλη με το σύνολό της");
-                ImGui::SameLine(0, k == 0 ? 0.0f : -1.0f);
-            }
-        }
+        (void)faces;
         if (tableSlice >= a.n[tableDepth]) tableSlice = -1;
         if (tableSlice >= 0) {
             ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.55f, 1), "Μόνο %s: %s", kAxisName[tableDepth], AxisLabel(a, tableDepth, tableSlice).c_str());
             ImGui::SameLine(); if (ImGui::SmallButton("Όλο το βάθος")) tableSlice = -1;
-        } else ImGui::TextDisabled("Κάθε κελί = άθροισμα όλου του άξονα «%s» (%s – %s). Δεξιά και κάτω: τα σύνολα.", kAxisName[tableDepth], DateGr(from).c_str(), DateGr(to).c_str());
+        } else ImGui::TextDisabled("%s × %s · κάθε κελί: όλος ο άξονας «%s» μαζί (%s – %s) · αλλάζει από τον κύβο: γυρίστε τον, «Ισοπέδωση» ή «Προβολή»",
+                                   kAxisName[tableRowAx], kAxisName[tableColAx], kAxisName[tableDepth], DateGr(from).c_str(), DateGr(to).c_str());
         if (inverse) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "· Αντίστροφη όψη: κόκκινο = δεν πούλησε"); }
     }
     if (a.n[0] && a.n[1]) {
         static Face fcache; static size_t fsig = 0; static bool fhave = false;
-        {   size_t sg = (size_t)ver * 1000003u + data.cells.size() + (inverse ? 7 : 0) + (size_t)mode * 13 + (size_t)unit * 17 + std::hash<std::string>()(from + to);
+        {   size_t sg = (size_t)ver * 1000003u + data.cells.size() + (inverse ? 7 : 0) + (size_t)mode * 13 + (size_t)unit * 17 + std::hash<std::string>()(from + to) + (size_t)loadedSrc * 7919u;
             for (int part : { tableDepth, tableRowAx, tableColAx, tableSlice + 2 }) sg = sg * 1099511628211ull + (size_t)(part + 1);      // every part of WHICH face counts, one after the other
             for (auto* k : a.u) sg = sg * 31 + (size_t)k->id;      // what is really on the axes now (the lever / panels may change the sets later in the frame)
             for (auto* k : a.s) sg = sg * 37 + (size_t)k->id;
@@ -1379,83 +1607,14 @@ void DrawHistoryScreen() {
         const float tAlpha = tAlphaSm;
         const float flash = anim == 3 ? 1.0f - Ease(animT) : 0.0f;
         const ImVec2 t0 = ImGui::GetCursorScreenPos();
-        DrawSheetBar();
-        // one table: every cell "€ | quantity"; its title, «Μεγέθυνση», and an Excel for each (money, quantity)
+        // one table, like every other list (its own enlarge-to-sheet button in «⋯»); the green Excel: the whole face, every column, money and quantity
         const float usable = av.x;
-        const float sh = av.y - ImGui::GetFrameHeightWithSpacing() - ImGui::GetTextLineHeightWithSpacing();
-        char qt[96]; std::snprintf(qt, sizeof qt, "Χρήματα (€)  |  Ποσότητα (%s)", kQtyWord[mode]);
+        const float sh = av.y - ImGui::GetFrameHeightWithSpacing();
         const float xbw = ImGui::CalcTextSize("Excel").x + ImGui::GetFrameHeight() * 0.82f + 14;
-        {   const ImVec2 gp = ImGui::GetCursorScreenPos(); CellText(qt);
-            const float ebw = ImGui::CalcTextSize("Μεγέθυνση").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-            const float x = gp.x + usable - xbw;
-            ImGui::SetCursorScreenPos(ImVec2(x, gp.y - 1));
-            if (ExcelButton("##cubex", "Εξαγωγή του πίνακα σε Excel: χρήματα και ποσότητα (ένα φύλλο το καθένα), με τη στήλη και τη γραμμή των συνόλων")) faceExport = 3;
-            ImGui::SetCursorScreenPos(ImVec2(x - ebw - 10, gp.y - 2));
-            if (ImGui::Button("Μεγέθυνση##bigboth")) sheetSt.winM = true;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ο πίνακας μόνος του σε δικό του μεγάλο παράθυρο, χωρίς σελίδες: κύλιση δεξιά-αριστερά και πάνω-κάτω, με Excel");
-            ImGui::SetCursorScreenPos(ImVec2(gp.x, gp.y + ImGui::GetTextLineHeightWithSpacing())); }
-        if (!totalsOnly) DrawFaceSheet(f, a, true, flash, ImVec2(usable, sh), resetScroll, true);
-        else {   // ΣΥΝΟΛΑ: the rows with their sums, the columns with their sums, side by side (and the grand total)
-            const float gap = 12.0f, half = (usable - gap) * 0.5f;
-            static bool withZeros = false;          // rows with nothing in them (shown anyway in the reversed view: there they are the point)
-            const bool zeros = withZeros || inverse;
-            auto sums = [&](const char* id, int ax, int n, const std::vector<double>& m, const std::vector<int>& q, float x) {
-                ImGui::SetCursorPosX(x);
-                ImGui::BeginChild(id, ImVec2(half, sh - (inverse ? 0.0f : ImGui::GetFrameHeightWithSpacing())), ImGuiChildFlags_None);
-                if (ImGui::BeginTable("##t", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0, 0))) {
-                    ImGui::TableSetupScrollFreeze(0, 2);            // the header and the total stay on top while the list scrolls
-                    ImGui::TableSetupColumn(kAxisName[ax], ImGuiTableColumnFlags_WidthStretch, 2.0f);
-                    ImGui::TableSetupColumn("Χρήματα (€)", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                    ImGui::TableSetupColumn(kQtyWord[mode], ImGuiTableColumnFlags_WidthStretch, 0.7f);
-                    ImGui::TableHeadersRow();
-                    const ImVec4 gold(0.95f, 0.80f, 0.35f, 1);
-                    int nz = 0; for (int i = 0; i < n; i++) if (q[i] != 0 || ToCents(m[i]) != 0) nz++;
-                    ImGui::TableNextRow(); ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(60, 70, 95, 255));
-                    ImGui::TableNextColumn(); ImGui::TextColored(gold, "Σύνολο (%d %s)", zeros ? n : nz, zeros ? "όλα" : "με κίνηση");
-                    ImGui::TableNextColumn(); ImGui::TextColored(gold, "%s", Eur(f.allM).c_str());
-                    ImGui::TableNextColumn(); ImGui::TextColored(gold, "%lld", (long long)f.allQ);
-                    for (int i = 0; i < n; i++) {
-                        if (!zeros && q[i] == 0 && ToCents(m[i]) == 0) continue;
-                        ImGui::TableNextRow();
-                        ImGui::TableNextColumn(); CellText(AxisLabel(a, ax, i).c_str());
-                        ImGui::TableNextColumn(); if (ToCents(m[i]) != 0) ImGui::TextColored(inverse ? ImVec4(1.0f, 0.55f, 0.45f, 1) : kColIn, "%s", Eur(m[i]).c_str()); else ImGui::TextDisabled("—");
-                        ImGui::TableNextColumn(); if (q[i] != 0) ImGui::Text("%d", q[i]); else ImGui::TextDisabled("—");
-                    }
-                    ImGui::EndTable();
-                }
-                ImGui::EndChild(); };
-            if (!inverse) { ImGui::Checkbox("και όσα δεν έχουν κίνηση", &withZeros); }
-            const float x0 = ImGui::GetCursorPosX(); const float y0 = ImGui::GetCursorPosY();
-            sums("##sumrows", f.rowAx, f.R, f.rsm, f.rsq, x0);
-            ImGui::SetCursorPosY(y0);
-            sums("##sumcols", f.colAx, f.C, f.csm, f.csq, x0 + half + gap);
-        }
+        (void)xbw;
+        (void)flash; (void)resetScroll;
+        DrawFaceList(f, a, ImVec2(usable, sh));
         DrawHitPopup(false);
-        for (int which = 1; which <= 2; which++) {      // an enlarged table: just that one, in a window of its own (no pages: it scrolls), still exportable
-            bool& wopen = which == 1 ? sheetSt.winM : sheetSt.winQ;
-            if (!wopen) continue;
-            TableGeo keepGeo[2] = { tgeo[0], tgeo[1] };      // the flying cells keep aiming at the small tables
-            ImGuiViewport* vp = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 30 + 24.0f * (which - 1), vp->WorkPos.y + 30 + 24.0f * (which - 1)), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.8f, vp->WorkSize.y - 80), ImGuiCond_FirstUseEver);
-            const std::string wt = std::string(which == 1 ? "Χρήματα (€) | Ποσότητα: " : "Ποσότητα: ") + kAxisName[f.rowAx] + " × " + kAxisName[f.colAx] + (which == 1 ? "###cubewinM" : "###cubewinQ");
-            bool open = true;
-            if (ImGui::Begin(wt.c_str(), &open)) {
-                g_cubeWin = true;
-                ImGui::AlignTextToFramePadding(); ImGui::SetNextItemWidth(300);
-                ImGui::InputTextWithHint(which == 1 ? "##cubewinfindM" : "##cubewinfindQ", "Αναζήτηση γραμμής ή στήλης…", sheetSt.find, sizeof sheetSt.find);
-                const ImVec2 wav0 = ImGui::GetContentRegionAvail();
-                ImGui::SameLine(wav0.x + ImGui::GetCursorPosX() - xbw - 4);
-                if (ExcelButton(which == 1 ? "##bigxM" : "##bigxQ", "Εξαγωγή αυτού του πίνακα σε Excel, με τη στήλη και τη γραμμή των συνόλων")) faceExport = which == 1 ? 3 : 2;
-                const ImVec2 wav = ImGui::GetContentRegionAvail();
-                DrawFaceSheet(f, a, which == 1, 0.0f, ImVec2(wav.x, wav.y), false, which == 1);
-                DrawHitPopup(true);
-                g_cubeWin = false;
-            }
-            ImGui::End();
-            if (!open) wopen = false;
-            tgeo[0] = keepGeo[0]; tgeo[1] = keepGeo[1];
-        }
         if (tAlpha < 1.0f) ImGui::GetForegroundDrawList()->AddRectFilled(t0, lowerMax, WithAlpha(ImGui::GetColorU32(ImGuiCol_WindowBg), 0.92f * (1.0f - tAlpha)));
         if (preparing || anim == 3) {      // loading, on top of the faded tables
             ImDrawList* ldl = ImGui::GetForegroundDrawList(); const ImVec2 c((t0.x + lowerMax.x) * 0.5f, (t0.y + lowerMax.y) * 0.5f - 10.0f); const float tm = (float)ImGui::GetTime();

@@ -48,9 +48,9 @@ void DrawOfferDialog() {
     g_offerWasOpen = g_showOffer;
     if (!g_showOffer) return;
     ImGui::SetNextWindowSize(ImVec2(620, 0), ImGuiCond_Appearing);
-    if (!BeginGuardedModal(title, g_showOffer, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (!BeginGuardedModal(title, g_showOffer, ImGuiWindowFlags_None)) return;
     ImGui::TextColored(kColLink, "%s", g_of.id > 0 ? "Επεξεργασία προσφοράς" : "Νέα προσφορά");
-    ImGui::SetNextItemWidth(420); ImGui::InputTextWithHint("Όνομα", "π.χ. Φθινοπωρινή έκπτωση απεντόμωσης", of_name.data, sizeof(of_name.data));
+    ImGui::SetNextItemWidth(420); UiInputTextWithHint("Όνομα", "π.χ. Φθινοπωρινή έκπτωση απεντόμωσης", of_name.data, sizeof(of_name.data));
     ImGui::AlignTextToFramePadding(); CellText("Έκπτωση:"); ImGui::SameLine();
     ImGui::RadioButton("Ποσοστό %", &of_kind, 0); ImGui::SameLine(); ImGui::RadioButton("Ποσό €", &of_kind, 1); ImGui::SameLine();
     ImGui::SetNextItemWidth(120);
@@ -68,7 +68,7 @@ void DrawOfferDialog() {
     ImGui::SameLine(); CellText("έως:"); ImGui::SameLine(); DatePicker("ofto", of_to, ImVec2(0, 1));
     if (!of_from.empty() && !of_to.empty() && of_to >= of_from)
         ImGui::TextDisabled("Διάρκεια %d ημέρες · λήγει αυτόματα στις %s", DaysBetween(of_from, of_to) + 1, DateGr(of_to).c_str());
-    ImGui::SetNextItemWidth(420); ImGui::InputTextWithHint("Σημείωση", "προαιρετικά", of_note.data, sizeof(of_note.data));
+    ImGui::SetNextItemWidth(420); UiInputTextWithHint("Σημείωση", "προαιρετικά", of_note.data, sizeof(of_note.data));
     std::string problem;
     if (of_name.str().find_first_not_of(" ") == std::string::npos) problem = "Δώστε όνομα.";
     else if (of_value <= 0) problem = "Δώστε την έκπτωση.";
@@ -78,7 +78,7 @@ void DrawOfferDialog() {
     if (!problem.empty()) ImGui::TextColored(kInvalidMoneyCol, "%s", problem.c_str());
     ImGui::Spacing();
     ImGui::BeginDisabled(!problem.empty());
-    if (ImGui::Button("Αποθήκευση...", ImVec2(160, 0))) {
+    if (FormButton("Αποθήκευση...", ImVec2(160, 0))) {
         Offer o = g_of;
         o.name = of_name.str(); o.note = of_note.str(); o.kind = of_kind == 0 ? "percent" : "fixed"; o.value = of_value;
         o.user_id = of_who == 1 ? of_user : -1;
@@ -95,7 +95,7 @@ void DrawOfferDialog() {
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Κλείσιμο", ImVec2(120, 0))) { g_showOffer = false; ImGui::CloseCurrentPopup(); }
+    if (FormCancel("Κλείσιμο", ImVec2(120, 0))) { g_showOffer = false; ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
 }
 
@@ -171,10 +171,10 @@ static void DrawOffersListTab() {
             ImGui::SameLine();
             if (ImGui::SmallButton("Ακύρωση")) { cancelId = o.id; cancelWhy.set(""); ImGui::OpenPopup("Ακύρωση προσφοράς"); }
             ImGui::EndDisabled();
-            if (ImGui::BeginPopupModal("Ακύρωση προσφοράς", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (BeginModalFit("Ακύρωση προσφοράς", nullptr, ImGuiWindowFlags_None)) {
                 ImGui::Text("Ακύρωση: %s", o.name.c_str());
                 ImGui::TextDisabled("Ό,τι χρεώθηκε ήδη με την έκπτωση μένει όπως είναι. Η προσφορά δεν θα προτείνεται πλέον.");
-                ImGui::SetNextItemWidth(380); ImGui::InputTextWithHint("##why", "Αιτία (υποχρεωτικό)", cancelWhy.data, sizeof(cancelWhy.data));
+                ImGui::SetNextItemWidth(380); UiInputTextWithHint("##why", "Αιτία (υποχρεωτικό)", cancelWhy.data, sizeof(cancelWhy.data));
                 bool ok = cancelWhy.str().find_first_not_of(" ") != std::string::npos;
                 ImGui::BeginDisabled(!ok);
                 if (ImGui::Button("Ακύρωση προσφοράς", ImVec2(180, 0))) { g_app.conn->cancelOffer(cancelId, cancelWhy.str()); ImGui::CloseCurrentPopup(); }
@@ -224,13 +224,14 @@ void DrawQuality(const char* id, QualityView& v, int onlyUser, float height) {
     ImGui::PushID(id);
     if (onlyUser == 0) {
         ImGui::SetNextItemWidth(260);
-        if (ImGui::InputTextWithHint("##qq", "Αναζήτηση πελάτη...", v.q, sizeof(v.q))) g.pager.Reset();
+        if (UiInputTextWithHint("##qq", "Αναζήτηση πελάτη...", v.q, sizeof(v.q))) g.pager.Reset();
         ImGui::SameLine();
     }
     // by default only the three scores of the clients; everything else on request
     ImGui::Checkbox("Περισσότερες στήλες", &v.more);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Κέρδος σε €, μέρες πληρωμής, οφειλές, και τα ίδια για τα κοινόχρηστα");
-    if (v.more) {
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(onlyUser > 0 ? "Κέρδος σε €, μέρες πληρωμής, οφειλές" : "Κέρδος σε €, μέρες πληρωμής, οφειλές, και τα ίδια για τα κοινόχρηστα");
+    if (onlyUser > 0) { v.blkS = true; v.blkJ = false; }      // a client's card: only his own services; the building's money is on its management tab
+    else if (v.more) {
         ImGui::SameLine(); ImGui::AlignTextToFramePadding(); CellText("  Ομάδες:"); ImGui::SameLine();
         ImGui::Checkbox("Μεμονωμένες υπηρεσίες", &v.blkS); ImGui::SameLine();
         ImGui::Checkbox("Κοινόχρηστα", &v.blkJ);
@@ -424,13 +425,19 @@ void DrawClientRanking() {
 
 // The «Διαθέσιμες προσφορές» box used by the charge dialogs. Returns true while an offer is applied (offerId set).
 // listTotal = the price before any discount. onApply(discount) is called when the person clicks «Εφαρμογή».
+static int g_presetOffer = -1;
+void PresetOfferClaim(int offerId) { g_presetOffer = offerId; }
 bool DrawOfferClaim(const char* id, int userId, int serviceId, int packageId, const std::string& date, double listTotal,
                            int& offerId, const std::function<void(double)>& onApply, const std::function<void()>& onRemove) {
     if (userId <= 0 || (serviceId <= 0 && packageId <= 0) || ToCents(listTotal) <= 0) { offerId = -1; return false; }
     static Cached<std::vector<Offer>> cache;
     std::string key = std::string(id) + "|" + std::to_string(userId) + "|" + std::to_string(serviceId) + "|" + std::to_string(packageId) + "|" + date;
     const auto& offers = cache.get(key, [&] { return g_app.conn->findOffers(userId, serviceId, packageId, date); });
-    if (offers.empty()) { offerId = -1; return false; }
+    if (offers.empty()) { offerId = -1; g_presetOffer = -1; return false; }
+    if (g_presetOffer > 0) {          // chosen before the form opened: applied now, once
+        for (auto& o : offers) if (o.id == g_presetOffer && offerId != o.id) { offerId = o.id; onApply(OfferDiscount(o, listTotal)); }
+        g_presetOffer = -1;
+    }
     ImGui::PushID(id);
     ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.25f, 0.20f, 0.08f, 0.45f));

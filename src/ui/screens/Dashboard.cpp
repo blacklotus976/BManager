@@ -162,7 +162,7 @@ void DrawDashboardScreen() {
         g_showNotifPopup = false;
         notifOpen = true;
     }
-    if (BeginGuardedModal("Επερχόμενες Πληρωμές", notifOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginGuardedModal("Επερχόμενες Πληρωμές", notifOpen, ImGuiWindowFlags_None)) {
         // Future payments live ONLY here (they're excluded from the main dashboard
         // timeline entirely, per the client). This is also where Resolve is reachable
         // for them now that they no longer appear as rows on the main screen.
@@ -184,7 +184,7 @@ void DrawDashboardScreen() {
         }
         if (future.empty()) ImGui::TextDisabled("Καμία επερχόμενη πληρωμή.");
         ImGui::Spacing();
-        if (ImGui::Button("Κλείσιμο")) { notifOpen = false; ImGui::CloseCurrentPopup(); }
+        if (FormCancel("Κλείσιμο")) { notifOpen = false; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
     ImGui::Separator();

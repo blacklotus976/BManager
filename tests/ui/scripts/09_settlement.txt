@@ -27,7 +27,9 @@ click Επιβεβαίωση
 wait 3
 
 log ---- job 1: 100 €, paid in full, «χωρίς κόστος τώρα» with a shared cost of 10 €
-click Συντόμευση Χρέωσης | win=##nav
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
 wait 3
 field ##qcwhoq = Οικονόμου
 wait 3
@@ -54,7 +56,9 @@ check SELECT reason || '/' || amount || '/' || stage FROM settle_costs => Προ
 check SELECT COUNT(*) FROM charges WHERE direction = 'out' => 0
 
 log ---- job 2: 100 €, 30 paid, same way, no costs (the client and the service are still chosen)
-click Συντόμευση Χρέωσης | win=##nav
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
 wait 3
 click Υπηρεσία | win=pagecontent
 field ##qcwhatq = Απολύμανση
@@ -76,6 +80,16 @@ click Συνεργάτες | win=##nav
 wait 3
 click ~Απολυμάνσεις Νίκος | win=pagecontent
 wait 5
+shot partner_overview
+click Χρέη | win=Καρτέλα συνεργάτη
+wait 3
+shot partner_debts
+click Κινήσεις | win=Καρτέλα συνεργάτη
+wait 3
+shot partner_jobs
+click Στατιστικά | win=Καρτέλα συνεργάτη
+wait 3
+shot partner_stats
 click Εκκαθάριση δουλειών
 wait 5
 shot settle_tab
@@ -91,6 +105,7 @@ field ##pctcell | n=2 = 55
 wait 3
 check SELECT partner_pct || '/' || vat_rate FROM settle_terms ORDER BY charge_id DESC LIMIT 1 => 55.0/13.0
 click + κράτηση
+click + Κράτηση | win=Κρατήσεις δουλειάς
 field ##cr | win=Κρατήσεις δουλειάς = Αμοιβή υπαλλήλου
 field ##ca | win=Κρατήσεις δουλειάς = 7
 shot deductions_window

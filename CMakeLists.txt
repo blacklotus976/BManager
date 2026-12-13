@@ -70,6 +70,9 @@ set(SOURCES
     src/ui/App.cpp
     src/ui/AppCore.cpp
     src/ui/ListView.cpp
+    src/ui/ListSheet.cpp
+    src/ui/Validate.cpp
+    src/ui/TextMarks.cpp
     src/ui/Nav.cpp
     src/ui/Pickers.cpp
     src/ui/screens/Buildings.cpp

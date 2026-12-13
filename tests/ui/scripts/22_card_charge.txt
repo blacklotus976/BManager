@@ -1,0 +1,45 @@
+# «Χρέωση» from a card opens the charge page (Χρέωση) with that part filled in, changeable; the card closes. After chain W.
+wait 10
+log ---- C1. client card: the client is filled in, then a service and the charge form
+click Πελάτες | win=##nav
+wait 8
+click 5 | win=userstable | at=0.02
+wait 10
+click + Χρέωση υπηρεσίας / πακέτου | win=Καρτέλα πελάτη
+wait 5
+expectno Χρέωση υπηρεσίας | win=Καρτέλα πελάτη
+shot C1_from_client_card
+click Υπηρεσία
+wait 3
+field ##qcwhatq = Καθαρισμός
+wait 5
+click ~Καθαρισμός
+wait 3
+click Χρέωση ►
+wait 6
+shot C1b_charge_form
+click Ακύρωση
+wait 3
+log ---- C2. the client can still be changed
+click αλλαγή##who
+wait 3
+shot C2_change_client
+log ---- C3. service card: the service is filled in, then the client
+click Υπηρεσίες | win=##nav
+wait 5
+click Καθαρισμός | win=pagecontent
+wait 8
+click Χρέωση | win=Καρτέλα υπηρεσίας
+wait 5
+shot C3_from_service_card
+field ##qcwhoq = Αλεξίου
+wait 5
+click ~Αλεξίου
+wait 3
+shot C3b_service_and_client
+click Χρέωση ►
+wait 6
+shot C3c_charge_form
+click Ακύρωση
+wait 3
+quit

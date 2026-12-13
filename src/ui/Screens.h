@@ -145,14 +145,36 @@ void DrawPayOutDialog();
 
 // ---- screens/Clients.cpp -------------------------------------------------------------------------------------
 std::string ExtraToJson(const ExtraList& v);
+// A package being made: which services, how many times each, the price of one (its own or the service's), or a fixed final price.
+struct PkgDraft {
+    TextBuf label, code, special, find, newSvc; double newPrice = 0;
+    std::map<int, int> qty;              // service -> how many times (absent = not in the package)
+    std::map<int, double> price;         // service -> the price of one in this package
+    std::map<int, bool> lineFinal;       // service -> its line is typed as one final amount (not times × price)
+    std::map<int, double> lineTotal;     // service -> that final amount
+    std::map<int, std::vector<int>> partners;   // service -> a partner per copy (-1 = nobody)
+    double lineSum(int sid) const;       // the line's money: its final amount, or times × price
+    bool fixed = false; double fixedPrice = 0;
+    int page = 0;                        // the pick table's page
+    std::string err;
+    void reset() { *this = PkgDraft{}; }
+    double linesTotal() const;
+    double total() const { return fixed ? fixedPrice : linesTotal(); }
+};
+void DrawPkgDraft(PkgDraft& d, const char* id);   // the form (services with count and price, a new service, the price mode)
+int SavePkgDraft(PkgDraft& d);                    // makes the package; its id, or -1 (d.err says why)
 ExtraList ExtraFromJson(const std::string& j);
 std::string ExtraText(const std::string& j);
 void DrawUsersScreen();
 std::string PayFilterKey(const DataConn::PaymentFilter& f);
 void DrawSharesTable(const char* id, ListModel<JointShare>& m, int userId, int aptId, const std::string& from, const std::string& to, bool onlyOpen, float height);
 void DrawLineGraphs(const char* id, const std::vector<DataConn::ClientChargeRow>& rows, const std::string& from, const std::string& to, bool partner = false);
-void CardContractsSwitch(const std::string& id);
-void DrawAnalysis(const std::string& id, int userId, const std::vector<int>& svc, bool forClient, int pkgId = 0);
+void CardContractsSwitch(const std::string& id, bool sameLine = true);
+// A card's body in three tabs: «Επισκόπηση» (overview(), then what is open), «Κινήσεις» (every charge: a service of its own,
+// part of a package or part of a contract, in one list), «Στατιστικά» (tiles, profit split, graphs).
+// A card's details: a framed two-column box (label: value) with «Επεξεργασία» at its top right (onEdit; none = no button).
+void DrawDetailsBox(const char* id, const char* title, const std::vector<std::pair<std::string, std::string>>& rows, const std::function<void()>& onEdit);
+void DrawAnalysis(const std::string& id, int userId, const std::vector<int>& svc, bool forClient, int pkgId = 0, const std::function<void()>& overview = {});
 void DrawUserProfileWindow();
 
 // ---- screens/Contracts.cpp -----------------------------------------------------------------------------------
@@ -197,9 +219,13 @@ void DrawBuildingPartnerCard();
 void DrawBuildingPartnersTab(int bid);
 void DrawExpenseShortcutsTab(int bid);
 void DrawBuildingPartnersLedger(const char* id, int defaultState);
-void DrawNewBillPopup(int bid);
+void DrawNewBillPopup(int bid, int editBillId = -1);
 void DrawBillShares(const char* id, const std::vector<DataConn::BillShare>& shares);
-void DrawBillReasons(const char* id, const std::vector<DataConn::BillReason>& reasons, bool paid = false, const std::string& paidDate = "");
+void DrawBillReasons(const char* id, const std::vector<DataConn::BillReason>& reasons, bool paid = false, const std::string& paidDate = "", int billId = -1);
+// «Πληρωμή»: the window that pays some (or all) of a month's lines; reasonId > 0 starts with only that line ticked
+void OpenPayBillLines(int billId, int reasonId = -1);
+// a month's two bars: what the residents paid of it, and what of it we paid
+void DrawBillBars(const DataConn::MonthlyBill& b);
 void DrawBillWindows();
 
 // ---- screens/Notes.cpp ---------------------------------------------------------------------------------------
@@ -214,6 +240,7 @@ void DrawOfferDialog();
 void DrawQuality(const char* id, QualityView& v, int onlyUser, float height);
 void DrawOffersScreen();
 void DrawClientRanking();
+void PresetOfferClaim(int offerId);     // the next offer box that lists it applies it by itself (picked before, in Χρέωση)
 bool DrawOfferClaim(const char* id, int userId, int serviceId, int packageId, const std::string& date, double listTotal, int& offerId, const std::function<void(double)>& onApply, const std::function<void()>& onRemove);
 
 // ---- screens/Partners.cpp ------------------------------------------------------------------------------------

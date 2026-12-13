@@ -1,7 +1,7 @@
 # BManager backend (.NET 9, EF Core, SQLite)
 
 The office app's data behind an HTTP API, so the C++ app (and later the client website) talk to one server
-instead of opening the database file. Ported so far (66 of 286 DataConn methods), each proven by the parity test:
+instead of opening the database file. Ported so far (82 of 298 DataConn methods), each proven by the parity test:
 
 - **Users** (clients): search, advanced search, add, edit, remove, get
 - **Buildings & apartments**
@@ -15,6 +15,12 @@ instead of opening the database file. Ported so far (66 of 286 DataConn methods)
 The payment and money lists use the C++ app's own column list as one fixed SQL text through EF's raw query with
 parameters, so values come back formatted exactly as SQLite formats them (e.g. the advanced search compares
 `CAST(amount_due AS TEXT)`). Writes go through EF entities.
+
+- **Διαχείριση: managed buildings and monthly expenses** (`MonthlyService`): the managed buildings list (initial and current
+  fund, our fee from the latest month), a month's expenses (add with the forced fee line, one active month per building,
+  the whole building as one, lines, shares), the correction of an active month (money moved to other shares or given back),
+  paying it (what was not collected comes out of the Αποθεματικό) and cancelling a mistake. Its SQL is the C++ text with
+  parameters, so the statements and the audit log are the same.
 
 Not yet: `residentFundMoves` (it comes with the building fund, Ταμείο πολυκατοικίας), and everything else. In the app those go straight to the database file (the `HttpConn` fallback).
 

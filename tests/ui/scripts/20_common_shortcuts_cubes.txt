@@ -1,0 +1,102 @@
+# Common cost shortcuts (for every building, no partner), a building inheriting one, and the new cube views:
+# partners × services (costs, negative) and buildings × common costs / the reserve. Last in chain W.
+wait 10
+log ---- K1. a common shortcut «Κηπουρός» 35 €, from the first row of the common table
+click Διαχείριση | win=##nav
+wait 6
+click Συνήθεις συντομεύσεις
+wait 4
+click ##newrow | n=1
+wait 2
+type Κηπουρός
+key Tab
+type 35
+key Enter
+wait 2
+key Enter
+wait 3
+check SELECT label || '/' || amount FROM common_cost_shortcuts WHERE active = 1 => Κηπουρός/35.0
+log ---- K1b. one with the name of a cost already logged: its uses, buildings and total show, and its card has the history
+click ##newrow | n=1
+wait 2
+type ΔΕΗ κοινοχρήστων
+key Tab
+type 40
+key Enter
+wait 2
+key Enter
+wait 4
+shot K1_common
+check SELECT COUNT(*) FROM building_expense_shortcuts s JOIN common_cost_shortcuts c ON c.id = s.common_id WHERE c.label = 'ΔΕΗ κοινοχρήστων' => 1
+log ---- K1e. a candidate becomes common with one click (and the building's shortcut of that name follows it)
+click Προσθήκη στις κοινές | n=1
+wait 4
+check SELECT COUNT(*) FROM common_cost_shortcuts WHERE active = 1 => 3
+check SELECT COUNT(*) FROM building_expense_shortcuts WHERE common_id IS NOT NULL => 2
+shot K1e_candidates
+click ##row | n=2
+wait 4
+shot K1c_card
+log ---- K1d. the partner of a line opens that building on its partners
+click ΔΕΗ | win=Κοινή συντόμευση: ΔΕΗ κοινοχρήστων | n=1
+wait 5
+shot K1d_partner_jump
+click ##mgback
+wait 3
+log ---- K2. the building takes Κηπουρός with one click: inherits the name and the price
+click Πολυκατοικίες
+wait 3
+click ##row
+wait 5
+click Συντομεύσεις εξόδων | win=mgwindow
+wait 3
+click + Κηπουρός | win=mgwindow
+wait 3
+check SELECT s.label || '/' || s.amount || '/' || c.label FROM building_expense_shortcuts s JOIN common_cost_shortcuts c ON c.id = s.common_id WHERE c.label = 'Κηπουρός' => Κηπουρός/35.0/Κηπουρός
+shot K2_inherited
+log ---- K3. the cube: partners × services (what they cost us), then buildings × common costs and the reserve
+click Περισσότερα | win=##nav
+wait 2
+click Ιστορικό & Ανάλυση | win=##nav
+wait 6
+click Συνεργάτες | win=pagecontent
+wait 6
+shot K3_partners_services
+click Πακέτα | win=pagecontent
+wait 5
+shot K3b_partners_packages
+click Πολυκατοικίες | win=pagecontent
+wait 6
+shot K4_buildings_common
+log ---- K4s. row sums: «⋯» → «Όλα» puts «Σύνολο γραμμής» on the right of every row
+click ##excel | n=1
+wait 2
+click Όλα (γραμμή κάτω και στήλη δεξιά)
+wait 2
+key Escape
+wait 4
+shot K4s_row_sums
+click Αποθεματικό: μπήκαν | win=pagecontent
+wait 5
+shot K4b_reserve_in
+click Αποθεματικό: χρησιμοποιήθηκε | win=pagecontent
+wait 5
+shot K4c_reserve_out
+click Πελάτες | win=pagecontent
+wait 5
+shot K5_back_to_clients
+log ---- K6. removing a common one: the building keeps its shortcut (now its own), nothing else is lost
+click Διαχείριση | win=##nav
+wait 4
+click ##mgback
+wait 3
+click Συνήθεις συντομεύσεις
+wait 3
+check SELECT COUNT(*) FROM building_expense_shortcuts => 5
+click Αφαίρεση | n=1
+wait 4
+check SELECT COUNT(*) FROM building_expense_shortcuts => 5
+check SELECT COUNT(*) FROM building_expense_shortcuts WHERE common_id IS NOT NULL => 2
+check SELECT COUNT(*) FROM common_cost_shortcuts WHERE active = 1 => 2
+shot K6_removed
+quit

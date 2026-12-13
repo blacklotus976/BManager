@@ -571,6 +571,7 @@ int main(int argc, char** argv) {
             auto ws = c.getBillShares(wm); CHECK(ws.size() == 1 && ws[0].user_id == bc && ws[0].apartment_id <= 0 && ws[0].apartment == "Όλη η πολυκατοικία" && ToCents(ws[0].balance) == 15000);
             CHECK(one("SELECT COUNT(*) FROM joint_shares WHERE op_id = " + std::to_string(w.op_id)) == "0");
             JointShare s12 = s1; s12.amount = 40;                       // the month's shares add up to its expenses
+            CHECK(c.cancelMonthlyBill(wm));
             int rm = c.addMonthlyBill(bid, "2026-12", "", {{"ΔΕΗ", 40}}, {s12}); CHECK(rm > 0);
             DataConn::MonthlyBill r; for (auto& x : c.getMonthlyBills(bid, "2026-12")) if (x.id == rm) r = x;
             CHECK(!r.whole && c.getBillShares(rm).size() == 1 && c.getBillShares(rm)[0].user_id == U);
@@ -595,7 +596,7 @@ int main(int argc, char** argv) {
             {   auto rows = c.pagePackages("", {}, 0, 100000); double t = 0; for (auto& r : rows) t += r.total;
                 auto v = c.sumPackages(""); CHECK(v.size() == 3 && near(v[1], t)); }
             {   auto v = c.sumStoreItems("", false, false); CHECK(v.size() == 4); }
-            CHECK(c.cancelMonthlyBill(wm) && c.cancelMonthlyBill(rm));
+            CHECK(c.cancelMonthlyBill(rm));
         }
         { Building pb; pb.address = "ΑΠΛΗ 1"; int pid = c.addBuilding(pb); CHECK(pid > 0 && c.removeBuilding(pid)); CHECK(!c.removeBuilding(bid)); c.takeLastError(); CHECK(c.getBuildingById(bid).id == bid); }
         CHECK(one("SELECT COUNT(*) FROM pragma_foreign_key_check") == "0");
@@ -722,6 +723,104 @@ int main(int argc, char** argv) {
         DataConn::MoneyQuery all; double ai = 0, ao = 0; c.countMoney(all, &ai, &ao);
         CHECK(ToCents(ai) == xIn + 31000 && ToCents(ao) == xOut);
         auto chk = c.verifyAuditLog(); CHECK(chk.ok);
+    }
+    // Our fee in every month, empty apartments charged, one active month, correcting the active month.
+    {
+        SqliteConn c((dir / "edit.db").string());
+        auto payUser = [&](int uid, int cid, double amt) { MoneyPayment m; m.user_id = uid; m.pay_date = "2026-10-05"; m.amount = amt; m.method = "cash"; m.direction = "in";
+                                                           Allocation a; a.charge_id = cid; a.amount = amt; return c.recordPayment(m, {a}, nullptr); };
+        Building b; b.address = "ΔΙΟΡΘΩΣΗ 1"; int bid = c.addBuilding(b); CHECK(c.setBuildingManaged(bid, true));
+        int a1 = c.addApartment(bid, "Α1"), a2 = c.addApartment(bid, "Α2"), a3 = c.addApartment(bid, "Α3");
+        DataConn::Resident r1; r1.apartment_id = a1; r1.full_name = "ΠΡΩΤΟΣ"; r1.start_date = "2026-01-01";
+        DataConn::Resident r2; r2.apartment_id = a2; r2.full_name = "ΔΕΥΤΕΡΟΣ"; r2.start_date = "2026-01-01";
+        CHECK(c.addResident(r1) > 0 && c.addResident(r2) > 0);
+        int U1 = -1, U2 = -1; for (auto& x : c.getResidents(bid, false)) (x.apartment_id == a1 ? U1 : U2) = x.user_id;
+        const int bc = c.buildingClientId(bid); CHECK(bc > 0);
+        CHECK(c.fundAdjust(bid, 100, "2026-09-01", "Αρχικό αποθεματικό", true) > 0 && c.fundAdjust(bid, 25, "2026-09-02", "Είσοδος", false) > 0);
+        CHECK(c.lastBillFee(bid) < 0);
+        DataConn::BillReason fee; fee.reason = "Αμοιβή διαχείρισης"; fee.amount = 30; fee.is_fee = true;
+        DataConn::BillReason fee2 = fee; fee2.amount = 5;
+        JointShare s1; s1.apartment_id = a1; s1.user_id = U1; s1.amount = 50;
+        JointShare s2; s2.apartment_id = a2; s2.user_id = U2; s2.amount = 50;
+        JointShare s3; s3.apartment_id = a3; s3.user_id = bc; s3.amount = 30;     // nobody lives there: the building's own client, for that apartment
+        CHECK(c.addMonthlyBill(bid, "2026-10", "", {fee, fee2, {"ΔΕΗ", 100}}, {s1, s2, s3}) < 0); c.takeLastError();   // one fee line
+        int mb = c.addMonthlyBill(bid, "2026-10", "", {fee, {"ΔΕΗ", 100}}, {s1, s2, s3}); CHECK(mb > 0);
+        CHECK(ToCents(c.lastBillFee(bid)) == 3000);
+        { auto rs = c.getBillReasons(mb); CHECK(rs.size() == 2 && rs[0].is_fee && !rs[1].is_fee); }
+        { auto rows = c.pageManagedBuildings("", {}, 0, 10); CHECK(rows.size() == 1 && ToCents(rows[0].initialFund) == 10000 && ToCents(rows[0].fund) == 12500 && ToCents(rows[0].fee) == 3000); }
+        auto sh = c.getBillShares(mb); CHECK(sh.size() == 3);
+        int c1 = -1, c2 = -1; for (auto& x : sh) { if (x.user_id == U1) c1 = x.charges[0]; if (x.user_id == U2) c2 = x.charges[0]; if (x.apartment_id == a3) CHECK(x.user_id == bc && x.apartment == "Α3"); }
+        CHECK(payUser(U1, c1, 50) > 0 && payUser(U2, c2, 20) > 0);
+        // smaller: the first paid 50 and now owes 20, nothing else of his is open here -> 30 back; the second just owes less
+        double back = -1;
+        CHECK(c.editMonthlyBill(mb, "διόρθωση", {fee, {"ΔΕΗ", 60}}, {JointShare{s1}, s2, s3}, &back) == false); c.takeLastError();   // shares 130 vs lines 90
+        s1.amount = 20; s2.amount = 40;
+        if (!c.editMonthlyBill(mb, "διόρθωση", {fee, {"ΔΕΗ", 60}}, {s1, s2, s3}, &back)) std::printf("edit: %s\n", c.takeLastError().c_str());
+        CHECK(ToCents(back) == 3000);
+        DataConn::MonthlyBill m; for (auto& x : c.getMonthlyBills(bid, "")) if (x.id == mb) m = x;
+        // the 30 he paid beyond his share wait as a refund owed to him («Χρωστάμε»): still in hand, so collected stays 70
+        CHECK(ToCents(m.total) == 9000 && ToCents(m.collected) == 7000 && ToCents(m.owed) == 5000 && m.note == "διόρθωση" && m.status == "open");
+        for (auto& x : c.getBillShares(mb)) {
+            if (x.user_id == U1) CHECK(ToCents(x.amount) == 2000 && ToCents(x.paid) == 5000 && ToCents(x.balance) == 0);
+            if (x.user_id == U2) CHECK(ToCents(x.amount) == 4000 && ToCents(x.paid) == 2000 && ToCents(x.balance) == 2000);
+        }
+        CHECK(c.getBillReasons(mb).size() == 2 && ToCents(c.getBillReasons(mb)[1].amount) == 6000);
+        // moved: the first now also pays the empty apartment; the 40 he paid beyond his own share pays it all (the pending refund is gone)
+        s1.amount = 10; JointShare s3u = s3; s3u.user_id = U1; s3u.amount = 40;
+        if (!c.editMonthlyBill(mb, "", {fee, {"ΔΕΗ", 60}}, {s1, s2, s3u}, &back)) std::printf("edit2: %s\n", c.takeLastError().c_str());
+        CHECK(ToCents(back) == 0);
+        bool sawEmpty = false;
+        for (auto& x : c.getBillShares(mb)) {
+            if (x.user_id == U1 && x.apartment_id == a1) CHECK(ToCents(x.amount) == 1000 && ToCents(x.paid) == 1000);
+            if (x.user_id == U1 && x.apartment_id == a3) CHECK(ToCents(x.amount) == 4000 && ToCents(x.paid) == 4000 && ToCents(x.balance) == 0);
+            if (x.user_id == bc) sawEmpty = true;
+        }
+        CHECK(!sawEmpty);
+        for (auto& x : c.getMonthlyBills(bid, "")) if (x.id == mb) m = x;
+        CHECK(ToCents(m.total) == 9000 && ToCents(m.collected) == 7000 && ToCents(m.owed) == 2000);
+        CHECK(ToCents(c.getFundBalance(bid)) == 12500);                  // nothing of this touches the deposit
+        // once paid it is no longer corrected
+        CHECK(c.resolveMonthlyBill(mb, "2026-10-31"));
+        CHECK(!c.editMonthlyBill(mb, "", {fee, {"ΔΕΗ", 60}}, {s1, s2, s3u}, &back)); c.takeLastError();
+        CHECK(c.addMonthlyBill(bid, "2026-11", "", {fee2, {"ΔΕΗ", 10}}, {}) > 0 && ToCents(c.lastBillFee(bid)) == 500);   // the latest fee is the one shown
+        std::vector<std::string> cc; std::vector<std::vector<std::string>> rr; std::string e;
+        c.executeRawQuery("SELECT COUNT(*) FROM pragma_foreign_key_check", cc, rr, e); CHECK(!rr.empty() && rr[0][0] == "0");
+        c.executeRawQuery("SELECT COUNT(*) FROM charges WHERE (CAST(ROUND(balance*100) AS INTEGER) <= 0) <> (status = 'paid')", cc, rr, e); CHECK(!rr.empty() && rr[0][0] == "0");
+        auto chk = c.verifyAuditLog(); for (auto& pr : chk.problems) std::printf("audit: %s\n", pr.c_str()); CHECK(chk.ok);
+    }
+    // ---- a month paid line by line: some now from the deposit, the rest later from what the residents pay
+    {
+        SqliteConn c((dir / "partial.db").string());
+        Building b; b.address = "ΓΡΑΜΜΕΣ 1"; int bid = c.addBuilding(b); CHECK(c.setBuildingManaged(bid, true));
+        int a1 = c.addApartment(bid, "Α1"), a2 = c.addApartment(bid, "Α2");
+        DataConn::Resident r1; r1.apartment_id = a1; r1.full_name = "ΕΝΑΣ"; r1.start_date = "2026-01-01";
+        DataConn::Resident r2; r2.apartment_id = a2; r2.full_name = "ΔΥΟ"; r2.start_date = "2026-01-01";
+        CHECK(c.addResident(r1) > 0 && c.addResident(r2) > 0);
+        int U1 = -1, U2 = -1; for (auto& s : c.getResidents(bid, false)) (s.apartment_id == a1 ? U1 : U2) = s.user_id;
+        auto payUser = [&](int uid, int cid, double amt, const char* date) { MoneyPayment m; m.user_id = uid; m.pay_date = date; m.amount = amt; m.method = "cash"; m.direction = "in"; Allocation a; a.charge_id = cid; a.amount = amt; Receipt r; r.method = "cash"; r.user_id = uid; return c.recordPayment(m, {a}, &r); };
+        CHECK(c.fundAdjust(bid, 100, "2026-09-01", "Εγγύηση", true) > 0);
+        JointShare s1; s1.apartment_id = a1; s1.user_id = U1; s1.amount = 150;
+        JointShare s2; s2.apartment_id = a2; s2.user_id = U2; s2.amount = 150;
+        int mb = c.addMonthlyBill(bid, "2026-09", "", { {"ΔΕΗ", 200}, {"Νερό", 100} }, {s1, s2}); CHECK(mb > 0);
+        auto rs = c.getBillReasons(mb); CHECK(rs.size() == 2 && !rs[0].paid && !rs[1].paid);
+        const int rDei = rs[0].id, rWater = rs[1].id;
+        CHECK(!c.payBillLines(mb, {rDei}, "2026-09-05")); c.takeLastError();          // 200 needed, the deposit has 100: refused
+        CHECK(c.payBillLines(mb, {rWater}, "2026-09-05"));                            // the water now, all of it from the deposit
+        CHECK(ToCents(c.getFundBalance(bid)) == 0);
+        auto bill = c.getMonthlyBills(bid, "2026-09").at(0); CHECK(bill.status == "open" && ToCents(bill.paid) == 10000);
+        rs = c.getBillReasons(mb); CHECK(rs[1].paid && rs[1].paid_date == "2026-09-05" && ToCents(rs[1].from_fund) == 10000 && !rs[0].paid);
+        CHECK(!c.payBillLines(mb, {rWater}, "2026-09-06")); c.takeLastError();       // paid once only
+        CHECK(!c.cancelMonthlyBill(mb)); c.takeLastError();                            // a paid line: no cancelling
+        CHECK(!c.editMonthlyBill(mb, "", { {"ΔΕΗ", 300} }, {s1, s2})); c.takeLastError();   // the paid line cannot vanish
+        CHECK(c.addMonthlyBill(bid, "2026-10", "", { {"ΔΕΗ", 40} }, {}) > 0);          // a new month does not wait for this one
+        auto sh = c.getBillShares(mb);
+        CHECK(payUser(U1, sh[0].charges[0], 150, "2026-09-10") > 0 && payUser(U2, sh[1].charges[0], 150, "2026-09-11") > 0);
+        CHECK(ToCents(c.billCollectedUnspent(mb)) == 30000 && ToCents(c.getFundBalance(bid)) == 0);   // held for the month
+        CHECK(c.payBillLines(mb, {rDei}, "2026-09-20"));                              // from the collections; the deposit gets back its 100
+        bill = c.getMonthlyBills(bid, "2026-09").at(0);
+        CHECK(bill.status == "resolved" && bill.resolved_date == "2026-09-20" && ToCents(bill.paid) == 30000 && ToCents(bill.covered) == 0);
+        CHECK(ToCents(c.getFundBalance(bid)) == 10000);
+        auto chk = c.verifyAuditLog(); for (auto& pr : chk.problems) std::printf("audit: %s\n", pr.c_str()); CHECK(chk.ok);
     }
     fs::remove_all(dir);
     if (fails) { std::printf("%d check(s) failed\n", fails); return 1; }

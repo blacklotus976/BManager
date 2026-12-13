@@ -223,3 +223,94 @@ public sealed class PaymentSearchBody
     public string ServiceIdQuery { get; set; } = "";
     public string UserIdQuery { get; set; } = "";
 }
+
+// --- Διαχείριση: the buildings we manage and their monthly expenses (src/DataConn.h ManagedRow, BillReason, MonthlyBill, BillShare) ---
+public sealed class SortKey
+{
+    public int Col { get; set; }
+    public bool Asc { get; set; } = true;
+}
+
+public sealed class ManagedRowDto
+{
+    public int BuildingId { get; set; } = -1;
+    public int UserId { get; set; } = -1;
+    public string Address { get; set; } = "";
+    public string Afm { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string SpecialCode { get; set; } = "";
+    public int Apartments { get; set; }
+    public double Fund { get; set; }
+    public double Owed { get; set; }
+    public double InitialFund { get; set; }
+    public double Fee { get; set; } = -1;
+}
+
+public sealed class BillReasonDto
+{
+    public string Reason { get; set; } = "";
+    public double Amount { get; set; }
+    public int PartnerId { get; set; } = -1;
+    public string Partner { get; set; } = "";
+    public bool IsFee { get; set; }
+}
+
+public sealed class MonthlyBillDto
+{
+    public int Id { get; set; } = -1;
+    public int BuildingId { get; set; } = -1;
+    public int OpId { get; set; } = -1;
+    public string Ym { get; set; } = "";
+    public string Status { get; set; } = "open";
+    public string ResolvedDate { get; set; } = "";
+    public string Note { get; set; } = "";
+    public string CreatedAt { get; set; } = "";
+    public double Total { get; set; }
+    public double Covered { get; set; }
+    public double Collected { get; set; }
+    public double Owed { get; set; }
+    public bool Whole { get; set; }
+}
+
+public sealed class BillShareDto
+{
+    public int UserId { get; set; } = -1;
+    public int ApartmentId { get; set; } = -1;
+    public string Name { get; set; } = "";
+    public string Apartment { get; set; } = "";
+    public List<int> Charges { get; set; } = [];
+    public double Amount { get; set; }
+    public double Paid { get; set; }
+    public double Balance { get; set; }
+}
+
+// a share of a joint charge as the screen sends it (src/models/Joint.h JointShare, the fields a charge uses)
+public sealed class JointShareDto
+{
+    public int ApartmentId { get; set; } = -1;
+    public int UserId { get; set; } = -1;
+    public double Amount { get; set; }
+    public bool Included { get; set; } = true;
+    public string ExcludeReason { get; set; } = "";
+    public double Paid { get; set; }
+}
+
+public sealed class ManagedPageBody
+{
+    public string Text { get; set; } = "";
+    public List<SortKey> Sort { get; set; } = [];
+    public int Offset { get; set; }
+    public int Limit { get; set; } = 50;
+}
+
+public sealed class MonthlyBillBody
+{
+    public string Ym { get; set; } = "";
+    public string Note { get; set; } = "";
+    public List<BillReasonDto> Reasons { get; set; } = [];
+    public List<JointShareDto> Shares { get; set; } = [];
+}
+
+public sealed record ResolveBillBody(string Date);
+public sealed record EditBillResult(bool Done, double Returned);

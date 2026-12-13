@@ -26,6 +26,8 @@ step and saves its own screenshots.
   part), the partner's Εκκαθαριστικό with row numbers, applying and closing it.
   `91_demo_collect.txt` (also `demo`): collecting — the home page's owings (a client's services, one bill, part of it, a
   contract's installments), a client's card (its open owings, one bill, all of them), a service's card, paying a partner.
+  `11_sheet.txt` (after 10): a list as a spreadsheet — the enlarge button, two formula columns (one refers to the other by
+  name, one shows a division-by-0 error and is fixed), window mode, the sheet's Excel export, the list showing the new columns.
 
 ## Script steps
 One per line, `#` = comment:

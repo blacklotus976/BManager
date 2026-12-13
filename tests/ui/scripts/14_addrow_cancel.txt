@@ -1,0 +1,99 @@
+# After 01-11 (same work folder): the list's first row for a new record. Esc or a click off the row drops it (nothing saved);
+# while it is open the rest of the list is dimmed and cannot be clicked; Enter, then Enter in «να προστεθεί;», saves.
+# Then the enlarged sheet: a column's Σ overwritten with a formula, kept after closing with «Αποθήκευση».
+wait 10
+log ---- M1. Esc drops the new row
+click Πελάτες | win=##nav
+wait 3
+click ##newrow | win=pagecontent
+wait 2
+click ~διαλέξτε | win=pagecontent
+wait 2
+click Ιδιώτης | win=##Popup
+wait 2
+type Ακυρωμένος Πελάτης
+wait 2
+key Escape
+wait 3
+check SELECT COUNT(*) FROM users WHERE full_name = 'Ακυρωμένος Πελάτης' => 0
+expect ##newrow | win=pagecontent
+shot M1_after_escape
+
+log ---- M2. a click off the row drops it; a dimmed row does nothing while the new row is open
+click ##newrow | win=pagecontent
+wait 2
+click ~διαλέξτε | win=pagecontent
+wait 2
+click Ιδιώτης | win=##Popup
+wait 2
+type Πατημένος Έξω
+wait 2
+shot M2_row_open_rest_dimmed
+click Πελάτες | win=##nav
+wait 4
+check SELECT COUNT(*) FROM users WHERE full_name = 'Πατημένος Έξω' => 0
+expect ##newrow | win=pagecontent
+shot M2_after_click_outside
+
+log ---- M3. Enter asks, Enter saves
+click ##newrow | win=pagecontent
+wait 2
+click ~διαλέξτε | win=pagecontent
+wait 2
+click Ιδιώτης | win=##Popup
+wait 2
+type Σωσμένος Πελάτης
+key Tab
+type 6900000077
+key Enter
+wait 2
+shot M3_confirm
+key Enter
+wait 4
+check SELECT phone FROM users WHERE full_name = 'Σωσμένος Πελάτης' => 6900000077
+
+log ---- M3b. «Επιπλέον» in the new row: a click opens a small window of name = value lines
+click ##newrow | win=pagecontent
+wait 2
+click ~διαλέξτε | win=pagecontent
+wait 2
+click Ιδιώτης | win=##Popup
+wait 2
+type Με Επιπλέον
+key Tab
+wait 2
+click ~+ ΕΠΙΠΛΕΟΝ | win=pagecontent
+wait 3
+field ##k | win=Επιπλέον στοιχεία = Όροφος
+field ##v | win=Επιπλέον στοιχεία = 3ος
+wait 2
+shot M3b_extra_window
+click OK | win=Επιπλέον στοιχεία
+wait 2
+click ~Με Επιπλέον | win=pagecontent
+key Enter
+wait 2
+key Enter
+wait 4
+check SELECT COUNT(*) FROM users WHERE full_name = 'Με Επιπλέον' AND extra_json LIKE '%Όροφος%3ος%' => 1
+
+log ---- M4. the sheet: a column's Σ overwritten, kept after «Αποθήκευση»
+click ##big | n=1
+wait 5
+click ##sums | n=1
+wait 2
+clear
+type =MAX(B:B)
+key Enter
+wait 3
+shot M4_sum_overwritten
+closewin Φύλλο: Πελάτες
+wait 3
+click Αποθήκευση | win=Κλείσιμο φύλλου
+wait 2
+click Ναι | win=Κλείσιμο φύλλου
+wait 4
+click ##big | n=1
+wait 5
+shot M4_sum_kept
+quit

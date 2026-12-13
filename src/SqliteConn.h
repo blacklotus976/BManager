@@ -225,6 +225,18 @@ public:
     int addMasterService(const std::string& label) override;
     bool addMasterServiceComponent(int masterServiceId, int serviceId) override;
     bool removeMasterServiceComponent(int masterServiceId, int serviceId) override;
+    bool setPackageLine(int masterServiceId, int serviceId, int qty, double unitPrice) override;
+    bool setPackageFixedPrice(int masterServiceId, double price) override;
+    std::map<int, std::vector<int>> getPackagePartners(int masterServiceId) override;
+    CubeData cubeOther(CubeData& out, const std::string& from, const std::string& to, int n, int mode, int sources, const std::string& tTemplate);
+    std::vector<CommonShortcut> getCommonShortcuts() override;
+    int saveCommonShortcut(const CommonShortcut& c) override;
+    bool removeCommonShortcut(int id) override;
+    std::vector<CommonUse> getCommonShortcutUses(int id) override;
+    std::vector<CommonCandidate> getCommonCandidates() override;
+    bool setPackagePartners(int masterServiceId, int serviceId, const std::vector<int>& perCopy) override;
+    bool setPackageCodes(int masterServiceId, const std::string& code, const std::string& specialCode) override;
+    double getPackageFixedPrice(int masterServiceId) override;
     bool removeMasterService(int id) override;
     std::vector<DataConn::MasterServiceSummary> getMasterServiceSummaries() override;
 
@@ -285,7 +297,13 @@ public:
     std::vector<BillReason> getBillReasons(int billId) override;
     std::vector<BillShare> getBillShares(int billId) override;
     bool resolveMonthlyBill(int billId, const std::string& date) override;
+    bool payBillLines(int billId, const std::vector<int>& reasonIds, const std::string& date) override;
+    double billCollectedUnspent(int billId) override;
     bool cancelMonthlyBill(int billId) override;
+    bool editMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares, double* returned = nullptr) override;
+    double lastBillFee(int buildingId) override;
+    bool checkBillReasons(int buildingId, const std::vector<BillReason>& reasons, long long& total);
+    bool insertBillReasons(int billId, const std::vector<BillReason>& reasons);
     std::vector<ResidentOwing> residentOwingsByMonth() override;
     double getDepositMin(int buildingId) override;
     bool setDepositMin(int buildingId, double amount) override;
@@ -305,8 +323,8 @@ public:
     std::vector<ClientMix> clientMix(const std::string& from, const std::string& to) override;
     std::vector<ProfitRow> profitAnalysis(const std::string& from, const std::string& to) override;
     std::map<int, std::pair<double, double>> contractPayScores() override;
-    CubeData historyCube(const std::string& from, const std::string& to, int unit, int mode = 0) override;
-    std::vector<CubeHit> cubeCellHits(int mode, int userId, int serviceId, const std::string& serviceName, const std::string& from, const std::string& to, int limit) override;
+    CubeData historyCube(const std::string& from, const std::string& to, int unit, int mode = 0, int sources = 7) override;
+    std::vector<CubeHit> cubeCellHits(int mode, int userId, int serviceId, const std::string& serviceName, const std::string& from, const std::string& to, int limit, int sources = 7) override;
     std::vector<ManageScore> manageScores(const std::string& fromYm, const std::string& toYm) override;
     std::vector<std::string> contractDefaultDates(const std::string& start, int months, int installments) override;
     int addContract(const Contract& c, const std::vector<ContractItem>& items) override;

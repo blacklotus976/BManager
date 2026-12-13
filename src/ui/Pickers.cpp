@@ -281,7 +281,7 @@ void DrawUserFilterPicker(const char* label, int& selectedUserId, float width) {
 
         // Search + sort toggle
         ImGui::SetNextItemWidth(280);
-        if (ImGui::InputTextWithHint("##userpickersearch", "Αναζήτηση ονόματος...",
+        if (UiInputTextWithHint("##userpickersearch", "Αναζήτηση ονόματος...",
                                      g_userPickerSearch, sizeof(g_userPickerSearch))) {
             g_userPickerOffset = 0;
         }
@@ -380,7 +380,7 @@ void DrawServiceFilterPicker(const char* label, int& selectedServiceId, float wi
         ImGui::Separator();
 
         ImGui::SetNextItemWidth(280);
-        if (ImGui::InputTextWithHint("##servicepickersearch", "Αναζήτηση υπηρεσίας...",
+        if (UiInputTextWithHint("##servicepickersearch", "Αναζήτηση υπηρεσίας...",
                                      g_servicePickerSearch, sizeof(g_servicePickerSearch))) {
             g_servicePickerOffset = 0;
         }

@@ -8,5 +8,8 @@ struct Service {
     std::string extra_notes;
     std::string created_at;
     double suggested_price = 0.0;   // catalog price hint; packages sum their components'
-    double cost_price = 0.0;        // what the service costs US by default (0 = not set); a charge can override it
+    double cost_price = 0.0;
+    int qty = 1;                    // in a package: how many times it is included (suggested_price is then the line's total)
+    double unit_price = 0.0;        // in a package: the price of one (its own, or the service's; scaled to a fixed package price)
+    double own_price = -1.0;        // in a package: the line's own price of one as stored (-1 = the service's price)        // what the service costs US by default (0 = not set); a charge can override it
 };

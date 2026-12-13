@@ -42,6 +42,8 @@ expect ~Υπηρεσία μέσω server
 shot services
 
 log ---- back to admin, log out, the worker logs in
+click ##settingsgrp | win=##nav
+wait 2
 click Ρυθμίσεις | win=##nav
 click admin
 expect Λογαριασμοί (μόνο admin)

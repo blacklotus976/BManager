@@ -1,0 +1,59 @@
+# The charge form's offer step («4. Προσφορά»): faded and passed when no offer fits; with one, apply it or go on without.
+# Reached through Χρέωση. After chain W.
+wait 10
+log ---- O1. no offer yet: the step is in sight, faded
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
+wait 3
+field ##qcwhoq = Αλεξίου
+wait 5
+click ~Αλεξίου
+wait 3
+click Υπηρεσία
+wait 3
+field ##qcwhatq = Καθαρισμός
+wait 5
+click ~Καθαρισμός
+wait 3
+click Χρέωση ►
+wait 6
+click Επόμενο →
+wait 4
+shot O1_no_offer_faded
+click Ακύρωση
+wait 3
+log ---- O2. an offer for everyone: 10 %
+click Περισσότερα | win=##nav
+wait 2
+click Προσφορές | win=##nav
+wait 4
+click + Νέα προσφορά
+wait 3
+field Όνομα = Δοκιμαστική έκπτωση
+field ##ofv = 10
+wait 2
+click Αποθήκευση...
+wait 3
+click Επιβεβαίωση
+wait 3
+check SELECT name || '/' || value FROM offers WHERE status = 'active' => Δοκιμαστική έκπτωση/10.0
+log ---- O3. the same charge: step 4 offers it
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
+wait 4
+click Χρέωση ►
+wait 6
+click Επόμενο →
+wait 4
+shot O3_offer_step
+click Εφαρμογή
+wait 3
+shot O4_offer_applied
+click Επόμενο →
+wait 3
+shot O5_next_step
+click Ακύρωση
+wait 3
+quit

@@ -375,7 +375,7 @@ public sealed class MoneyService(BManagerDb db, Tx tx, Clock clock, ResidentsSer
     }
 
     // ---------------- the steps (inside an operation) ----------------
-    private async Task<int> InsertCharge(PaymentDto p, int batchId)
+    internal async Task<int> InsertCharge(PaymentDto p, int batchId)
     {
         double due = RoundMoney(p.AmountDue);
         int aptId = p.ApartmentId >= 0 ? p.ApartmentId : await residents.ApartmentAt(p.UserId, p.Year, p.Month, p.Day);
@@ -398,7 +398,7 @@ public sealed class MoneyService(BManagerDb db, Tx tx, Clock clock, ResidentsSer
         return cid;
     }
 
-    private async Task<int> InsertMoney(MoneyDto m)
+    internal async Task<int> InsertMoney(MoneyDto m)
     {
         double amount = RoundMoney(m.Amount);
         if (Cents(amount) <= 0) { Error = "Το ποσό της πληρωμής πρέπει να είναι μεγαλύτερο από 0."; return -1; }
@@ -413,7 +413,7 @@ public sealed class MoneyService(BManagerDb db, Tx tx, Clock clock, ResidentsSer
     }
 
     // INSERT ... ON CONFLICT(payment_id, charge_id) DO UPDATE SET amount = old + new (in cents)
-    private async Task<bool> Allocate(int paymentId, int chargeId, double amount)
+    internal async Task<bool> Allocate(int paymentId, int chargeId, double amount)
     {
         amount = RoundMoney(amount);
         if (Cents(amount) <= 0) return true;

@@ -1,6 +1,8 @@
 # Part D (after A, B, C): every way money gets settled, with the date pickers (calendar + OK, the calendar's «Σήμερα»; a payment's receipt starts at its day)
 wait 10
 log ---- D1. a client's charge: Είσπραξη with a receipt, its date from the calendar (a day, then OK)
+click Περισσότερα | win=##nav
+wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 click Χρεώσεις | win=pagecontent
 click Πελάτες | win=pagecontent
@@ -54,7 +56,9 @@ wait 5
 check SELECT COUNT(*) FROM charges WHERE contract_id IS NOT NULL AND direction = 'in' AND status = 'paid' => 1
 
 log ---- D5. a charge paid at once, with what it cost us: the receipt's date from the calendar's own «Σήμερα»
-click Συντόμευση Χρέωσης | win=##nav
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
 wait 3
 field ##qcwhoq = Αλεξίου
 wait 3
@@ -67,7 +71,8 @@ click Χρέωση ►
 field Οφειλόμενο ποσό | win=Στοιχεία Πληρωμής = 60
 field Πληρωμένο ποσό | win=Στοιχεία Πληρωμής = 60
 field Κόστος για εμάς | win=Στοιχεία Πληρωμής = 25
-field Πληρωμές από το κόστος | win=Στοιχεία Πληρωμής = 0
+click Μέρος τώρα / αργότερα##cplater | win=Στοιχεία Πληρωμής
+field Πληρωμές από το κόστος τώρα | win=Στοιχεία Πληρωμής = 0
 click ~Απόδειξη είσπραξης: όχι | win=Στοιχεία Πληρωμής
 click Έκδοση απόδειξης | win=Στοιχεία Πληρωμής
 click Επιλογή ημερομηνίας... | win=Στοιχεία Πληρωμής
@@ -82,6 +87,8 @@ check SELECT COUNT(*) FROM receipts WHERE status = 'issued' => 4
 check SELECT COUNT(*) FROM charges WHERE direction = 'out' AND contract_id IS NULL AND status = 'pending' => 1
 
 log ---- D6. paying our partner for that cost, with his invoice (number and date)
+click Περισσότερα | win=##nav
+wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 click Πληρωμές | win=pagecontent
 click Συνεργάτες (κόστη μας) | win=pagecontent

@@ -345,6 +345,76 @@ static void ScenarioMoney(DataConn& d, Log& L) {
     L.add("errors.left4", d.takeLastError());
 }
 
+// ---- Διαχείριση: the managed buildings list and a building's monthly expenses ----
+static json J(const DataConn::ManagedRow& m) {
+    return {{"b", m.building_id}, {"u", m.user_id}, {"address", m.address}, {"afm", m.afm}, {"phone", m.phone}, {"email", m.email}, {"code", m.special_code},
+            {"apts", m.apartments}, {"fund", m.fund}, {"owed", m.owed}, {"init", m.initialFund}, {"fee", m.fee}};
+}
+static json J(const DataConn::MonthlyBill& b) {
+    return {{"id", b.id}, {"b", b.building_id}, {"op", b.op_id}, {"ym", b.ym}, {"status", b.status}, {"resolved", b.resolved_date}, {"note", b.note},
+            {"created", b.created_at}, {"total", b.total}, {"covered", b.covered}, {"collected", b.collected}, {"owed", b.owed}, {"whole", b.whole}};
+}
+static json J(const DataConn::BillReason& r) { return {{"reason", r.reason}, {"amount", r.amount}, {"partner_id", r.partner_id}, {"partner", r.partner}, {"fee", r.is_fee}}; }
+static json J(const DataConn::BillShare& s) {
+    return {{"u", s.user_id}, {"apt", s.apartment_id}, {"name", s.name}, {"apartment", s.apartment}, {"charges", s.charges}, {"amount", s.amount}, {"paid", s.paid}, {"balance", s.balance}};
+}
+
+static void ScenarioMonthly(DataConn& d, Log& L) {
+    int bid = -1; for (auto& b : d.getBuildings()) if (b.address == "MANAGED 9") bid = b.id;
+    const int a1 = d.addApartment(bid, "Μ1"), a2 = d.addApartment(bid, "Μ2"), a3 = d.addApartment(bid, "Μ3");
+    DataConn::Resident r; r.start_date = "2026-01-01";
+    r.apartment_id = a1; r.full_name = "Ένοικος Ένα"; d.addResident(r);
+    r.apartment_id = a2; r.full_name = "Ένοικος Δύο"; d.addResident(r);
+    int u1 = -1, u2 = -1; for (auto& x : d.getResidents(bid, false)) { if (x.apartment_id == a1) u1 = x.user_id; if (x.apartment_id == a2) u2 = x.user_id; }
+    const int bc = d.buildingClientId(bid);
+    L.add("monthly.ids", {bid, a1, a2, a3, u1, u2, bc > 0, d.buildingClientId(999999)});
+    L.add("managed", {J(d.pageManagedBuildings("", {}, 0, 50)), d.countManagedBuildings(""), J(d.pageManagedBuildings("managed", {{7, false}, {1, true}}, 0, 10)),
+                      d.countManagedBuildings("nothing like it"), d.lastBillFee(bid)});
+    using R = DataConn::BillReason;
+    auto share = [](int apt, int user, double amount) { JointShare s; s.apartment_id = apt; s.user_id = user; s.amount = amount; return s; };
+    auto fee = [](double a) { R x; x.reason = "Αμοιβή διαχείρισης (δική μας)"; x.amount = a; x.is_fee = true; return x; };
+    std::vector<R> lines = { {"ΔΕΗ", 60}, {"Καθαριότητα", 40}, fee(20) };
+    std::vector<JointShare> sh = { share(a1, u1, 50), share(a2, u2, 40), share(a3, bc, 30) };
+    L.add("addMonthlyBill.refused", {d.addMonthlyBill(bid, "2026-13", "", lines, sh), d.takeLastError(),
+                                     d.addMonthlyBill(bid, "2026-01", "", { {"ΔΕΗ", 60}, fee(10), fee(10) }, sh), d.takeLastError(),
+                                     d.addMonthlyBill(bid, "2026-01", "", { {"ΔΕΗ", 120}, fee(-1) }, sh), d.takeLastError(),
+                                     d.addMonthlyBill(bid, "2026-01", "", { {"  ", 120} }, sh), d.takeLastError(),
+                                     d.addMonthlyBill(bid, "2026-01", "", { {"ΔΕΗ", 100} }, sh), d.takeLastError(),
+                                     d.addMonthlyBill(999999, "2026-01", "", lines, sh), d.takeLastError()});
+    const int m1 = d.addMonthlyBill(bid, "2026-01", "πρώτος μήνας", lines, sh);
+    L.add("addMonthlyBill", {m1 > 0, d.takeLastError(), d.addMonthlyBill(bid, "2026-02", "", lines, sh), d.takeLastError()});
+    L.add("bill", {J(d.getMonthlyBills(bid, "", false)), J(d.getMonthlyBills(bid, "2026-01", true)), J(d.getBillReasons(m1)), J(d.getBillShares(m1)), d.lastBillFee(bid)});
+
+    // the first resident pays his share in full; the month can no longer be cancelled
+    auto pay = [&](int user, double amount, int charge) { MoneyPayment m; m.user_id = user; m.pay_date = "2026-02-05"; m.amount = amount; return d.recordPayment(m, {{-1, charge, amount}}, nullptr) > 0; };
+    auto chargeOf = [&](int user, int apt) { for (auto& s : d.getBillShares(m1)) if (s.user_id == user && s.apartment_id == apt && !s.charges.empty()) return s.charges.back(); return -1; };
+    L.add("pay.u1", {pay(u1, 50, chargeOf(u1, a1)), d.takeLastError()});
+    L.add("cancel.collected", {d.cancelMonthlyBill(m1), d.takeLastError(), d.cancelMonthlyBill(999999), d.takeLastError()});
+
+    // correction 1: ΔΕΗ 60 -> 30, the first resident's share 50 -> 20: he paid 50, 30 go back to him
+    double back = -1;
+    L.add("edit.1", {d.editMonthlyBill(m1, "διόρθωση", { {"ΔΕΗ", 30}, {"Καθαριότητα", 40}, fee(20) }, { share(a1, u1, 20), share(a2, u2, 40), share(a3, bc, 30) }, &back), back, d.takeLastError()});
+    L.add("bill.1", {J(d.getMonthlyBills(bid, "", false)), J(d.getBillShares(m1)), J(d.getBillReasons(m1))});
+    // correction 2: the first resident takes over Μ3 (30); his share of Μ1 goes 20 -> 10 and the 10 pays Μ3: nothing back
+    L.add("edit.2", {d.editMonthlyBill(m1, "δεύτερη", { {"ΔΕΗ", 20}, {"Καθαριότητα", 40}, fee(20) }, { share(a1, u1, 10), share(a2, u2, 40), share(a3, u1, 30) }, &back), back, d.takeLastError()});
+    L.add("bill.2", {J(d.getMonthlyBills(bid, "", false)), J(d.getBillShares(m1))});
+    L.add("edit.refused", {d.editMonthlyBill(m1, "", { {"ΔΕΗ", 20} }, { share(a1, u1, 10) }, &back), d.takeLastError(),
+                           d.editMonthlyBill(m1, "", { {"ΔΕΗ", 20}, fee(5), fee(5) }, {}, &back), d.takeLastError(),
+                           d.editMonthlyBill(999999, "", lines, sh, &back), d.takeLastError()});
+
+    // paying it: not while residents owe and the fund is empty; then everyone pays and it closes
+    L.add("resolve.short", {d.resolveMonthlyBill(m1, "2026-02-28"), d.takeLastError()});
+    L.add("pay.rest", {pay(u1, 20, chargeOf(u1, a3)), pay(u2, 40, chargeOf(u2, a2)), d.takeLastError()});
+    L.add("resolve", {d.resolveMonthlyBill(m1, "2026-02-28"), d.resolveMonthlyBill(m1, "2026-02-28"), d.takeLastError(),
+                      d.editMonthlyBill(m1, "", lines, sh, &back), d.takeLastError(), d.cancelMonthlyBill(m1), d.takeLastError()});
+
+    // the next month, the whole building as one (no split), logged by mistake and cancelled
+    const int m2 = d.addMonthlyBill(bid, "2026-02", "όλη", { {"Ασανσέρ", 75}, fee(25) }, {});
+    L.add("whole", {m2 > 0, d.takeLastError(), J(d.getBillShares(m2)), d.lastBillFee(bid), J(d.pageManagedBuildings("", {}, 0, 50))});
+    L.add("whole.cancel", {d.cancelMonthlyBill(m2), d.takeLastError(), J(d.getMonthlyBills(bid, "", false)), d.lastBillFee(bid)});
+    L.add("errors.monthly", d.takeLastError());
+}
+
 // ---- compare two database files ----
 static std::vector<std::string> Dump(const fs::path& file) {
     std::vector<std::string> out;
@@ -465,11 +535,12 @@ int main(int argc, char** argv) {
     }
 
     Log viaSqlite, viaApi;
-    { SqliteConn local((dir / "a.db").string()); Scenario(local, viaSqlite); ScenarioResidents(local, viaSqlite); ScenarioServices(local, viaSqlite); ScenarioMoney(local, viaSqlite); }
+    { SqliteConn local((dir / "a.db").string()); Scenario(local, viaSqlite); ScenarioResidents(local, viaSqlite); ScenarioServices(local, viaSqlite); ScenarioMoney(local, viaSqlite); ScenarioMonthly(local, viaSqlite); }
     Scenario(api, viaApi);
     ScenarioResidents(api, viaApi);
     ScenarioServices(api, viaApi);
     ScenarioMoney(api, viaApi);
+    ScenarioMonthly(api, viaApi);
     stop();
 
     if (std::getenv("PARITY_SHOW")) for (auto& l : viaSqlite.lines) std::printf("%s\n", l.c_str());   // PARITY_SHOW=1: print every answer

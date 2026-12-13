@@ -30,16 +30,16 @@ void DrawNoteDialog() {
     g_noteDialogWasOpen = g_showNoteDialog;
     if (!g_showNoteDialog) return;
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_Appearing);
-    if (BeginGuardedModal("Σημείωση", g_showNoteDialog, ImGuiWindowFlags_AlwaysAutoResize, []() {
+    if (BeginGuardedModal("Σημείωση", g_showNoteDialog, ImGuiWindowFlags_None, []() {
         std::vector<FieldDiff> d; if (!g_noteDialogIsEdit) return d;
         for (auto& n : g_app.notes) if (n.id == g_noteDialogId) {
             DiffAdd(d, "Τίτλος", n.title, nb_title); DiffAdd(d, "Περιεχόμενο", n.content, nb_content);
         }
         return d; })) {
-        ImGui::InputText("Τίτλος", nb_title, sizeof(nb_title));
-        ImGui::InputTextMultiline("Περιεχόμενο", nb_content, sizeof(nb_content), ImVec2(0, 150));
+        UiInputText("Τίτλος", nb_title, sizeof(nb_title));
+        UiInputTextMultiline("Περιεχόμενο", nb_content, sizeof(nb_content), ImVec2(0, 150));
         ImGui::Spacing();
-        if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) {
+        if (FormButton("Αποθήκευση", ImVec2(150, 0))) {
             Note n; n.title = nb_title; n.content = nb_content;
             bool isEdit = g_noteDialogIsEdit; int nid = g_noteDialogId;
             RequestConfirm(isEdit ? "Αλλαγή σημείωσης" : "Νέα σημείωση", { {"Τίτλος", "-", n.title} }, [isEdit, nid, n]() {
@@ -50,7 +50,13 @@ void DrawNoteDialog() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_showNoteDialog = false; ImGui::CloseCurrentPopup(); }
+        if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_showNoteDialog = false; ImGui::CloseCurrentPopup(); }
+        if (g_noteDialogIsEdit && g_noteDialogId > 0) {
+            const int id = g_noteDialogId; std::string t; for (auto& n : g_app.notes) if (n.id == id) t = n.title;
+            DeleteButtonBottomRight("Διαγραφή σημείωσης", "Σημείωση", t.empty() ? "(χωρίς τίτλο)" : t, nullptr, [id]() -> std::string {
+                if (!g_app.conn->removeNote(id)) return g_app.conn->takeLastError();
+                g_app.reloadNotes(); return ""; }, [] { g_showNoteDialog = false; });
+        }
         ImGui::EndPopup();
     }
 }
@@ -89,11 +95,6 @@ void DrawNotesScreen() {
         ImGui::SetCursorPosY(cardH - 46);
         ImGui::TextDisabled("%s", DateGr(n.created_at).c_str());
         if (ImGui::SmallButton("Επεξ.")) OpenEditNote(n);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Διαγρ.")) {
-            int id = n.id;
-            RequestConfirm("Διαγραφή σημείωσης", { {"Τίτλος", n.title, "(διαγραφή)"} }, [id]() { g_app.conn->removeNote(id); g_app.reloadNotes(); });
-        }
         EndCard();
         ImGui::PopStyleColor(3);
         ImGui::PopID();

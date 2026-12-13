@@ -1,0 +1,15 @@
+# needs 01-02 (the building client, under management)
+log ---- T6. a building under management cannot be deleted: a message says to end the management first
+click Πελάτες | win=##nav
+wait 8
+click 1 | win=userstable | at=0.02
+wait 8
+click Επεξεργασία | win=Καρτέλα πελάτη
+wait 3
+click Διαγραφή πελάτη | win=Στοιχεία Πελάτη
+wait 3
+shot T6_managed_building_refused
+click OK | win=Ειδοποίηση
+wait 3
+check SELECT COUNT(*) FROM user_deletions => 0
+quit

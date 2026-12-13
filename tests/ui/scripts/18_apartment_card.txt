@@ -1,0 +1,43 @@
+# The resident card is the apartment's card: the apartment, who lives there now, every resident it had,
+# then the owings with ticks (collect only the ticked ones), the movements and the payments. After 01-07.
+wait 10
+log ---- A1. from the search: a resident opens his apartment's card
+click Περισσότερα | win=##nav
+wait 2
+click Αναζήτηση | win=##nav
+wait 4
+field ##sqall = Ζήσης
+wait 6
+click Μόνο Διαχείριση ►
+wait 4
+click ##row | n=1
+wait 4
+expect Επεξεργασία
+expect Επισκόπηση
+shot A1_apartment_overview
+log ---- A2. owings: untick all, then tick one and collect just that
+click ~Οφειλές
+wait 3
+click Κανένα
+wait 2
+expect ~Είσπραξη επιλεγμένων (0
+click ##pick | n=1
+wait 2
+expect ~Είσπραξη επιλεγμένων (1
+shot A2_one_ticked
+click ~Είσπραξη επιλεγμένων (1
+wait 4
+expect Καταχώριση
+shot A2b_collect_form
+key Escape
+wait 2
+log ---- A3. payments and movements
+click ~Πληρωμές (
+wait 3
+shot A3_payments
+click Κινήσεις
+wait 3
+shot A3b_moves
+closewin Διαμέρισμα
+wait 2
+quit

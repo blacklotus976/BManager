@@ -1,4 +1,5 @@
 // Buildings and apartments: totals, apartment timelines, a building's details and charges.
+#include "Validate.h"
 #include "Ui.h"
 
 // this file's own functions, used above where they are defined
@@ -110,18 +111,27 @@ void DrawBuildingDialogs() {
     g_bldgDialogWasOpen = g_showBldgDialog;
     if (g_showBldgDialog) {
         ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_Appearing);
-        if (BeginGuardedModal("Στοιχεία Πολυκατοικίας", g_showBldgDialog, ImGuiWindowFlags_AlwaysAutoResize, []() {
+        if (BeginGuardedModal("Στοιχεία Πολυκατοικίας", g_showBldgDialog, ImGuiWindowFlags_None, []() {
             std::vector<FieldDiff> d; if (!g_bldgDialogIsEdit) return d;
             Building o = g_app.conn->getBuildingById(g_bldgDialogId);
             DiffAdd(d, "Διεύθυνση", o.address, bd_addr.str()); DiffAdd(d, "Περιοχή", o.area, bd_area.str());
             DiffAdd(d, "Τ.Κ.", o.postal_code, bd_postal.str()); DiffAdd(d, "ΑΦΜ", o.afm, bd_afm.str());
             return d; })) {
-            ImGui::InputText("Διεύθυνση", bd_addr.data, sizeof(bd_addr.data));
-            ImGui::InputText("Περιοχή", bd_area.data, sizeof(bd_area.data));
-            ImGui::InputText("Τ.Κ.", bd_postal.data, sizeof(bd_postal.data));
-            ImGui::InputText("ΑΦΜ πολυκατοικίας", bd_afm.data, sizeof(bd_afm.data));
+            // what is wrong shows in red under the field, and Save waits until it is right
+            const ImVec4 red(0.9f, 0.3f, 0.3f, 1); std::string formErr;
+            auto err = [&](const std::string& e) { if (!e.empty()) { ImGui::TextColored(red, "%s", e.c_str()); if (formErr.empty()) formErr = e; } };
+            UiInputText("Διεύθυνση", bd_addr.data, sizeof(bd_addr.data));
+            err(VTrim(bd_addr.str()).empty() ? "Η διεύθυνση είναι υποχρεωτική." : "");
+            UiInputText("Περιοχή", bd_area.data, sizeof(bd_area.data));
+            UiInputNumber("Τ.Κ.", bd_postal.data, sizeof(bd_postal.data));
+            err(CheckTk(bd_postal.str()));
+            UiInputNumber("ΑΦΜ πολυκατοικίας", bd_afm.data, sizeof(bd_afm.data));
+            err(CheckAfm(bd_afm.str()));
             ImGui::Spacing();
-            if (ImGui::Button("Αποθήκευση", ImVec2(150, 0)) && !bd_addr.str().empty()) {
+            ImGui::BeginDisabled(!formErr.empty());
+            const bool save = FormButton("Αποθήκευση", ImVec2(150, 0));
+            ImGui::EndDisabled();
+            if (save) {
                 Building nb; nb.address = bd_addr.str(); nb.area = bd_area.str();
                 nb.postal_code = bd_postal.str(); nb.afm = bd_afm.str();
                 if (g_bldgDialogIsEdit) {
@@ -139,7 +149,16 @@ void DrawBuildingDialogs() {
                 g_showBldgDialog = false; ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_showBldgDialog = false; ImGui::CloseCurrentPopup(); }
+            if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_showBldgDialog = false; ImGui::CloseCurrentPopup(); }
+            if (g_bldgDialogIsEdit && g_bldgDialogId > 0) {
+                const int id = g_bldgDialogId;
+                DeleteButtonBottomRight("Διαγραφή πολυκατοικίας", "Πολυκατοικία", bd_addr.str(), [id]() -> std::string {
+                    if (g_app.conn->isBuildingManaged(id))
+                        return "Η πολυκατοικία είναι υπό διαχείριση. Τερματίστε πρώτα τη διαχείριση (Διαχείριση → η πολυκατοικία → «Τέλος διαχείρισης») και μετά διαγράψτε.";
+                    return ""; }, [id]() -> std::string {
+                    if (!g_app.conn->removeBuilding(id)) return g_app.conn->takeLastError();
+                    g_app.reloadUsers(); return ""; }, [] { g_showBldgDialog = false; });
+            }
             ImGui::EndPopup();
         }
     }
@@ -148,7 +167,7 @@ void DrawBuildingDialogs() {
     g_aptDialogWasOpen = g_showAptDialog;
     if (g_showAptDialog) {
         ImGui::SetNextWindowSize(ImVec2(360, 0), ImGuiCond_Appearing);
-        if (BeginGuardedModal("Διαμέρισμα", g_showAptDialog, ImGuiWindowFlags_AlwaysAutoResize, []() {
+        if (BeginGuardedModal("Διαμέρισμα", g_showAptDialog, ImGuiWindowFlags_None, []() {
             std::vector<FieldDiff> d; if (!g_aptDialogIsEdit) return d;
             std::string old;
             for (auto& b : g_app.conn->getBuildings())
@@ -156,25 +175,35 @@ void DrawBuildingDialogs() {
             DiffAdd(d, "Ετικέτα", old, ad_label.str());
             return d; })) {
             if (ImGui::IsWindowAppearing()) { ad_residents.clear(); if (!g_aptDialogIsEdit) { ad_residents.emplace_back(); ad_residents.back().from = CurrentDateString(); } }
-            ImGui::InputText("Ετικέτα (π.χ. Α1, 2ος)", ad_label.data, sizeof(ad_label.data));
+            const ImVec4 red(0.9f, 0.3f, 0.3f, 1); std::string formErr;
+            UiInputText("Ετικέτα (π.χ. Α1, 2ος)", ad_label.data, sizeof(ad_label.data));
+            if (VTrim(ad_label.str()).empty()) { formErr = "Η ετικέτα είναι υποχρεωτική."; ImGui::TextColored(red, "%s", formErr.c_str()); }
             if (!g_aptDialogIsEdit) {          // its residents right away (optional: an empty line is skipped)
                 SectionTitle("Ένοικοι (προαιρετικά · μπαίνουν μαζί με το διαμέρισμα)");
                 for (size_t i = 0; i < ad_residents.size(); ) {
                     auto& r = ad_residents[i];
                     ImGui::PushID((int)i);
-                    ImGui::SetNextItemWidth(210); ImGui::InputTextWithHint("##arname", "ονοματεπώνυμο", r.name.data, sizeof(r.name.data)); ImGui::SameLine();
-                    ImGui::SetNextItemWidth(120); ImGui::InputTextWithHint("##arphone", "τηλέφωνο", r.phone.data, sizeof(r.phone.data)); ImGui::SameLine();
-                    ImGui::SetNextItemWidth(190); ImGui::InputTextWithHint("##aremail", "email", r.email.data, sizeof(r.email.data)); ImGui::SameLine();
+                    ImGui::SetNextItemWidth(210); UiInputTextWithHint("##arname", "ονοματεπώνυμο", r.name.data, sizeof(r.name.data)); ImGui::SameLine();
+                    ImGui::SetNextItemWidth(120); UiInputNumberWithHint("##arphone", "τηλέφωνο", r.phone.data, sizeof(r.phone.data)); ImGui::SameLine();
+                    ImGui::SetNextItemWidth(190); UiInputTextWithHint("##aremail", "email", r.email.data, sizeof(r.email.data)); ImGui::SameLine();
                     ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("από"); ImGui::SameLine(); DatePicker("arfrom", r.from, ImVec2(0, 1)); ImGui::SameLine();
                     const bool gone = ImGui::SmallButton("x");
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Αφαίρεση της γραμμής");
+                    {   // the same rules as the residents' first row: a phone or email needs a name, and must look right
+                        std::string e = CheckPhone(r.phone.str()); if (e.empty()) e = CheckEmail(r.email.str());
+                        if (e.empty() && VTrim(r.name.str()).empty() && (!VTrim(r.phone.str()).empty() || !VTrim(r.email.str()).empty())) e = "Ο ένοικος θέλει ονοματεπώνυμο.";
+                        if (!e.empty()) { ImGui::TextColored(red, "%s", e.c_str()); if (formErr.empty()) formErr = e; }
+                    }
                     ImGui::PopID();
                     if (gone) ad_residents.erase(ad_residents.begin() + (long)i); else i++;
                 }
                 if (ImGui::SmallButton("+ Άλλος ένοικος")) { ad_residents.emplace_back(); ad_residents.back().from = CurrentDateString(); }
             }
             ImGui::Spacing();
-            if (ImGui::Button("Αποθήκευση", ImVec2(150, 0)) && !ad_label.str().empty()) {
+            ImGui::BeginDisabled(!formErr.empty());
+            const bool save = FormButton("Αποθήκευση", ImVec2(150, 0));
+            ImGui::EndDisabled();
+            if (save) {
                 std::string label = ad_label.str();
                 int id = g_aptDialogId, bid = g_aptDialogBuilding;
                 if (g_aptDialogIsEdit)
@@ -196,7 +225,13 @@ void DrawBuildingDialogs() {
                 g_showAptDialog = false; ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_showAptDialog = false; ImGui::CloseCurrentPopup(); }
+            if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_showAptDialog = false; ImGui::CloseCurrentPopup(); }
+            if (g_aptDialogIsEdit && g_aptDialogId > 0) {
+                const int id = g_aptDialogId;
+                DeleteButtonBottomRight("Διαγραφή διαμερίσματος", "Διαμέρισμα", ad_label.str(), nullptr, [id]() -> std::string {
+                    if (!g_app.conn->removeApartment(id)) return g_app.conn->takeLastError();
+                    g_app.reloadUsers(); return ""; }, [] { g_showAptDialog = false; });
+            }
             ImGui::EndPopup();
         }
     }
@@ -308,7 +343,7 @@ static void DrawBuildingApartments(const BuildingAgg& b) {
     if (lastB != b.b.id) { lastB = b.b.id; pager.Reset(); g_bldSelApt = -1; }
     if (ImGui::Checkbox("Εμφάνιση προηγούμενων ενοίκων", &history)) pager.Reset();
     ImGui::SameLine(); ImGui::SetNextItemWidth(260);
-    if (ImGui::InputTextWithHint("##bapq", "Αναζήτηση διαμερίσματος ή ενοίκου...", q, sizeof(q))) pager.Reset();
+    if (UiInputTextWithHint("##bapq", "Αναζήτηση διαμερίσματος ή ενοίκου...", q, sizeof(q))) pager.Reset();
 
     struct Row { const AptAgg* a; StaySeg s; bool first; };
     static Cached<std::vector<Row>> cache;
@@ -360,13 +395,6 @@ static void DrawBuildingApartments(const BuildingAgg& b) {
                     g_showAptDialog = true; g_aptDialogIsEdit = true; g_aptDialogId = r.a->apt.id;
                     g_aptDialogBuilding = b.b.id; ad_label.set(r.a->apt.label);
                 }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("X")) {
-                    int id = r.a->apt.id; std::string lbl = r.a->apt.label;
-                    RequestConfirm("Διαγραφή διαμερίσματος (οι κάτοικοι μένουν χωρίς διαμέρισμα)",
-                                   { {"Διαμέρισμα", lbl, "(διαγραφή)"} }, [id]() {
-                        g_app.conn->removeApartment(id); g_app.reloadUsers(); });
-                }
             }
                 }
                 else CellText(text(r, c).c_str()); },
@@ -403,7 +431,7 @@ static void DrawBuildingClientCharges(int buildingId) {
     CellText((u.phone.empty() ? std::string("χωρίς τηλέφωνο") : u.phone).c_str()); ImGui::SameLine();
     ImGui::TextDisabled("·"); ImGui::SameLine(); CellText((u.email.empty() ? std::string("χωρίς email") : u.email).c_str());
     ImGui::SameLine(); if (ImGui::SmallButton("Στοιχεία πελάτη…")) OpenEditUser(u);
-    if (ImGui::Button("+ Χρέωση")) OpenClientCharge(uid);
+    if (ImGui::Button("+ Χρέωση")) OpenQuickCharge(uid, -1, -1);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Υπηρεσία ή πακέτο στην πολυκατοικία, όπως σε κάθε πελάτη");
     ImGui::SameLine(); if (ImGui::Button("Είσπραξη")) OpenRecordPayment(uid);
     DataConn::PaymentFilter f; f.userId = uid; f.direction = "in";
@@ -533,13 +561,6 @@ static void DrawBuildingDetail(const BuildingAgg& b) {
     if (ImGui::Button("Επεξεργασία πολυκατοικίας")) {
         g_showBldgDialog = true; g_bldgDialogIsEdit = true; g_bldgDialogId = b.b.id;
         bd_addr.set(b.b.address); bd_area.set(b.b.area); bd_postal.set(b.b.postal_code); bd_afm.set(b.b.afm);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Διαγραφή πολυκατοικίας")) {
-        int id = b.b.id; std::string name = b.displayName;
-        RequestConfirm("Διαγραφή πολυκατοικίας (οι κάτοικοι μένουν χωρίς διαμέρισμα)",
-                       { {"Πολυκατοικία", name, "(διαγραφή)"} }, [id]() {
-            g_app.conn->removeBuilding(id); g_app.reloadUsers(); });
     }
     ImGui::SameLine();
     if (ImGui::Button("+ Διαμέρισμα")) {
@@ -673,7 +694,7 @@ void DrawApartmentsScreen() {
     // ================================================================ LEFT: buildings -> apartments
     ImGui::BeginChild("aptlist", ImVec2(leftW, -1), true);
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##aptsearch", "Αναζήτηση: διεύθυνση, περιοχή, Τ.Κ., ΑΦΜ, διαμέρισμα ή κάτοικος...", apt_search.data, sizeof(apt_search.data));
+    UiInputTextWithHint("##aptsearch", "Αναζήτηση: διεύθυνση, περιοχή, Τ.Κ., ΑΦΜ, διαμέρισμα ή κάτοικος...", apt_search.data, sizeof(apt_search.data));
     const std::string q = apt_search.str();
     ImGui::TextDisabled("%d πολυκατοικίες · %d διαμερίσματα (και τα κενά)", (int)blds.size(), allApts);
     ImGui::Separator();

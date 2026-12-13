@@ -22,6 +22,7 @@
 // database when the list can ask it) and the Excel export of what the list shows.
 #pragma once
 #include "AppCore.h"
+#include "ListSheet.h"
 
 // ---- columns ------------------------------------------------------------------------------------------------------
 // A column: its name (also its key in columns.ini), ImGui flags, a width hint, and whether it sorts / filters / moves
@@ -111,7 +112,8 @@ public:
     char q[128] = "";                            // the search over every column
     ListData data;                               // where the rows come from (set every frame, cleared by End)
     bool autoPage = true;                        // a page is as many rows as fit (false: the list sets pager.pageSize itself)
-    int freezeCols = 0;                          // columns that stay in view while the table scrolls sideways
+    int freezeCols = 0;
+    bool rememberOrder = true;                   // false: the column order is not saved in columns.ini (columns that change all the time)                          // columns that stay in view while the table scrolls sideways
 
     bool Filtered() const { return q[0] || cf.any(); }
     void ClearFilters() { q[0] = 0; cf = {}; pager.Reset(); }
@@ -120,6 +122,7 @@ public:
 
     // ---- its numbers (the first call counts; later ones change nothing)
     void Numbers(std::initializer_list<ListNumCol> cols);
+    void Numbers(const std::vector<ListNumCol>& cols);                  // columns known only at run time
     void RowParts(std::initializer_list<const char*> names);
 
     // ---- rows in memory: the list filters, sorts and pages them itself. textOf(row, col) -> what the column shows.
@@ -140,6 +143,32 @@ public:
     bool Begin(const std::string& listId, const char* tableId, const ListColDef* cols, int ncols, ImGuiTableFlags flags,
                const ImVec2& size = ImVec2(0.0f, 0.0f));
     void Row(ImGuiTableRowFlags flags = 0, float minHeight = 0.0f);     // the next row of the list
+    // The empty first row for a new entry ("–" in the numbers strip, never counted, sorted or summed). Click one of its
+    // cells to write in it; Tab / Shift+Tab go to the next / previous, Esc stops writing (Esc again empties the row). Enter saves: commit(values by column, error)
+    // creates the entry with the screen's own checks; true = done, the row empties again for the next one; false = nothing was
+    // created, what was written stays and the error shows on the row. Call it right after Begin(), before the rows.
+    using AddVals = std::map<int, std::string>;
+    // One cell of the first row: text, or one of fixed choices (a dropdown). `required(values)` says if it must be filled
+    // (it may depend on another cell: a building needs its address); `check(text)` says what is wrong with what was typed.
+    // A cell that is wrong turns red with the reason; Enter saves only when every cell is right and every needed one filled.
+    struct AddField {
+        int col = -1;
+        std::vector<std::string> choices;                                // not empty: a dropdown of these
+        std::function<bool(const AddVals&)> required;                    // empty: never
+        std::function<std::string(const std::string&)> check;            // empty: anything
+        const char* hint = nullptr;                                      // shown in the empty cell («υποχρεωτικό» when needed)
+        std::string def;                                                 // the value it starts with (a choice's first pick)
+        std::string how;                                                 // how to fill it (empty: worked out from `check`: phone, email, amount...)
+        bool extra = false;                                              // the «Επιπλέον» key/value data: a click opens a small window to fill it (kept as JSON)
+        bool number = false;                                             // a number (amount, %): no Aa / EN-ΕΛ marks (set by itself for an amount check)
+    };
+    // the first row can be turned off per list in its «...» menu (kept in lists.ini next to the database)
+    static bool AddRowOn(const std::string& listId);
+    void AddRow(const std::vector<AddField>& fields, const std::function<bool(const AddVals&, std::string& err)>& commit);
+    void AddRow(const std::vector<int>& writable, const std::function<bool(const AddVals&, std::string& err)>& commit);
+    static std::function<bool(const AddVals&)> Always() { return [](const AddVals&) { return true; }; }
+    // for lists drawn by DrawMiniListN: set before drawing, the list draws its empty first row (once; cleared when drawn)
+    std::vector<int> offerAddCols; std::vector<AddField> offerAddFields; std::function<bool(const AddVals&, std::string& err)> offerAdd;   // fields: with checks / choices (else just the columns)
     int Pos(int logical) const;                                          // where a column is on screen
     bool Col(int logical) { return ImGui::TableSetColumnIndex(Pos(logical)); }
     void End();                                                          // the «Σύνολο» row, the table's end, menu / Excel
@@ -163,6 +192,10 @@ private:
     std::map<ImGuiID, std::shared_ptr<Table>> tables_;
     Table* cur_ = nullptr;
     void FillRowSum(Table& t);
+    void FillFormulas(Table& t);
+    SheetRefs Refs() const;                                              // the columns a formula sees: A, B, C... in the screen's own order
+    void OpenSheet(Table& t, bool fullScreen);
+    void SheetWindow(Table& t, const std::string& title);               // the list as a spreadsheet (full screen or a window)
     void SetupColumns(Table& t);
     void HeaderRow(Table& t);
     void Remember();
@@ -360,7 +393,7 @@ void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, c
     if (dbTotals) g.data.totals = [&g, dbTotals]() -> std::vector<double> { return dbTotals(); };
     // many columns keep their natural widths and scroll sideways (a squeezed header is unreadable); columns nobody filled in take no room
     // a table that scrolls sideways gets the height of its rows (else Dear ImGui squeezes it into what is left of the window)
-    const int shownRows = std::max(1, std::min(g.pager.pageSize, g.pager.total - g.pager.offset)) + (g.SumRowShown() ? 1 : 0);
+    const int shownRows = std::max(1, std::min(g.pager.pageSize, g.pager.total - g.pager.offset)) + (g.SumRowShown() ? 1 : 0) + (g.offerAdd ? 1 : 0);
     const float listH = n > 7 ? ImGui::GetTextLineHeight() * 2.0f + ImGui::GetStyle().CellPadding.y * 2.0f + 8.0f
                               + shownRows * (ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f + 1.0f) + ImGui::GetStyle().ScrollbarSize + 4.0f : 0.0f;
     if (g.Begin(id, "##list", cols, n, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable | (n > 7 ? ImGuiTableFlags_ScrollX : 0), ImVec2(0, listH))) {
@@ -368,8 +401,10 @@ void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, c
             if (!cols[c].arrows) continue;
             bool any = false; int seen = 0;
             for (auto& r : all) { if (++seen > 500) { any = true; break; } if (!text(r, c).empty()) { any = true; break; } }
+            if (g.offerAdd && (std::find(g.offerAddCols.begin(), g.offerAddCols.end(), c) != g.offerAddCols.end() || std::any_of(g.offerAddFields.begin(), g.offerAddFields.end(), [c](const ListView::AddField& f) { return f.col == c; }))) any = true;   // a column to write in stays
             ImGui::TableSetColumnEnabled(g.Pos(c), any && (kReceipts || !ListIsDocCol(cols[c].name)));
         }
+        if (g.offerAdd) { auto commit = std::move(g.offerAdd); g.offerAdd = {}; if (!g.offerAddFields.empty()) g.AddRow(g.offerAddFields, commit); else g.AddRow(g.offerAddCols, commit); }
         for (int i = g.pager.offset; i < std::min(g.pager.total, g.pager.offset + g.pager.pageSize); i++) {
             ImGui::PushID(i); g.Row();
             ImGuiID rowId = 0;

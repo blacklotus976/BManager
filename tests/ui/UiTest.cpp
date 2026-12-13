@@ -8,6 +8,7 @@
 // Every frame waits for the previous step's input to land. A target that does not show up within a few seconds fails the step
 // (logged with a screenshot) and the script goes on. The log and the screenshots go to BM_UI_OUT.
 #include "UiTest.h"
+#include "AppCore.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
@@ -72,7 +73,7 @@ Target ParseTarget(const std::string& spec) {
 }
 bool LabelMatch(const Target& t, const std::string& full) {
     const std::string vis = full.substr(0, full.find("##"));
-    if (t.contains) return vis.find(t.label) != std::string::npos;
+    if (t.contains) return vis.find(t.label) != std::string::npos || (t.label.rfind("##", 0) == 0 && full.find(t.label) != std::string::npos);
     return vis == t.label || full == t.label;
 }
 bool Visible(const Item& it) {
@@ -122,7 +123,8 @@ void Key(ImGuiKey k, bool down) { g_queue.push_back([k, down](ImGuiIO& io) { io.
 void Tap(ImGuiKey k) { Key(k, true); Key(k, false); }
 void Chord(ImGuiKey mod, ImGuiKey k) { Key(mod, true); Key(k, true); Key(k, false); Key(mod, false); }
 void Text(const std::string& s) { g_queue.push_back([s](ImGuiIO& io) { io.AddInputCharactersUTF8(s.c_str()); }); }
-void Click(ImVec2 p, int b, int times) { MoveTo(p); Idle(1); for (int i = 0; i < times; i++) { Button(b, true); Button(b, false); } Idle(2); }
+void Click(ImVec2 p, int b, int times) { MoveTo(ImVec2(p.x + 1.0f, p.y + 1.0f)); Idle(1); MoveTo(p); Idle(1);   // a real mouse moves first (after keys Dear ImGui ignores hover until it does)
+    for (int i = 0; i < times; i++) { Button(b, true); Button(b, false); } Idle(2); }
 ImGuiKey KeyByName(const std::string& n) {
     static const std::pair<const char*, ImGuiKey> k[] = { {"Enter", ImGuiKey_Enter}, {"Tab", ImGuiKey_Tab}, {"Escape", ImGuiKey_Escape}, {"Backspace", ImGuiKey_Backspace},
         {"Delete", ImGuiKey_Delete}, {"Up", ImGuiKey_UpArrow}, {"Down", ImGuiKey_DownArrow}, {"Left", ImGuiKey_LeftArrow}, {"Right", ImGuiKey_RightArrow},
@@ -241,8 +243,32 @@ bool Step(const std::string& rawLine) {
         { const int r = need(t, it); if (r != 1) return r == 2; }
         Click(Centre(*it), 0, 1); Chord(ImGuiMod_Ctrl, ImGuiKey_A); Tap(ImGuiKey_Backspace);
         if (!text.empty()) Text(text);
-        Idle(1); Tap(ImGuiKey_Enter); Idle(2);
+        Idle(1); g_queue.push_back([](ImGuiIO&) { FormIgnoreNextEnter(); }); Tap(ImGuiKey_Enter); Idle(2);
         Pass("field '" + t.label + "' = '" + text + "'");
+        return true;
+    }
+    if (cmd == "closewin") {            // closewin <window title start> : clicks the × of its title bar
+        ImGuiWindow* w = nullptr;
+        for (ImGuiWindow* x : ImGui::GetCurrentContext()->Windows) if (x->Active && std::string(x->Name).rfind(rest, 0) == 0 && !(x->Flags & ImGuiWindowFlags_ChildWindow)) w = x;
+        if (!w) { Fail("closewin: no window '" + rest + "'"); return true; }
+        const ImRect tb = w->TitleBarRect();
+        const float fs = ImGui::GetFontSize();
+        Click(ImVec2(tb.Max.x - ImGui::GetStyle().FramePadding.x - fs * 0.5f, tb.GetCenter().y), 0, 1); Idle(3);
+        Pass("closewin '" + rest + "'");
+        return true;
+    }
+    if (cmd == "dragcorner") {          // dragcorner <window title start> => dx,dy : drags the bottom-right corner (resizes the window)
+        const size_t arrow = rest.find(" => ");
+        if (arrow == std::string::npos) { Fail("dragcorner: no ' => '"); return true; }
+        const std::string title = rest.substr(0, arrow); ImGuiWindow* w = nullptr;
+        for (ImGuiWindow* x : ImGui::GetCurrentContext()->Windows) if (x->Active && std::string(x->Name).rfind(title, 0) == 0) w = x;
+        if (!w) { Fail("dragcorner: no window '" + title + "'"); return true; }
+        float dx = 0, dy = 0; std::sscanf(rest.substr(arrow + 4).c_str(), "%f,%f", &dx, &dy);
+        const ImVec2 a(w->Pos.x + w->Size.x - 3, w->Pos.y + w->Size.y - 3), b(a.x + dx, a.y + dy);
+        MoveTo(a); Idle(2); Button(0, true); Idle(1);
+        for (int i = 1; i <= 24; i++) MoveTo(ImVec2(a.x + dx * i / 24, a.y + dy * i / 24));
+        Idle(2); Button(0, false); Idle(3); (void)b;
+        Pass("dragcorner '" + title + "' " + std::to_string((int)w->Size.x) + "x" + std::to_string((int)w->Size.y));
         return true;
     }
     if (cmd == "drag" || cmd == "dragto") {

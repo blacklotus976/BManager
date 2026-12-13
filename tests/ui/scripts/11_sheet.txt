@@ -1,0 +1,100 @@
+# Part K (after 01-10): a list as a spreadsheet — the enlarge button, formula columns written in the formula bar (with the
+# suggestions dropdown and Tab), wrong names and functions refused, the sheet's Excel export, closing with «save?» + «sure?»
+wait 10
+log ---- K1. the clients list, enlarged
+click Πελάτες | win=##nav
+wait 3
+click ##big | n=1
+wait 5
+shot K1_sheet_full
+log ---- K2. a new formula column: written in the bar by name, then named
+click + Νέα στήλη με τύπο
+wait 4
+type LEN([Όνομα]) * 2
+wait 2
+shot K2_typing_valid
+key Enter
+wait 3
+field ##sname = Μήκος ονόματος
+wait 3
+shot K2_formula_column
+log ---- K3. wrong things are refused: a function that does not exist (SIZE -> did you mean LEN), a name already taken
+click + Νέα στήλη με τύπο
+wait 4
+type SIZE([Όνομα])
+wait 3
+shot K3_unknown_function
+key Enter
+wait 2
+field ##sname = Μήκος ονόματος
+wait 3
+shot K3_name_taken
+click Άκυρο##bar
+wait 3
+log ---- K4. the dropdown: «[Μήκ» suggests the column, Tab puts it in; then a whole-column sum
+click + Νέα στήλη με τύπο
+wait 4
+type ROUND([Μήκ
+wait 3
+shot K4_suggestions
+key Tab
+wait 2
+type  / SUM([Μήκος ονόματος]:[Μήκος ονόματος]) * 100; 1)
+wait 3
+key Enter
+wait 3
+field ##sname = Μερίδιο %
+wait 3
+shot K4_share_column
+log ---- K4b. text: a column joined with a text by «+» and Greek-keyboard quotes
+click + Νέα στήλη με τύπο
+wait 4
+type [Email] + ' γεια σου'
+wait 3
+shot K4b_text_preview
+key Enter
+wait 3
+field ##sname = Χαιρετισμός
+wait 3
+shot K4b_text_column
+log ---- K4c. the table's own row total (Σ γραμμής), and a free cell under the rows
+field ##srowsum = [Μήκος ονόματος] * 10
+wait 3
+shot K4c_row_total
+click ##fcs | n=1
+wait 2
+type =SUM([Μήκος ονόματος]:[Μήκος ονόματος])
+key Enter
+wait 3
+shot K4d_free_cell
+log ---- K4e. a cell by row (column and row number) and a bare column = the whole column; one empty row always waits below
+click ##fcs | n=2
+wait 2
+type =[Μήκος ονόματος]1 * 2 + SUM([Μήκος ονόματος])
+key Enter
+wait 3
+click ##fcs | n=3
+wait 2
+type =E2
+key Enter
+wait 3
+shot K4e_cell_refs
+log ---- K4f. drag a column's name onto another: it moves, and the list keeps that order
+drag ΤΗΛ | win=Φύλλο: Πελάτες => -420,0
+wait 4
+shot K4f_moved_column
+log ---- K5. the sheet's Excel export
+click ##sheetxl
+wait 3
+click Εξαγωγή…
+wait 10
+log ---- K6. close: «save?» -> Αποθήκευση -> «sure?» -> Ναι
+closewin Φύλλο: Πελάτες
+wait 3
+shot K6_save_question
+click Αποθήκευση | win=Κλείσιμο φύλλου
+wait 2
+shot K6_sure
+click Ναι | win=Κλείσιμο φύλλου
+wait 5
+shot K6_list_with_formulas

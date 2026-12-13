@@ -1,0 +1,53 @@
+# A package line can be typed as a final amount, and each copy of a service can go to a partner (the same one twice, or one each).
+# Charging it: the cost is split per copy, each to its partner. Last in chain W (needs the partner 10 adds).
+wait 10
+log ---- P1. Καθαρισμός twice: final 90 €, copy 1 to one partner, copy 2 to the other
+click Υπηρεσίες | win=##nav
+wait 4
+click + Νέα Υπηρεσία
+click Πακέτο (πολλαπλές υπηρεσίες)
+field ##pkname | win=Στοιχεία Υπηρεσίας = Διπλό Καθάρισμα
+field ##pkfind | win=Στοιχεία Υπηρεσίας = Καθαρισμός
+wait 2
+click ##on | win=Στοιχεία Υπηρεσίας | n=1
+wait 1
+click +1 | win=Στοιχεία Υπηρεσίας
+wait 1
+click τελικό ποσό##m1 | win=Στοιχεία Υπηρεσίας
+field € όλες μαζί##t | win=Στοιχεία Υπηρεσίας = 90
+click ~Κόστος χωρίς όνομα συνεργάτη | win=Στοιχεία Υπηρεσίας | n=1
+wait 2
+click ~Ανελκυστήρες Κρητικός
+wait 2
+click ~Κόστος χωρίς όνομα συνεργάτη | win=Στοιχεία Υπηρεσίας | n=1
+wait 2
+click ~Γραμμή Συνεργάτης
+wait 2
+shot P1_package_form
+click Δημιουργία Πακέτου
+click Επιβεβαίωση
+wait 5
+check SELECT qty || '/' || unit_price FROM master_service_components mc JOIN master_services m ON m.id = mc.master_service_id WHERE m.label = 'Διπλό Καθάρισμα' => 2/45.0
+check SELECT group_concat(partner_id, ',') FROM (SELECT p.partner_id FROM package_line_partners p JOIN master_services m ON m.id = p.master_service_id WHERE m.label = 'Διπλό Καθάρισμα' ORDER BY copy_no) => 1,2
+log ---- P2. charge it with a cost of 40: two cost lines, 20 to each partner
+click Πακέτα Υπηρεσιών | win=##nav
+wait 4
+click Χρέωση | win=pagecontent | n=1
+wait 3
+field ##qcwhoq = Αλεξίου
+wait 5
+click ~Αλεξίου
+wait 3
+shot QC_from_card
+click Χρέωση ►
+wait 5
+shot P2_charge_form
+field ##pccost = 40
+wait 2
+shot P2b_cost_split
+click Χρέωση | win=Χρέωση Πακέτου
+wait 2
+click Επιβεβαίωση
+wait 5
+check SELECT group_concat(x, ',') FROM (SELECT p.partner_id || ':' || c.amount_due AS x FROM charges c JOIN partner_costs p ON p.charge_id = c.id WHERE c.notes LIKE 'Κόστος: Διπλό Καθάρισμα%' ORDER BY c.id) => 1:20.0,2:20.0
+quit

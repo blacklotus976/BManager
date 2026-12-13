@@ -123,6 +123,21 @@ int main() {
         { Payment e = db.getPaymentById(part); e.amount_paid = 100; CHECK(db.editPayment(part, e)); }
         CHECK(db.applySettlement(pid, { part }, "2026-12-09", "charge", "") > 0);
         CHECK(One(db, "SELECT cutoff_date FROM settlement_lines WHERE charge_id = " + std::to_string(part)) == "2026-02-10");
+        // what the Εκκαθάριση owes the partner counts as the cost of the job it settled: its service, its date (not the
+        // settlement's), so the service shows its final profit
+        {
+            const std::string pay = One(db, "SELECT printf('%.2f', payable) FROM settlement_lines WHERE charge_id = " + std::to_string(full));
+            const std::string jan = One(db, "SELECT substr(charge_date,1,7) FROM charges WHERE id = " + std::to_string(full));
+            double cost = -1, charged = -1;
+            for (auto& r : db.profitAnalysis(jan + "-01", jan + "-31")) if (r.kind == "service" && r.label == "Απολύμανση") { cost = r.cost; charged = r.charged; }
+            char b[32]; std::snprintf(b, sizeof b, "%.2f", cost);
+            CHECK(charged == 100 && pay == b);
+            double decCost = 0; for (auto& r : db.profitAnalysis("2026-12-01", "2026-12-31")) decCost += r.cost;
+            CHECK(decCost == 0);                                              // nothing left dated on the settlement day
+            double all = 0, paySum = std::atof(One(db, "SELECT TOTAL(payable) FROM settlement_lines").c_str());
+            for (auto& r : db.profitAnalysis("", "")) all += r.cost;
+            CHECK(std::fabs(all - paySum) < 0.005);                           // every settled euro is counted, once
+        }
         CHECK(db.verifyAuditLog().ok);
     }
     std::error_code ec; std::filesystem::remove_all(dir, ec);

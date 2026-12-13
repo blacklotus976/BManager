@@ -122,7 +122,7 @@ static void ScLegend() {
 // ---- clients (not the buildings we manage, not residents)
 static void DrawScoringClients() {
     static std::string from, to; static int filter = -1; static char q[96] = ""; static Pager pager{0, 25, 0};
-    bool ch = DrawDateRange("scc", from, to);
+    bool ch = DrawDateRange("scc", from, to, true);
     ImGui::SameLine(); 
 
     // Period data drives profit/income. All-time data drives "owes now" and "late now" — because a debt isn't
@@ -152,11 +152,8 @@ static void DrawScoringClients() {
             Row w;
             w.uid = r.user_id; w.name = r.name;
             w.charged = r.income; w.cost = r.cost; w.profit = MoneySub(r.income, r.cost);
-            // all-time owes / late: from the all-time snapshot, not from the period
-            if (auto it = allTime.find(r.user_id); it != allTime.end()) {
-                w.owes = it->second->openClient;
-                w.late = it->second->overdueClient;
-            }
+            // what he owes from what was charged in the same period: «Χρεώσαμε» and «Οφείλει» always speak of the same charges
+            w.owes = r.openClient; w.late = r.overdueClient;
             w.profitNow = MoneySub(w.profit, r.openClient);            // collected − cost for the period
             w.pay  = DataConn::QualityRow::OnTime(r.onTimeClient, r.dueClient);
             w.psc  = maxProfit > 0.005 ? std::max(0.0, 100.0 * w.profit / maxProfit) : 0.0;
@@ -165,15 +162,7 @@ static void DrawScoringClients() {
             for (auto& mx : mix) if (mx.user_id == w.uid) { w.mixS = mx.services; w.mixP = mx.packages; w.mixC = mx.contracts; }
             out.push_back(w);
         }
-        // somebody who owes from before the period, with nothing in it, still owes: he is listed (period figures 0)
-        std::set<int> listed; for (auto& w : out) listed.insert(w.uid);
-        for (auto& r : qsAll) {
-            if (listed.count(r.user_id) || managedClients.count(r.user_id) || r.openClient <= 0.005) continue;
-            Row w; w.uid = r.user_id; w.name = r.name; w.owes = r.openClient; w.late = r.overdueClient;
-            w.pay = DataConn::QualityRow::OnTime(r.onTimeClient, r.dueClient);
-            w.v = ClientVerdict(false, w.pay, w.owes);
-            out.push_back(w);
-        }
+        (void)allTime;
         return out; });
 
     int counts[SC_N] = {0, 0, 0, 0};
@@ -215,6 +204,7 @@ static void DrawScoringClients() {
     float h = std::max(180.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.6f);
     if (g.Begin("scoring_clients", "scc", cols, 14, ImGuiTableFlags_Hideable | ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable, ImVec2(0, h))) {
         ImGui::TableSetColumnEnabled(g.Pos(6), false);      // owing and being late are the same thing
+        ImGui::TableSetColumnEnabled(g.Pos(7), false);      // the period's cash: not needed to rate a client
         auto P = [&](int c) { return g.Pos(c); };
         for (int i = g.pager.offset; i < std::min(g.pager.total, g.pager.offset + g.pager.pageSize); i++) {
             const Row& r = *rows[i];
@@ -226,7 +216,7 @@ static void DrawScoringClients() {
             ImGui::TableSetColumnIndex(P(4)); ImGui::TextColored(r.profit >= 0 ? kColIn : kColOut, "%s", Eur(r.profit).c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Κέρδος περιόδου = χρεώσαμε %s − κόστος %s\n(τι θα μείνει όταν εισπραχθούν όλα όσα χρεώθηκαν)", Eur(r.charged).c_str(), Eur(r.cost).c_str());
             ImGui::TableSetColumnIndex(P(5)); ScMoney(r.owes, kColOwed);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Σήμερα, όλες οι ημερομηνίες: όσα μας οφείλει συνολικά");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Όσα μας οφείλει σήμερα από τις χρεώσεις αυτής της περιόδου");
             ImGui::TableSetColumnIndex(P(6)); ScMoney(r.late, kScWarn);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Από αυτά, όσα χρεώθηκαν πριν από πάνω από 30 μέρες");
             ImGui::TableSetColumnIndex(P(7)); ImGui::TextColored(r.profitNow >= 0 ? kColIn : kColOut, "%s", Eur(r.profitNow).c_str());
@@ -250,7 +240,6 @@ static void DrawScoringClients() {
         g.End();
     }
     DrawPager(g.pager, "sccpg");
-    if (ImGui::CollapsingHeader("Αναλυτικά: μέρες πληρωμής, κοινόχρηστα")) DrawClientRanking();
 }
 
 
@@ -402,10 +391,11 @@ static void DrawScoringContracts() {
 }
 
 // ---- what each service, package and contract earns and costs
-static void DrawProfitAnalysis() {
-    static std::string from, to; DrawDateRange("prof", from, to);
-    static Cached<std::vector<DataConn::ProfitRow>> cache;
-    const auto& rows = cache.get(from + "|" + to, [&] { return g_app.conn->profitAnalysis(from, to); });
+static void DrawProfitAnalysis(bool services) {
+    static std::string from[2], to[2]; DrawDateRange(services ? "profs" : "profp", from[services], to[services], true);
+    static Cached<std::vector<DataConn::ProfitRow>> cache[2];
+    const auto& rows = cache[services].get(from[services] + "|" + to[services], [&] {
+        std::vector<DataConn::ProfitRow> v; for (auto& r : g_app.conn->profitAnalysis(from[services], to[services])) if ((r.kind == "service") == services) v.push_back(r); return v; });
     auto kindName = [](const std::string& k) -> const char* { return k == "contract" ? "Σύμβαση" : k == "package" ? "Πακέτο" : "Υπηρεσία"; };
     struct Sum { double charged = 0, cost = 0, collected = 0, owed = 0, costOwed = 0; } tot, byK[3];
     auto add = [](Sum& t, const DataConn::ProfitRow& r) { t.charged = FromCents(ToCents(t.charged) + ToCents(r.charged)); t.cost = FromCents(ToCents(t.cost) + ToCents(r.cost)); t.collected = FromCents(ToCents(t.collected) + ToCents(r.collected)); t.owed = FromCents(ToCents(t.owed) + ToCents(r.owed)); t.costOwed = FromCents(ToCents(t.costOwed) + ToCents(r.costOwed)); };
@@ -420,19 +410,34 @@ static void DrawProfitAnalysis() {
         tile("Μας χρωστούν", Eur(tot.owed), tot.owed > 0.005 ? kColOwed : kColMuted, nullptr); tile("Χρωστάμε", Eur(tot.costOwed), tot.costOwed > 0.005 ? kColWeOwe : kColMuted, nullptr);
         ImGui::EndTable();
     }
-    {   struct K { const char* n; Sum* s; } ks[3] = { {"Υπηρεσίες", &byK[0]}, {"Πακέτα", &byK[1]}, {"Συμβάσεις", &byK[2]} };
+    if (!services) {   struct K { const char* n; Sum* s; } ks[2] = { {"Πακέτα", &byK[1]}, {"Συμβάσεις", &byK[2]} };
         for (auto& k : ks) { ImGui::Text("%s:", k.n); ImGui::SameLine(); ImGui::TextDisabled("χρεώσαμε %s · κόστος %s · κέρδος %s (%.0f%%) · χρωστούν %s", Eur(k.s->charged).c_str(), Eur(k.s->cost).c_str(), Eur(MoneySub(k.s->charged, k.s->cost)).c_str(), margin(k.s->charged, k.s->cost), Eur(k.s->owed).c_str()); } }
     ImGui::Spacing();
-    static ListView g; static const ListColDef cols[12] = { LC("Είδος"), LC("Όνομα"), LC("Χρεώσεις"), LC("Πελάτες"), LC("Χρεώσαμε"), LC("Κόστος"), LC("Κέρδος"), LC("Περιθώριο %"), LC("Εισπράξαμε"), LC("Μας χρωστούν"), LC("Χρωστάμε"), LC("Μέρες είσπραξης") };
-    if (g.order.empty()) g.sort.keys = { { 6, false } };
-    auto text = [=](const DataConn::ProfitRow& r, int c) -> std::string { char b[32]; switch (c) { case 0: return kindName(r.kind); case 1: return r.label; case 2: return std::to_string(r.lines); case 3: return std::to_string(r.clients); case 4: return Eur(r.charged); case 5: return Eur(r.cost); case 6: return Eur(MoneySub(r.charged, r.cost)); case 7: std::snprintf(b, sizeof(b), "%.0f", margin(r.charged, r.cost)); return b; case 8: return Eur(r.collected); case 9: return Eur(r.owed); case 10: return Eur(r.costOwed); default: return ListNum(r.avgDays); } };
+    ImGui::TextDisabled(services ? "Ποια υπηρεσία φέρνει το μεγαλύτερο κέρδος (πρώτη η καλύτερη) και τι μας χρωστούν γι' αυτή." : "Κάθε πακέτο και κάθε σύμβαση: κέρδος και οφειλές. Από κάτω οι πελάτες με συμβάσεις: πώς πληρώνουν.");
+    static ListView gg[2]; ListView& g = gg[services]; static const ListColDef cols[14] = { LC("Είδος"), LC("Όνομα"), LC("Χρεώσεις"), LC("Πελάτες"), LC("Χρεώσαμε"), LC("Κόστος"), LC("Κέρδος"), LC("Περιθώριο %"), LC("Εισπράξαμε"), LC("Μας χρωστούν"), LC("Χρωστάμε"), LC("Μέρες είσπραξης"), LC("Κατηγορία"), LC("Βαθμός κέρδους") };
+    if (g.order.empty()) { g.order = { 12, 13, 0, 1, 6, 7, 4, 5, 8, 9, 10, 2, 3, 11 }; g.pager.pageSize = 15; g.sort.keys = { { 13, false } }; }
+    // the label (green / yellow / orange / red) and the score: 100 = the one that brings the most profit, a loss = 0
+    double maxProfit = 0; for (auto& r : rows) maxProfit = std::max(maxProfit, MoneySub(r.charged, r.cost));
+    auto score = [maxProfit](const DataConn::ProfitRow& r) { const double p = MoneySub(r.charged, r.cost); return maxProfit > 0.005 && p > 0 ? 100.0 * p / maxProfit : 0.0; };
+    auto level = [=](const DataConn::ProfitRow& r) -> int {             // 0 green, 1 yellow, 2 orange, 3 red
+        const double p = MoneySub(r.charged, r.cost);
+        if (p < -0.005) return 3;
+        if (ToCents(r.charged) > 0 && r.owed > 0.3 * r.charged) return 2;
+        if (margin(r.charged, r.cost) < 20.0 || score(r) < 25.0) return 1;
+        return 0; };
+    static const char* kLvName[4] = { "Κερδοφόρο", "Μικρό κέρδος", "Χρωστάνε πολλά", "Ζημιά" };
+    static const ImVec4 kLvCol[4] = { ImVec4(0.35f, 0.80f, 0.45f, 1), ImVec4(0.98f, 0.85f, 0.30f, 1), ImVec4(1.0f, 0.58f, 0.20f, 1), ImVec4(0.95f, 0.35f, 0.35f, 1) };
+    auto text = [=](const DataConn::ProfitRow& r, int c) -> std::string { char b[32]; switch (c) { case 0: return kindName(r.kind); case 1: return r.label; case 2: return std::to_string(r.lines); case 3: return std::to_string(r.clients); case 4: return Eur(r.charged); case 5: return Eur(r.cost); case 6: return Eur(MoneySub(r.charged, r.cost)); case 7: std::snprintf(b, sizeof(b), "%.0f", margin(r.charged, r.cost)); return b; case 8: return Eur(r.collected); case 9: return Eur(r.owed); case 10: return Eur(r.costOwed); case 12: return kLvName[level(r)]; case 13: return ListNum(score(r)); default: return ListNum(r.avgDays); } };
     if (rows.empty()) { ImGui::TextDisabled("Καμία χρέωση σε αυτό το διάστημα."); return; }
-    auto text_num_profit = [=](const DataConn::ProfitRow& r, int c) -> double { char b[32]; switch (c) { case 0: return std::nan(""); case 1: return std::nan(""); case 2: return (double)(r.lines); case 3: return (double)(r.clients); case 4: return (double)(r.charged); case 5: return (double)(r.cost); case 6: return (double)(MoneySub(r.charged, r.cost)); case 7: std::snprintf(b, sizeof(b), "%.0f", margin(r.charged, r.cost)); return std::nan(""); case 8: return (double)(r.collected); case 9: return (double)(r.owed); case 10: return (double)(r.costOwed); default: return std::nan(""); }  return std::nan(""); };
+    auto text_num_profit = [=](const DataConn::ProfitRow& r, int c) -> double { char b[32]; switch (c) { case 0: return std::nan(""); case 1: return std::nan(""); case 2: return (double)(r.lines); case 3: return (double)(r.clients); case 4: return (double)(r.charged); case 5: return (double)(r.cost); case 6: return (double)(MoneySub(r.charged, r.cost)); case 7: std::snprintf(b, sizeof(b), "%.0f", margin(r.charged, r.cost)); return std::nan(""); case 8: return (double)(r.collected); case 9: return (double)(r.owed); case 10: return (double)(r.costOwed); case 12: return (double)level(r); case 13: return score(r); default: return std::nan(""); }  return std::nan(""); };
     g.RowParts({ "Καθαρό", "Οφείλουν" });
-    g.Numbers({ {2, LN_INT, false}, {3, LN_INT, false}, {4, LN_MONEY, 0}, {5, LN_MONEY, -1}, {6, LN_MONEY, 0}, {8, LN_MONEY, 1}, {9, LN_MONEY, 2}, {10, LN_MONEY, false} });
-    DrawMiniListN("profit", g, cols, 12, rows, text, [&](const DataConn::ProfitRow& r, int c) {
+    g.Numbers({ {2, LN_INT, false}, {3, LN_INT, false}, {4, LN_MONEY, 0}, {5, LN_MONEY, -1}, {6, LN_MONEY, 0}, {8, LN_MONEY, 1}, {9, LN_MONEY, 2}, {10, LN_MONEY, false}, {12, LN_INT, false}, {13, LN_INT, false} });
+    DrawMiniListN(services ? "profit_s" : "profit_p", g, cols, 14, rows, text, [&](const DataConn::ProfitRow& r, int c) {
         const double pr = MoneySub(r.charged, r.cost);
-        if (c == 6 || c == 7) ImGui::TextColored(pr >= 0 ? kColIn : kColOut, "%s", text(r, c).c_str()); else if (c == 9) ScMoney(r.owed, kColOwed); else if (c == 10) ScMoney(r.costOwed, kColWeOwe); else CellText(text(r, c).c_str()); }, [](const DataConn::ProfitRow&) {}, text_num_profit);
+        if (c == 12) { const int lv = level(r); ImGui::TextColored(kLvCol[lv], "● %s", kLvName[lv]);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Πράσινο: κερδοφόρο · Κίτρινο: περιθώριο κάτω από 20%% ή βαθμός κάτω από 25\nΠορτοκαλί: χρωστάνε πάνω από το 30%% όσων χρεώσαμε · Κόκκινο: ζημιά\nΤο κόστος περιλαμβάνει ό,τι οφείλεται στον συνεργάτη από εκκαθάριση."); }
+        else if (c == 13) ScScore(score(r));
+        else if (c == 6 || c == 7) ImGui::TextColored(pr >= 0 ? kColIn : kColOut, "%s", text(r, c).c_str()); else if (c == 9) ScMoney(r.owed, kColOwed); else if (c == 10) ScMoney(r.costOwed, kColWeOwe); else CellText(text(r, c).c_str()); }, [](const DataConn::ProfitRow&) {}, text_num_profit);
 }
 
 // ---- the residents of the buildings we manage: how they pay
@@ -535,25 +540,16 @@ static void DrawScoringResidents() {
 void DrawScoringScreen() {
     ImGui::SetWindowFontScale(1.3f); CellText("Αξιολόγηση"); ImGui::SetWindowFontScale(1.0f);
     ImGui::SameLine(0, 24); ScLegend();
-    {   // what is owed to us today, split the way the tabs below show it (the same total as the home page, all dates)
-        struct Tot { double clients = 0, buildings = 0, fees = 0; };
-        static Cached<Tot> tc;
-        const Tot& T = tc.get("", [] {
-            Tot x; std::set<int> bclients;
-            std::set<int> managed; for (int b : g_app.conn->getManagedBuildings()) managed.insert(b);
-            for (auto& u : g_app.users) if (u.kind == "building" && managed.count(u.client_building_id)) bclients.insert(u.id);
-            for (auto& q : g_app.conn->clientQuality(0, "", "")) (bclients.count(q.user_id) ? x.buildings : x.clients) += q.openClient;
-            for (auto& q : g_app.conn->residentQuality("", "")) x.fees += q.feeOpen;
-            return x; });
-        ImGui::TextDisabled("Μας χρωστάνε σήμερα %s = πελάτες %s + πολυκατοικίες ως πελάτες %s", Eur(T.clients + T.buildings).c_str(), Eur(T.clients).c_str(), Eur(T.buildings).c_str());
-    }
+    ImGui::TextDisabled("Τι μας αποφέρει κέρδος και ποιος πληρώνει: πρώτα οι υπηρεσίες, μετά οι πελάτες, μετά οι συμβάσεις και τα πακέτα. Οι πολυκατοικίες που διαχειριζόμαστε είναι στη Διαχείριση.");
     if (ImGui::BeginTabBar("scoretabs")) {
-        if (ImGui::BeginTabItem("Κέρδος & κόστος")) { ImGui::Spacing(); DrawProfitAnalysis(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Υπηρεσίες")) { ImGui::Spacing(); DrawProfitAnalysis(true); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Πελάτες", nullptr, g_scoringTab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) { ImGui::Spacing(); DrawScoringClients(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Συμβάσεις")) { ImGui::Spacing(); DrawScoringContracts(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Πολυκατοικίες: αποθεματικό", nullptr, g_scoringTab == 1 ? ImGuiTabItemFlags_SetSelected : 0)) { ImGui::Spacing(); DrawScoringBuildings(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Πολυκατοικίες: ένοικοι")) { ImGui::Spacing(); DrawScoringBuildingResidents(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Ένοικοι", nullptr, g_scoringTab == 2 ? ImGuiTabItemFlags_SetSelected : 0)) { ImGui::Spacing(); DrawScoringResidents(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Συμβάσεις & πακέτα")) {
+            ImGui::Spacing();
+            ImGui::BeginChild("##scpk", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.55f)); DrawProfitAnalysis(false); ImGui::EndChild();
+            SectionTitle("Πελάτες με συμβάσεις: πώς πληρώνουν"); DrawScoringContracts();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     g_scoringTab = -1; // Reset after use

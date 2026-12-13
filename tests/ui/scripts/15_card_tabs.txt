@@ -1,0 +1,86 @@
+# needs 01-03 (services, the package «Πακέτο Φθινοπώρου», sales)
+log ---- T4. a client's card: details, contracts, score and delete on Επισκόπηση; his debts; his charges
+click Πελάτες | win=##nav
+wait 8
+click 5 | win=userstable | at=0.02
+wait 10
+shot T4_client_overview
+click Επεξεργασία | win=Καρτέλα πελάτη
+wait 3
+expect Διαγραφή πελάτη | win=Στοιχεία Πελάτη
+shot T4_client_edit_with_delete
+click Ακύρωση | win=Στοιχεία Πελάτη
+wait 3
+click Χρέη | win=Καρτέλα πελάτη
+wait 5
+shot T4_client_debts
+click Κινήσεις | win=Καρτέλα πελάτη
+wait 5
+expectno Πληρωμές του πελάτη | win=Καρτέλα πελάτη
+shot T4_client_moves
+log ---- T1. a service's card: Επισκόπηση (details, products, packages, delete), Χρέη, Κινήσεις (one list with «Από»), Στατιστικά
+click Υπηρεσίες | win=##nav
+wait 5
+click Καθαρισμός | win=pagecontent
+wait 8
+shot T1_service_overview
+click Χρέη | win=Καρτέλα υπηρεσίας
+wait 5
+shot T1_service_debts
+click Κινήσεις | win=Καρτέλα υπηρεσίας
+wait 5
+shot T1_service_moves
+click Στατιστικά | win=Καρτέλα υπηρεσίας
+wait 5
+shot T1_service_stats
+log ---- T2. deleting a service asks twice; cancelling the second keeps it
+click Επισκόπηση | win=Καρτέλα υπηρεσίας
+wait 3
+click Επεξεργασία | win=Καρτέλα υπηρεσίας
+wait 3
+click Διαγραφή υπηρεσίας | win=Στοιχεία Υπηρεσίας
+wait 3
+click Επιβεβαίωση
+wait 8
+shot T2_second_confirm
+click Ακύρωση | win=Επιβεβαίωση
+wait 3
+expect Καθαρισμός | win=pagecontent
+log ---- T3. a package's card: what it includes and retiring it on Επισκόπηση
+click Πακέτα Υπηρεσιών | win=##nav
+wait 5
+click Πακέτο Φθινοπώρου | win=pagecontent
+wait 8
+shot T3_package_overview
+expectno Απόσυρση πακέτου | win=Καρτέλα πακέτου
+click Επεξεργασία | win=Καρτέλα πακέτου
+wait 3
+scrollto Απόσυρση πακέτου | win=Επεξεργασία πακέτου
+expect Απόσυρση πακέτου | win=Επεξεργασία πακέτου
+click Χρέη | win=Καρτέλα πακέτου
+wait 5
+click Κινήσεις | win=Καρτέλα πακέτου
+wait 5
+shot T3_package_moves
+log ---- T5. a dialog grows by dragging its corner, and stays that size
+click Χρέωση | win=Καρτέλα πακέτου
+wait 5
+closewin Καρτέλα υπηρεσίας: Καθαρισμός
+wait 2
+closewin Καρτέλα πελάτη: Γιάννης Αλεξίου
+wait 2
+field ##qcwhoq = Αλεξίου
+wait 5
+click ~Αλεξίου
+wait 3
+shot QC_from_card
+click Χρέωση ►
+wait 5
+shot T5_dialog_before
+dragcorner Χρέωση Πακέτου => 220,120
+wait 3
+shot T5_dialog_bigger
+dragcorner Χρέωση Πακέτου => 0,0
+click Ακύρωση | win=Χρέωση Πακέτου
+wait 3
+quit

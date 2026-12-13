@@ -80,3 +80,6 @@ A collected κοινόχρηστο then shows as: *collected €500 for Building
 - [ ] Our margin on κοινόχρηστα: invoiced as a management fee with VAT, or how?
 - [ ] Normal VAT regime? Island reduced rates?
 - [ ] Which ΠΠΗΤ (provider)? Already has one?
+
+## TODO (later)
+- Windows of their own: the app draws its windows inside the one main window (nested ImGui windows), so a pop-out «Σε παράθυρο» for the Excel sheet (and other views) needs real OS windows (ImGui viewports). Until then the sheet opens only in full screen; the «Σε παράθυρο» button and menu item were removed (2026-12-13).

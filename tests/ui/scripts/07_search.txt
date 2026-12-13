@@ -1,7 +1,32 @@
 # Search (after 01-06, same database): the new kinds (building partners, monthly expenses in Διαχείριση, contracts, store),
 # their advanced filters, and the sums of a result list (typed, all results from the database)
 wait 10
+log ---- Q0. a client's ΚΩΔ: found and shown in its own column, lit; the categories with nothing step aside
+click Πελάτες | win=##nav
+wait 8
+click 5 | win=userstable | at=0.02
+wait 8
+click Επεξεργασία | win=Καρτέλα πελάτη
+wait 3
+field ##ucode | win=Στοιχεία Πελάτη = 42453
+click Αποθήκευση | win=Στοιχεία Πελάτη
+wait 3
+click Επιβεβαίωση
+wait 3
+check SELECT code FROM users WHERE id = 5 => 42453
+closewin Καρτέλα πελάτη
+click Περισσότερα | win=##nav
+wait 2
+click Αναζήτηση | win=##nav
+wait 4
+field ##sqall = 42453
+wait 6
+expect Μόνο Πελάτες ►
+expectno ~Πληρωμές | win=pagecontent
+shot Q0_code_found
 log ---- Q1. «ΔΕΗ» finds the building's partner and the months whose expenses name it
+click Περισσότερα | win=##nav
+wait 2
 click Αναζήτηση | win=##nav
 wait 4
 field ##sqall = ΔΕΗ

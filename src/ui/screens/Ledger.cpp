@@ -225,7 +225,7 @@ void DrawPayOwnerPickPopup() {
     g_payOwnerPickWasOpen = g_showPayOwnerPick;
     if (!g_showPayOwnerPick) return;
     ImGui::SetNextWindowSize(ImVec2(320, 0), ImGuiCond_Appearing);
-    if (BeginGuardedModal("Για ποιον ιδιοκτήτη είναι η πληρωμή;", g_showPayOwnerPick, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginGuardedModal("Για ποιον ιδιοκτήτη είναι η πληρωμή;", g_showPayOwnerPick, ImGuiWindowFlags_None)) {
         auto roster = g_app.conn->getUsersForService(g_payPickServiceId);
         for (auto& u : roster) {
             if (ImGui::Selectable(u.full_name.c_str())) {
@@ -235,7 +235,7 @@ void DrawPayOwnerPickPopup() {
             }
         }
         ImGui::Spacing();
-        if (ImGui::Button("Ακύρωση")) { g_showPayOwnerPick = false; ImGui::CloseCurrentPopup(); }
+        if (FormCancel("Ακύρωση")) { g_showPayOwnerPick = false; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
@@ -365,15 +365,11 @@ void DrawPaymentViewWindow() {
         // the very end: deleting this charge
         ImGui::Spacing(); ImGui::Separator();
         ImGui::TextDisabled((kReceipts ? "Η διαγραφή αφαιρεί τη χρέωση. Αν έχει εκδοθεί απόδειξη, το πρόγραμμα δεν την επιτρέπει (ακυρώστε πρώτα την απόδειξη)." : "Η διαγραφή αφαιρεί τη χρέωση."));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1.0f));
-        if (ImGui::Button("Διαγραφή πληρωμής")) {
-            int id = pid;
-            RequestConfirm("Διαγραφή πληρωμής", { {"Πληρωμή #", std::to_string(id), "(διαγραφή)"} }, [id]() {
-                g_app.conn->removePayment(id);
+        {   const int id = pid;
+            DeleteButtonBottomRight("Διαγραφή πληρωμής", "Πληρωμή #", std::to_string(id), nullptr, [id]() -> std::string {
+                if (!g_app.conn->removePayment(id)) return g_app.conn->takeLastError();
                 g_viewPaymentIds.erase(std::remove(g_viewPaymentIds.begin(), g_viewPaymentIds.end(), id), g_viewPaymentIds.end());
-            });
-        }
-        ImGui::PopStyleColor();
+                return ""; }, nullptr); }
         ImGui::End();
 
         if (!open) {
@@ -413,7 +409,7 @@ void DrawReceiptsScreen(const char* kindFilter) {
     ImGui::SameLine(); ImGui::SetNextItemWidth(150);
     { const char* st[] = { "Όλες", "Σε ισχύ", "Ακυρωμένες" }; ImGui::Combo("##rcstatus", &g_rcStatus, st, 3); }
     ImGui::SameLine(); ImGui::SetNextItemWidth(260);
-    ImGui::InputTextWithHint("##rcnum", "Αρ. απόδειξης / χειρόγραφης / τράπεζας / RF", g_rcNumber.data, sizeof(g_rcNumber.data));
+    UiInputTextWithHint("##rcnum", "Αρ. απόδειξης / χειρόγραφης / τράπεζας / RF", g_rcNumber.data, sizeof(g_rcNumber.data));
 
     // one row of plain filters, like the other tabs (each one set narrows the list); every picker searches and pages
     DrawUserFilterPicker("Πελάτης:", g_rcClient, 200);
@@ -720,9 +716,9 @@ void DrawReceiptViewWindow() {
     ImGui::Spacing();
     if (!isVoid) {
         if (ImGui::Button("Ακύρωση απόδειξης…")) { g_voidReason.set(""); ImGui::OpenPopup("Ακύρωση απόδειξης"); }
-        if (ImGui::BeginPopupModal("Ακύρωση απόδειξης", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (BeginModalFit("Ακύρωση απόδειξης", nullptr, ImGuiWindowFlags_None)) {
             ImGui::TextWrapped("Η απόδειξη %s θα μείνει στα βιβλία ως ΑΚΥΡΩΜΕΝΗ. Οι πληρωμές της ξεκλειδώνουν για διόρθωση και νέα απόδειξη.", ReceiptNo(r).c_str());
-            ImGui::InputTextMultiline("Αιτιολογία", g_voidReason.data, sizeof(g_voidReason.data), ImVec2(420, 60));
+            UiInputTextMultiline("Αιτιολογία", g_voidReason.data, sizeof(g_voidReason.data), ImVec2(420, 60));
             bool ok = g_voidReason.str().size() >= 5;
             if (!ok) ImGui::TextDisabled("Απαιτείται αιτιολογία (τουλάχιστον 5 χαρακτήρες).");
             ImGui::BeginDisabled(!ok);
@@ -782,7 +778,7 @@ static void DrawLateDocPopups() {
     static ReceiptForm rf; static std::string err;
     if (g_lateRcCharge > 0) { ImGui::OpenPopup("Απόδειξη για όσα πληρώθηκαν"); rf = ReceiptForm{}; rf.issue = true; rf.date = CurrentDateString(); err.clear(); }
     static int rcFor = -1; if (g_lateRcCharge > 0) { rcFor = g_lateRcCharge; g_lateRcCharge = -1; }
-    if (ImGui::BeginPopupModal("Απόδειξη για όσα πληρώθηκαν", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginModalFit("Απόδειξη για όσα πληρώθηκαν", nullptr, ImGuiWindowFlags_None)) {
         const Payment ch = g_app.conn->getPaymentById(rcFor);
         std::vector<int> ids; double tot = 0;
         for (auto& m : g_app.conn->getMoneyForCharge(rcFor)) if (m.receipt_id <= 0 && m.direction == "in") { ids.push_back(m.id); tot = FromCents(ToCents(tot) + ToCents(m.amount)); }
@@ -800,12 +796,12 @@ static void DrawLateDocPopups() {
             }
             ImGui::EndDisabled(); ImGui::SameLine();
         }
-        if (ImGui::Button("Κλείσιμο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        if (FormCancel("Κλείσιμο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     static int docFor = -1; static int type = 0; static TextBuf number, notes; static std::string date;
     if (g_lateDocCharge > 0) { ImGui::OpenPopup("Παραστατικό συνεργάτη για όσα πληρώσαμε"); docFor = g_lateDocCharge; g_lateDocCharge = -1; type = 0; number.set(""); notes.set(""); date = CurrentDateString(); err.clear(); }
-    if (ImGui::BeginPopupModal("Παραστατικό συνεργάτη για όσα πληρώσαμε", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginModalFit("Παραστατικό συνεργάτη για όσα πληρώσαμε", nullptr, ImGuiWindowFlags_None)) {
         const Payment ch = g_app.conn->getPaymentById(docFor);
         const double amt = g_app.conn->paidWithoutDoc(docFor);
         ImGui::Text("%s", ChargeLabel(ch).c_str());
@@ -813,18 +809,18 @@ static void DrawLateDocPopups() {
         else {
             ImGui::TextDisabled("Πληρώσαμε %s χωρίς παραστατικό: το παραστατικό καταγράφεται γι' αυτό το ποσό", Eur(amt).c_str());
             ImGui::RadioButton("Τιμολόγιο", &type, 0); ImGui::SameLine(); ImGui::RadioButton("Απόδειξη", &type, 1);
-            ImGui::SetNextItemWidth(220); ImGui::InputTextWithHint("Αριθμός##late", type == 0 ? "αρ. τιμολογίου" : "αρ. απόδειξης", number.data, sizeof(number.data));
+            ImGui::SetNextItemWidth(220); UiInputTextWithHint("Αριθμός##late", type == 0 ? "αρ. τιμολογίου" : "αρ. απόδειξης", number.data, sizeof(number.data));
             ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία παραστατικού:"); ImGui::SameLine(); DatePicker("latedocdate", date, ImVec2(0, 1));
-            ImGui::SetNextItemWidth(320); ImGui::InputTextWithHint("Σημείωση##late", "προαιρετικά", notes.data, sizeof(notes.data));
+            ImGui::SetNextItemWidth(320); UiInputTextWithHint("Σημείωση##late", "προαιρετικά", notes.data, sizeof(notes.data));
             if (!err.empty()) ImGui::TextColored(kColOut, "%s", err.c_str());
             ImGui::BeginDisabled(date.size() != 10);
-            if (ImGui::Button("Καταχώριση παραστατικού", ImVec2(220, 0))) {
+            if (FormButton("Καταχώριση παραστατικού", ImVec2(220, 0))) {
                 if (g_app.conn->addPartnerDocLater(docFor, type == 0 ? "invoice" : "receipt", number.str(), date, notes.str()) > 0) ImGui::CloseCurrentPopup();
                 else err = g_app.conn->takeLastError();
             }
             ImGui::EndDisabled(); ImGui::SameLine();
         }
-        if (ImGui::Button("Κλείσιμο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        if (FormCancel("Κλείσιμο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }

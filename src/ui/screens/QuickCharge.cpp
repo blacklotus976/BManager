@@ -1,4 +1,4 @@
-// Συντόμευση Χρέωσης: charge in two moves.
+// Χρέωση: charge in two moves.
 #include "Ui.h"
 // =====================================================================================================
 // ΣΥΝΤΟΜΕΥΣΗ ΧΡΕΩΣΗΣ: charging in two moves on one spacious page. Left: who we charge (search over every attribute; the clients
@@ -19,30 +19,85 @@ template <class T> struct QcPages {
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - rowH * 4) more(fetch);
     }
 };
+// the words of a search, each lit where it matches
+static std::vector<std::string> QcWords(const std::string& q) {
+    std::vector<std::string> v; std::string w;
+    for (char ch : q) { if (ch == ' ' || ch == '\t') { if (!w.empty()) v.push_back(w); w.clear(); } else w += ch; }
+    if (!w.empty()) v.push_back(w);
+    return v;
+}
+// A result list as a table of every attribute (like the clients' list): matches lit in yellow in whatever column they are.
+// cols: header and width; cell(row, col) gives the text; a click anywhere on a row picks it.
+template <class T, class Cell, class Pick>
+static void QcTable(const char* id, const std::vector<std::pair<const char*, float>>& cols, const std::vector<T>& rows, const std::vector<std::string>& nd,
+                    Cell&& cell, Pick&& pick, const std::function<void()>& tail) {
+    const float rowH = ImGui::GetFrameHeight();
+    ImGui::BeginChild(id, ImVec2(0, std::max(rowH * 5, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_Border, ImGuiWindowFlags_HorizontalScrollbar);
+    float tw = 0; for (auto& c : cols) tw += c.second + ImGui::GetStyle().CellPadding.x * 2;
+    if (ImGui::BeginTable("##t", (int)cols.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit,
+                          ImVec2(std::max(tw, ImGui::GetContentRegionAvail().x), 0))) {
+        for (auto& c : cols) ImGui::TableSetupColumn(c.first, ImGuiTableColumnFlags_WidthFixed, c.second);
+        ImGui::TableHeadersRow();
+        int i = 0;
+        for (auto& r : rows) {
+            ImGui::PushID(i++);
+            ImGui::TableNextRow(0, rowH);
+            ImGui::TableSetColumnIndex(0);
+            const float y = ImGui::GetCursorPosY();
+            if (ImGui::Selectable("##pick", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, rowH))) pick(r);
+            { const ImVec2 mn = ImGui::GetItemRectMin(); UI_NOTE(cell(r, 0).c_str(), mn, ImVec2(mn.x + cols[0].second, ImGui::GetItemRectMax().y)); }   // (the first cell: where a click lands)
+            for (int c = 0; c < (int)cols.size(); c++) {
+                ImGui::TableSetColumnIndex(c);
+                if (c == 0) ImGui::SetCursorPosY(y);
+                const std::string t = cell(r, c);
+                if (t.empty()) ImGui::TextDisabled("—"); else SqText(TruncToWidth(t, ImGui::GetContentRegionAvail().x), nd);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (tail) tail();
+    ImGui::EndChild();
+}
+// the page's choices, kept between visits; a card's «Χρέωση» fills one of them and comes here
+static int qc_who = -1, qc_kind = -1, qc_svc = -1, qc_pkg = -1;
+static char qc_qWho[128] = "", qc_qWhat[128] = "";
+void OpenQuickCharge(int userId, int kind, int id) {
+    qc_who = userId; qc_kind = kind; qc_svc = kind == 0 ? id : -1; qc_pkg = kind == 1 ? id : -1; qc_qWho[0] = qc_qWhat[0] = 0;
+    GoToPage(PAGE_QUICKCHARGE);
+}
 void DrawQuickChargePage() {
     // Spacious and quiet, like the search page: one centred column, one step at a time, nothing listed before it is asked for.
     // 1. who (search over every attribute; the recent clients only on a click) -> 2. what (service / package / contract, then its
     // search) -> «Χρέωση ►».
-    static int who = -1, kind = -1, svc = -1, pkg = -1;
-    static char qWho[128] = "", qWhat[128] = "";
+    int& who = qc_who; int& kind = qc_kind; int& svc = qc_svc; int& pkg = qc_pkg;
+    char (&qWho)[128] = qc_qWho; char (&qWhat)[128] = qc_qWhat;
     static bool showRecent = false;
-    const float colW = std::min(820.0f, ImGui::GetContentRegionAvail().x - 40.0f);
+    const bool listing = (who <= 0 && (qWho[0] || showRecent)) || (who > 0 && kind >= 0 && kind < 2 && (kind == 0 ? svc <= 0 : pkg <= 0));
+    const float colW = std::min(listing ? 1500.0f : 820.0f, ImGui::GetContentRegionAvail().x - 40.0f);      // a result table uses the width
     const float x0 = std::max(0.0f, (ImGui::GetContentRegionAvail().x - colW) * 0.5f);
     auto line = [&] { ImGui::SetCursorPosX(ImGui::GetCursorPosX() + x0); };
     const ImVec4 head(0.85f, 0.90f, 1.0f, 1), gold(0.95f, 0.80f, 0.35f, 1);
     ImGui::Dummy(ImVec2(0, who > 0 ? 18.0f : std::max(40.0f, ImGui::GetContentRegionAvail().y * 0.22f)));
-    line(); ImGui::SetWindowFontScale(1.6f); ImGui::TextColored(gold, "Συντόμευση Χρέωσης"); ImGui::SetWindowFontScale(1.0f);
+    line(); ImGui::SetWindowFontScale(1.6f); ImGui::TextColored(gold, "Χρέωση"); ImGui::SetWindowFontScale(1.0f);
     ImGui::Spacing();
     auto pickList = [&](const char* id, float h, auto&& body) {
         line(); ImGui::BeginChild(id, ImVec2(colW, h), ImGuiChildFlags_Border); body(); ImGui::EndChild(); };
 
-    // ---- 1. who
+    // ---- 1. who (what we charge may be chosen already: from a service's or a package's card)
+    const bool whatFirst = who <= 0 && (svc > 0 || pkg > 0);
+    if (whatFirst) {
+        line(); ImGui::TextDisabled(kind == 0 ? "Υπηρεσία:" : "Πακέτο:"); ImGui::SameLine();
+        ImGui::TextColored(kColLink, "%s", (kind == 0 ? g_app.serviceLabel(svc) : g_app.conn->getPackageLabel(pkg)).c_str());
+        ImGui::SameLine(); if (ImGui::SmallButton("αλλαγή##what0")) { svc = pkg = -1; kind = -1; }
+        ImGui::Spacing();
+    }
     if (who <= 0) {
         line(); ImGui::TextColored(head, "Ποιον χρεώνουμε;");
         line(); ImGui::SetNextItemWidth(colW);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 10));
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::InputTextWithHint("##qcwhoq", "όνομα, τηλέφωνο, διεύθυνση, ΑΦΜ, κωδικός, email…", qWho, sizeof(qWho));
+        UiInputTextWithHint("##qcwhoq", "όνομα, τηλέφωνο, διεύθυνση, ΑΦΜ, κωδικός, email…", qWho, sizeof(qWho));
         ImGui::PopStyleVar();
         if (!qWho[0]) { line(); if (ImGui::SmallButton(showRecent ? "Απόκρυψη πρόσφατων πελατών" : "Πρόσφατα χρεωμένοι πελάτες")) showRecent = !showRecent; }
         if (qWho[0] || showRecent) {
@@ -64,25 +119,26 @@ void DrawQuickChargePage() {
             if (wl.rows.empty()) { line(); ImGui::TextDisabled(!q.empty() ? "Κανένας πελάτης με αυτή την αναζήτηση." : "Κανένας πελάτης δεν έχει χρεωθεί ακόμα."); }
             else {
                 const float rowH = ImGui::GetFrameHeight();
-                const std::vector<std::string> nd{ q };
-                line(); ImGui::BeginChild("##qcwholist", ImVec2(colW, std::max(rowH * 4, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_Border);
-                for (auto& r : wl.rows) {
-                    ImGui::PushID(r.u.id);
-                    const std::string name = r.u.full_name.empty() ? r.u.address : r.u.full_name;
-                    const float y = ImGui::GetCursorPosY();
-                    if (ImGui::Selectable("##pick", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, rowH))) { who = r.u.id; kind = -1; svc = pkg = -1; qWhat[0] = 0; }
-                    UI_NOTE(name.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-                    ImGui::SetCursorPosY(y + ImGui::GetStyle().FramePadding.y); ImGui::SameLine(ImGui::GetStyle().WindowPadding.x * 0.5f);
-                    SqText(name, nd);
-                    ImGui::SameLine(colW * 0.42f); ImGui::TextColored(KindColor(r.u.kind), "%s", KindLabel(r.u.kind));
-                    ImGui::SameLine(colW * 0.58f);
-                    if (r.last.empty()) SqText(r.u.phone + (r.u.address.empty() ? "" : "  ·  " + r.u.address), nd);
-                    else ImGui::TextDisabled("%s", ("τελευταία χρέωση " + DateGr(r.last)).c_str());
-                    ImGui::SetCursorPosY(y + rowH + ImGui::GetStyle().ItemSpacing.y); ImGui::Dummy(ImVec2(0, 0));
-                    ImGui::PopID();
-                }
-                wl.tail(fetch, rowH);
+                const std::vector<std::string> nd = QcWords(q);
+                std::vector<std::pair<const char*, float>> cols = { {"Όνομα", 220}, {"Τύπος", 95}, {"ΚΩΔ", 90}, {"ΕΙΔ.ΚΩΔ", 90}, {"Τηλέφωνο", 115}, {"Email", 190},
+                                                                    {"ΑΦΜ", 95}, {"Διεύθυνση", 190}, {"Περιοχή", 110}, {"Τ.Κ.", 65}, {"Επιπλέον", 200} };
+                if (q.empty()) cols.push_back({ "Τελευταία χρέωση", 130 });
+                line(); ImGui::BeginGroup();
+                ImGui::PushItemWidth(colW);
+                ImGui::BeginChild("##qcwhowrap", ImVec2(colW, std::max(rowH * 5, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_None);
+                QcTable("##qcwholist", cols, wl.rows, nd, [](const WhoRow& r, int c) -> std::string {
+                    const User& u = r.u;
+                    switch (c) {
+                        case 0: return u.full_name.empty() ? u.address : u.full_name;
+                        case 1: return KindLabel(u.kind);
+                        case 2: return u.code; case 3: return u.special_code; case 4: return u.phone; case 5: return u.email; case 6: return u.afm;
+                        case 7: return u.address; case 8: return u.area; case 9: return u.postal_code;
+                        case 10: { std::string x; for (auto& [k, v] : ExtraFromJson(u.extra_json)) x += (x.empty() ? "" : " · ") + k + ": " + v; if (!u.manager_name.empty()) x += (x.empty() ? "" : " · ") + u.manager_name; return x; }
+                        default: return r.last.empty() ? std::string() : DateGr(r.last); } },
+                    [&](const WhoRow& r) { who = r.u.id; if (svc <= 0 && pkg <= 0) { kind = -1; qWhat[0] = 0; } }, [&] { wl.tail(fetch, rowH); });
                 ImGui::EndChild();
+                ImGui::PopItemWidth();
+                ImGui::EndGroup();
             }
         }
         return;
@@ -116,41 +172,32 @@ void DrawQuickChargePage() {
     if (!chosen) {
         line(); ImGui::SetNextItemWidth(colW);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 10));
-        ImGui::InputTextWithHint("##qcwhatq", kind == 0 ? "αναζήτηση υπηρεσίας (όνομα, ΚΩΔ, σημειώσεις)…" : "αναζήτηση πακέτου ή υπηρεσίας του…", qWhat, sizeof(qWhat));
+        UiInputTextWithHint("##qcwhatq", kind == 0 ? "αναζήτηση υπηρεσίας (όνομα, ΚΩΔ, σημειώσεις)…" : "αναζήτηση πακέτου ή υπηρεσίας του…", qWhat, sizeof(qWhat));
         ImGui::PopStyleVar();
         ImGui::Spacing();
         // the catalogue as one scrolling list, loaded a page at a time as the end comes near; matches lit in yellow
-        struct WhatRow { int id; std::string label, sub, price, tip; };
+        struct WhatRow { int id; std::vector<std::string> cells; };
         static QcPages<WhatRow> wl;
         const std::string q = qWhat;
         wl.reset(std::to_string(kind) + "|" + q);
         auto fetch = [&](int off, int lim) {
             std::vector<WhatRow> v;
             if (kind == 0) for (auto& x : g_app.conn->pageServices(q, off, lim, {{1, true}}))
-                v.push_back({ x.id, x.label, x.code, x.suggested_price > 0.005 ? Eur(x.suggested_price) : std::string("—"), std::string() });
+                v.push_back({ x.id, { x.label, x.code, std::to_string(x.id), x.suggested_price > 0.005 ? Eur(x.suggested_price) : std::string(),
+                                      x.cost_price > 0.005 ? Eur(x.cost_price) : std::string(), x.extra_notes } });
             else for (auto& x : g_app.conn->pagePackages(q, {{0, true}}, off, lim))
-                v.push_back({ x.pkg.id, x.pkg.label, std::to_string(x.components) + " υπηρεσίες", Eur(x.total), x.parts });
+                v.push_back({ x.pkg.id, { x.pkg.label, x.pkg.code, x.pkg.special_code, Eur(x.total), x.parts } });
             return v; };
         wl.first(fetch);
         if (wl.rows.empty()) { line(); ImGui::TextDisabled(kind == 0 ? "Καμία υπηρεσία με αυτή την αναζήτηση." : "Κανένα πακέτο με αυτή την αναζήτηση."); return; }
         const float rowH = ImGui::GetFrameHeight();
-        const std::vector<std::string> nd{ q };
-        line(); ImGui::BeginChild("##qcwhatlist", ImVec2(colW, std::max(rowH * 4, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_Border);
-        for (auto& r : wl.rows) {
-            ImGui::PushID(r.id);
-            const float y = ImGui::GetCursorPosY();
-            if (ImGui::Selectable("##pick", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, rowH))) { if (kind == 0) svc = r.id; else pkg = r.id; }
-            UI_NOTE(r.label.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-            if (!r.tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.tip.c_str());
-            ImGui::SetCursorPosY(y + ImGui::GetStyle().FramePadding.y); ImGui::SameLine(ImGui::GetStyle().WindowPadding.x * 0.5f);
-            SqText(r.label, nd);
-            ImGui::SameLine(colW * 0.62f); SqText(r.sub, nd);
-            const float pw = ImGui::CalcTextSize(r.price.c_str()).x;
-            ImGui::SameLine(colW - pw - ImGui::GetStyle().WindowPadding.x * 2); ImGui::TextDisabled("%s", r.price.c_str());
-            ImGui::SetCursorPosY(y + rowH + ImGui::GetStyle().ItemSpacing.y); ImGui::Dummy(ImVec2(0, 0));
-            ImGui::PopID();
-        }
-        wl.tail(fetch, rowH);
+        const std::vector<std::string> nd = QcWords(q);
+        const std::vector<std::pair<const char*, float>> cols = kind == 0
+            ? std::vector<std::pair<const char*, float>>{ {"Υπηρεσία", 260}, {"ΚΩΔ", 100}, {"ID", 60}, {"Τιμή", 100}, {"Κόστος", 100}, {"Σημειώσεις", 360} }
+            : std::vector<std::pair<const char*, float>>{ {"Πακέτο", 240}, {"ΚΩΔ", 100}, {"ΕΙΔ.ΚΩΔ", 100}, {"Τιμή", 100}, {"Τι περιλαμβάνει", 520} };
+        line(); ImGui::BeginChild("##qcwhatwrap", ImVec2(colW, std::max(rowH * 5, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_None);
+        QcTable(kind == 0 ? "##qcwhatlist" : "##qcpkglist", cols, wl.rows, nd, [](const WhatRow& r, int c) -> std::string { return c < (int)r.cells.size() ? r.cells[c] : std::string(); },
+                [&](const WhatRow& r) { if (kind == 0) svc = r.id; else pkg = r.id; }, [&] { wl.tail(fetch, rowH); });
         ImGui::EndChild();
         return;
     }
@@ -159,8 +206,11 @@ void DrawQuickChargePage() {
     line(); ImGui::TextDisabled(kind == 0 ? "Υπηρεσία:" : "Πακέτο:"); ImGui::SameLine(); ImGui::TextColored(kColLink, "%s", what.c_str());
     ImGui::SameLine(); if (ImGui::SmallButton("αλλαγή##what")) { svc = pkg = -1; qWhat[0] = 0; }
     ImGui::Spacing(); ImGui::Spacing();
+    static bool offerAsk = false; static int offerPick = -1;      // (the offer is a step of the charge form itself)
     line();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.10f, 1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.55f, 0.14f, 1));
-    if (ImGui::Button("Χρέωση ►", ImVec2(colW, ImGui::GetFrameHeight() * 1.8f))) { OpenClientChargeWith(who, kind == 0 ? svc : -1, kind == 0 ? -1 : pkg); }
+    ImGui::BeginDisabled(offerAsk);
+    if (ImGui::Button("Χρέωση ►", ImVec2(colW, ImGui::GetFrameHeight() * 1.8f))) { if (offerPick > 0) PresetOfferClaim(offerPick); OpenClientChargeWith(who, kind == 0 ? svc : -1, kind == 0 ? -1 : pkg); }
+    ImGui::EndDisabled();
     ImGui::PopStyleColor(2);
 }

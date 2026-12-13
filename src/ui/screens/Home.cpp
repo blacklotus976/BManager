@@ -534,7 +534,7 @@ void DrawHomeScreen() {
         ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("  %s", DateGr(today).c_str());
     }
     
-    // (no quick buttons here: charging has its own page, «Συντόμευση Χρέωσης»; collecting and paying are in the owings below)
+    // (no quick buttons here: charging has its own page, «Χρέωση»; collecting and paying are in the owings below)
 
     // ---- the period: quick choices + any custom dates
     static std::string from, to;
@@ -612,7 +612,7 @@ void DrawHomeScreen() {
         if (ImGui::SmallButton(lbl)) ImGui::OpenPopup("Τα νούμερα της αρχικής");
         ImGui::SetNextWindowSize(ImVec2(std::min(800.0f, ImGui::GetMainViewport()->WorkSize.x - 60.0f), std::min(700.0f, ImGui::GetMainViewport()->WorkSize.y - 60.0f)), ImGuiCond_Appearing);
         bool infoOpen = true;
-        if (ImGui::BeginPopupModal("Τα νούμερα της αρχικής", &infoOpen)) {
+        if (BeginModalFit("Τα νούμερα της αρχικής", &infoOpen)) {
             auto H = [](const char* t) { ImGui::Spacing(); ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1), "%s", t); };
             auto P = [](const char* t) { ImGui::TextWrapped("%s", t); };
             H("Οι τέσσερις βασικές κάρτες");

@@ -457,7 +457,7 @@ void DrawErrorLogWindow() {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", errlog::Path().c_str());
         ImGui::SetNextItemWidth(300);
-        ImGui::InputTextWithHint("##errf", "Φίλτρο...", filter, sizeof(filter));
+        UiInputTextWithHint("##errf", "Φίλτρο...", filter, sizeof(filter));
         ImGui::SameLine(); ImGui::TextDisabled("%d εγγραφές (νεότερες πρώτα)", (int)rows.size());
         if (rows.empty()) ImGui::TextDisabled("Κανένα σφάλμα δεν έχει καταγραφεί.");
         else {
@@ -488,7 +488,7 @@ static void DrawArchiveWindow() {
     if (!ImGui::Begin("Αρχείο διαγραφών", &g_showArchive)) { ImGui::End(); return; }
     ImGui::TextWrapped("Ό,τι διαγράφεται δεν σβήνεται από τη βάση: οι υπηρεσίες, οι συνεργάτες, οι σημειώσεις και οι πελάτες απλώς κρύβονται· οι χρεώσεις, τα κτίρια και τα διαμερίσματα κρατούν πλήρες αντίγραφο εδώ. Τα κρυμμένα μπορούν να επανέλθουν.");
     ImGui::SetNextItemWidth(320);
-    if (ImGui::InputTextWithHint("##arq", "Αναζήτηση σε τίτλο, είδος ή περιεχόμενο...", q, sizeof(q))) m.g.pager.Reset();
+    if (UiInputTextWithHint("##arq", "Αναζήτηση σε τίτλο, είδος ή περιεχόμενο...", q, sizeof(q))) m.g.pager.Reset();
     if (!msg.empty()) { ImGui::SameLine(); ImGui::TextColored(kColIn, "%s", msg.c_str()); }
     m.g.DrawClearFilters();
     const auto& pg = m.LoadT(q, [&](const SortSpec& s, int off, int lim) { return g_app.conn->pageDeletions(q, MapSort(s, { { AR_DATE, 0 }, { AR_KIND, 1 }, { AR_TITLE, 2 }, { AR_STATUS, 3 } }), off, lim); },
@@ -617,10 +617,10 @@ void DrawServerLogin() {
         ImGui::TextDisabled("Τα δεδομένα έρχονται από τον server (Ρυθμίσεις -> Σύνδεση δεδομένων).");
         if (setup) ImGui::TextWrapped("Δεν υπάρχει κανένας λογαριασμός ακόμα. Ορίστε τον διαχειριστή (admin): ο κωδικός αποθηκεύεται μόνο κρυπτογραφημένος (hash) και δεν ανακτάται.");
         ImGui::Spacing();
-        ImGui::SetNextItemWidth(-1); ImGui::InputTextWithHint("##user", "Όνομα χρήστη", user, sizeof(user));
+        ImGui::SetNextItemWidth(-1); UiInputTextWithHint("##user", "Όνομα χρήστη", user, sizeof(user));
         ImGui::SetNextItemWidth(-1);
-        bool enter = ImGui::InputTextWithHint("##pass", setup ? "Κωδικός (τουλάχιστον 10 χαρακτήρες)" : "Κωδικός", pass, sizeof(pass), ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
-        if (setup) { ImGui::SetNextItemWidth(-1); enter = ImGui::InputTextWithHint("##pass2", "Ξανά ο κωδικός", pass2, sizeof(pass2), ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue); }
+        bool enter = UiInputTextWithHint("##pass", setup ? "Κωδικός (τουλάχιστον 10 χαρακτήρες)" : "Κωδικός", pass, sizeof(pass), ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+        if (setup) { ImGui::SetNextItemWidth(-1); enter = UiInputTextWithHint("##pass2", "Ξανά ο κωδικός", pass2, sizeof(pass2), ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue); }
         if (ImGui::Button(setup ? "Δημιουργία και σύνδεση" : "Σύνδεση", ImVec2(-1, 0)) || enter) {
             bool ok = false;
             if (setup && std::strcmp(pass, pass2) != 0) msg = "Οι δύο κωδικοί διαφέρουν.";
@@ -654,15 +654,21 @@ static void DrawDataConnectionSettings() {
     int mode = g_app.server ? 1 : 0;
     if (ImGui::RadioButton("Απευθείας στη βάση (C++)", mode == 0) && mode != 0) { SwitchToDirect(); return; }
     ImGui::SameLine();
+    ImGui::BeginDisabled(mode == 0);      // faded: the server is for the developer, not to be switched on by accident (on it already: still free to go back)
     if (ImGui::RadioButton("Μέσω server (.NET)", mode == 1) && mode != 1) { BeginServerSwitch(); return; }
+    ImGui::EndDisabled();
+    if (mode == 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Για τον προγραμματιστή: δεν χρειάζεται στην καθημερινή χρήση.");
     ImGui::SameLine();
     if (g_app.server) ImGui::TextColored(kColIn, "%d από %d κλήσεις δεδομένων πάνε στον server, οι υπόλοιπες ακόμη απευθείας στη βάση.", HttpConn::portedCount(), HTTPCONN_METHODS);
     else ImGui::TextDisabled("(η εφαρμογή διαβάζει και γράφει τη βάση η ίδια, χωρίς σύνδεση χρήστη)");
     if (!g_app.serverNote.empty()) ImGui::TextColored(kColOwed, "%s", g_app.serverNote.c_str());
-    if (ImGui::TreeNode("Ρυθμίσεις server")) {
-        ImGui::SetNextItemWidth(160); ImGui::InputText("Διεύθυνση##srvhost", host, sizeof(host)); ImGui::SameLine();
-        ImGui::SetNextItemWidth(80); ImGui::InputText("Θύρα##srvport", port, sizeof(port), ImGuiInputTextFlags_CharsDecimal);
-        ImGui::SetNextItemWidth(520); ImGui::InputTextWithHint("Server (BManager.Api.dll)##srvdll", "κενό = το build του backend δίπλα στο build της εφαρμογής", dll, sizeof(dll));
+    ImGui::BeginDisabled(mode == 0);
+    const bool srvOpen = ImGui::TreeNode("Ρυθμίσεις server");
+    ImGui::EndDisabled();
+    if (srvOpen) {
+        ImGui::SetNextItemWidth(160); UiInputText("Διεύθυνση##srvhost", host, sizeof(host)); ImGui::SameLine();
+        ImGui::SetNextItemWidth(80); UiInputText("Θύρα##srvport", port, sizeof(port), ImGuiInputTextFlags_CharsDecimal);
+        ImGui::SetNextItemWidth(520); UiInputTextWithHint("Server (BManager.Api.dll)##srvdll", "κενό = το build του backend δίπλα στο build της εφαρμογής", dll, sizeof(dll));
         ImGui::TextDisabled("Σε αυτόν τον υπολογιστή (127.0.0.1) η εφαρμογή ξεκινά τον server στην ίδια βάση όταν επιλέγεται «Μέσω server», και τον σταματά όταν επιστρέφει στη βάση ή κλείνει.");
         if (ImGui::Button("Αποθήκευση##srvsave")) {
             WriteConfigSettings({ {"server_host", host}, {"server_port", port}, {"server_dll", dll} });
@@ -717,8 +723,8 @@ static void DrawDataConnectionSettings() {
             ImGui::EndTable();
         }
         static char nu[64] = "", np[128] = ""; static int nr = 1;
-        ImGui::SetNextItemWidth(160); ImGui::InputTextWithHint("##nu", "Νέο όνομα", nu, sizeof(nu)); ImGui::SameLine();
-        ImGui::SetNextItemWidth(220); ImGui::InputTextWithHint("##np", "Κωδικός (10+ χαρακτήρες)", np, sizeof(np), ImGuiInputTextFlags_Password); ImGui::SameLine();
+        ImGui::SetNextItemWidth(160); UiInputTextWithHint("##nu", "Νέο όνομα", nu, sizeof(nu)); ImGui::SameLine();
+        ImGui::SetNextItemWidth(220); UiInputTextWithHint("##np", "Κωδικός (10+ χαρακτήρες)", np, sizeof(np), ImGuiInputTextFlags_Password); ImGui::SameLine();
         const char* roles[] = { "admin", "worker", "client" };
         ImGui::SetNextItemWidth(110); ImGui::Combo("##nr", &nr, roles, 3); ImGui::SameLine();
         if (ImGui::Button("+ Λογαριασμός")) {
@@ -741,7 +747,7 @@ void DrawSettingsScreen() {
     }
     ImGui::TextDisabled("Νέα τοποθεσία (σχετική διαδρομή = μεταφέρσιμο σε άλλο PC):");
     ImGui::SetNextItemWidth(400);
-    ImGui::InputText("##dbpathedit", g_dbPathEdit, sizeof(g_dbPathEdit));
+    UiInputText("##dbpathedit", g_dbPathEdit, sizeof(g_dbPathEdit));
     ImGui::SameLine();
     if (ImGui::Button("Αποθήκευση (απαιτεί επανεκκίνηση)")) {
         WriteConfiguredDbPath(g_dbPathEdit);
@@ -817,7 +823,7 @@ void DrawSettingsScreen() {
         ImGui::SameLine();
     }
     ImGui::NewLine();
-    ImGui::InputTextMultiline("##sql", g_sqlInput, sizeof(g_sqlInput), ImVec2(-1, 100));
+    UiInputTextMultiline("##sql", g_sqlInput, sizeof(g_sqlInput), ImVec2(-1, 100));
     if (ImGui::Button("Εκτέλεση SQL")) {
         // Only a leading SELECT runs immediately; anything else (INSERT/UPDATE/
         // DELETE/DROP/ALTER/etc.) modifies the DB and gets a confirm first.

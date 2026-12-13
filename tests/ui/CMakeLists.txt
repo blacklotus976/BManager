@@ -23,6 +23,9 @@ add_executable(PM_uitest WIN32
     ${BM}/src/main.cpp ${BM}/src/SqliteConn.cpp ${BM}/src/HttpConn.cpp ${BM}/src/ServerLink.cpp ${BM}/src/Seed.cpp ${BM}/src/ui/App.cpp
     ${BM}/src/ui/AppCore.cpp
     ${BM}/src/ui/ListView.cpp
+    ${BM}/src/ui/ListSheet.cpp
+    ${BM}/src/ui/Validate.cpp
+    ${BM}/src/ui/TextMarks.cpp
     ${BM}/src/ui/Nav.cpp
     ${BM}/src/ui/Pickers.cpp
     ${BM}/src/ui/screens/Buildings.cpp

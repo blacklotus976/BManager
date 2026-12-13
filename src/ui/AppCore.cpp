@@ -1,4 +1,8 @@
+#include <unordered_map>
+#include <cmath>
 // Shared basics: dates, money, colours, the confirm modal, AppState (g_app), Cached, cards, attachments, error banner.
+#include "imgui_internal.h"
+#include <set>
 #include "Ui.h"
 // Plain text. In a table cell a value too long for its column slides left and right inside the cell, and shows whole on hover.
 // ---- dates on screen: ONE shape everywhere -- dd.mm.yyyy (with a time: dd.mm.yyyy HH:MM; a month: mm.yyyy) --------------------
@@ -135,16 +139,124 @@ void DiffAdd(std::vector<FieldDiff>& d, const char* field, const std::string& a,
 // is non-empty, closing first asks "discard changes?" with a stored-vs-typed
 // comparison (same idea as the save confirmation) instead of silently losing edits.
 // ---------------------------------------------------------------------------
+// ---- the keys of every form ----------------------------------------------------------------------------------------------
+static bool g_formEnterMuted = false;
+void FormIgnoreNextEnter() { g_formEnterMuted = true; }
+static int g_formEnterUsed = -1, g_formEscUsed = -1;     // the frame a key already pressed a button (one button per key)
+static std::set<ImGuiID> g_guardedNow, g_guardedLast;    // modals that handle Esc themselves (BeginGuardedModal)
+static ImGuiWindow* FormTopModal() { return ImGui::GetTopMostPopupModal(); }
+static bool InFormNow() {                                // the button being drawn is in the form on top
+    ImGuiWindow* m = FormTopModal(); ImGuiWindow* w = ImGui::GetCurrentWindow();
+    ImGuiWindow* nav = GImGui->NavWindow;                // the keys go to the window that has the focus (not a dropdown over it)
+    return m && w && w->RootWindow == m && nav && nav->RootWindow == m;
+}
+static bool MultilineActive() {
+    ImGuiContext& g = *GImGui;
+    if (!g.ActiveId) return false;
+    ImGuiInputTextState* st = ImGui::GetInputTextState(g.ActiveId);
+    return st && (st->Flags & ImGuiInputTextFlags_Multiline);
+}
+bool FormButton(const char* label, const ImVec2& size) {
+    bool p = ImGui::Button(label, size);
+    if (p || (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled)) return p;
+    const int f = ImGui::GetFrameCount();
+    if (g_formEnterUsed != f && InFormNow() && !MultilineActive() &&
+        (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) { g_formEnterUsed = f; p = true; }
+    return p;
+}
+bool FormCancel(const char* label, const ImVec2& size) {
+    bool p = ImGui::Button(label, size);
+    if (p || (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled)) return p;
+    const int f = ImGui::GetFrameCount();
+    ImGuiWindow* m = FormTopModal();
+    if (g_formEscUsed != f && InFormNow() && m && !g_guardedNow.count(m->ID) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { g_formEscUsed = f; p = true; }
+    return p;
+}
+static void FormTab(bool back) {                         // the same as pressing Tab / Shift+Tab (next frame)
+    ImGuiIO& io = ImGui::GetIO();
+    if (back) io.AddKeyEvent(ImGuiMod_Shift, true);
+    io.AddKeyEvent(ImGuiKey_Tab, true); io.AddKeyEvent(ImGuiKey_Tab, false);
+    if (back) io.AddKeyEvent(ImGuiMod_Shift, false);
+}
+void FormKeysFrame() {
+    if (g_formEnterMuted && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+        g_formEnterUsed = ImGui::GetFrameCount(); g_formEnterMuted = false; }
+    g_guardedLast.swap(g_guardedNow); g_guardedNow.clear();
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* m = FormTopModal();
+    if (!m || g.IO.KeyCtrl || g.IO.KeyAlt) return;
+    const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow), down = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+    const bool left = ImGui::IsKeyPressed(ImGuiKey_LeftArrow), right = ImGui::IsKeyPressed(ImGuiKey_RightArrow);
+    if (!(up || down || left || right)) return;
+    if (!g.ActiveId) { if (up || down) FormTab(up); return; }               // nothing being written: ↑ ↓ go into the fields
+    if (!g.ActiveIdWindow || g.ActiveIdWindow->RootWindow != m) return;
+    ImGuiInputTextState* st = ImGui::GetInputTextState(g.ActiveId);
+    if (!st || (st->Flags & ImGuiInputTextFlags_Multiline)) return;         // a note: the arrows move in its text
+    if (up || down) { FormTab(up); return; }
+    if (st->HasSelection() || g.IO.KeyShift) return;
+    if (left && st->GetCursorPos() == 0) FormTab(true);
+    else if (right && st->GetCursorPos() >= st->TextLen) FormTab(false);
+}
+
 static std::map<std::string, bool> g_discardAsk;
+// A dialog follows its content (grows and shrinks with it, like before) until the user drags its edge or corner;
+// from then on it keeps the user's size, until it is closed and opened again.
+struct ModalFit { bool manual = false, moved = false; ImVec2 set = ImVec2(0, 0); bool fitting = false; };
+static std::unordered_map<ImGuiID, ModalFit> g_modalFit;
+static ImGuiWindow* g_fitPending = nullptr;
+void FitModalOnOpen(const char* name) {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 maxSz(vp->WorkSize.x, vp->WorkSize.y * 0.95f);
+    const bool asked = (g.NextWindowData.HasFlags & ImGuiNextWindowDataFlags_HasSize) != 0;
+    const ImVec2 askedSz = asked ? g.NextWindowData.SizeVal : ImVec2(0, 0);
+    ImGuiWindow* w = ImGui::FindWindowByName(name);
+    g_fitPending = nullptr;
+    if (!w || !w->WasActive) {                     // opening: fit the content (or the size its code asked for)
+        if (w) g_modalFit[w->ID] = ModalFit{};
+        if (!asked) ImGui::SetNextWindowSize(ImVec2(0, 0), ImGuiCond_Always);
+        else ImGui::SetNextWindowSize(askedSz, ImGuiCond_Always);
+        if (!(g.NextWindowData.HasFlags & ImGuiNextWindowDataFlags_HasPos)) ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    } else {
+        ModalFit& f = g_modalFit[w->ID];
+        if (!f.manual) {                           // still following its content
+            ImVec2 fit = ImGui::CalcWindowNextAutoFitSize(w);
+            if (askedSz.x > 0) fit.x = std::max(fit.x, askedSz.x);
+            if (askedSz.y > 0) fit.y = std::max(fit.y, askedSz.y);
+            fit.x = std::min(fit.x, maxSz.x); fit.y = std::min(fit.y, maxSz.y);
+            ImGui::SetNextWindowSize(fit, ImGuiCond_Always);
+            f.set = fit; f.fitting = true; g_fitPending = w;
+            if (!f.moved && !(g.NextWindowData.HasFlags & ImGuiNextWindowDataFlags_HasPos)) ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));   // stays centred as it grows
+        } else if (asked) g.NextWindowData.HasFlags &= ~ImGuiNextWindowDataFlags_HasSize;   // the user's size wins over the code's
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320, 120), maxSz);
+}
+void FitModalAfterBegin() {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w != g_fitPending) return;
+    g_fitPending = nullptr;
+    ModalFit& f = g_modalFit[w->ID];
+    if (ImGui::GetCurrentContext()->MovingWindow == w) f.moved = true;      // the user moved it: it stays where he put it
+    if (f.fitting && (std::fabs(w->SizeFull.x - f.set.x) > 1.5f || std::fabs(w->SizeFull.y - f.set.y) > 1.5f) &&
+        ImGui::GetCurrentContext()->ActiveId != 0) f.manual = true;          // the user dragged it: keep his size from now on
+    f.fitting = false;
+}
+bool BeginModalFit(const char* name, bool* open, ImGuiWindowFlags flags) {
+    FitModalOnOpen(name);
+    const bool r = ImGui::BeginPopupModal(name, open, flags);
+    if (r) FitModalAfterBegin();
+    return r;
+}
+
 bool BeginGuardedModal(const char* name, bool& show, ImGuiWindowFlags flags,
                               const std::function<std::vector<FieldDiff>()>& changes) {
     bool xOpen = true;
     // never taller than the window: long dialogs scroll instead of hiding their buttons below the screen
     ImGuiViewport* gvp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(gvp->WorkSize.x * 0.95f, gvp->WorkSize.y * 0.92f));
-    ImGui::SetNextWindowPos(gvp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    (void)gvp; FitModalOnOpen(name);
     bool began = ImGui::BeginPopupModal(name, &xOpen, flags);
     bool& asking = g_discardAsk[name];
+    if (began) { FitModalAfterBegin(); g_guardedNow.insert(ImGui::GetCurrentWindow()->ID); }      // its Esc is its own (it may ask about changes)
     if (!began) {
         if (show && !xOpen) {                                  // X was pressed
             if (changes && !changes().empty()) { ImGui::OpenPopup(name); asking = true; }
@@ -162,7 +274,7 @@ bool BeginGuardedModal(const char* name, bool& show, ImGuiWindowFlags flags,
         if (!ImGui::IsPopupOpen(dn)) ImGui::OpenPopup(dn);
         bool dOpen = true;
         ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
-        if (ImGui::BeginPopupModal(dn, &dOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (BeginModalFit(dn, &dOpen, ImGuiWindowFlags_None)) {
             ImGui::TextWrapped("Έχετε κάνει αλλαγές που δεν έχουν αποθηκευτεί. Να απορριφθούν;");
             auto diffs = changes ? changes() : std::vector<FieldDiff>();
             if (ImGui::BeginTable("discarddiff", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
@@ -197,7 +309,46 @@ void RequestConfirm(const std::string& title, std::vector<FieldDiff> diffs, std:
     g_confirm.onConfirm = std::move(onConfirm);
 }
 
+static struct { bool requested = false, open = false; std::string title, text; } g_notice;
+void ShowNotice(const std::string& title, const std::string& text) { g_notice.requested = true; g_notice.title = title; g_notice.text = text; }
+static void DrawNoticeModal() {
+    if (g_notice.requested) { ImGui::OpenPopup("Ειδοποίηση"); g_notice.requested = false; g_notice.open = true; }
+    if (!g_notice.open) return;
+    ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
+    if (BeginModalFit("Ειδοποίηση", nullptr, ImGuiWindowFlags_None)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", g_notice.title.c_str());
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", g_notice.text.c_str());
+        ImGui::Spacing();
+        if (FormButton("OK", ImVec2(150, 0))) { g_notice.open = false; ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    } else g_notice.open = false;
+}
+void DeleteButtonBottomRight(const char* label, const std::string& what, const std::string& name, const std::function<std::string()>& blocked,
+                             const std::function<std::string()>& doIt, const std::function<void()>& closeDialog) {
+    const float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SameLine(); ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - w));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.22f, 0.22f, 1.0f));
+    const bool hit = ImGui::Button(label);
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ζητά δύο επιβεβαιώσεις");
+    if (!hit) return;
+    const std::string why = blocked ? blocked() : std::string();
+    if (!why.empty()) { ShowNotice("Δεν γίνεται: " + what, why); return; }
+    if (closeDialog) closeDialog();
+    if (ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_Popup) ImGui::CloseCurrentPopup();
+    const std::string l = label, wh = what, nm = name; auto act = doIt;
+    RequestConfirm(l + ": " + nm, { { wh, nm, "(διαγραφή)" } }, [l, wh, nm, act]() {
+        RequestConfirm("Σίγουρα; Δεύτερη επιβεβαίωση. " + l + ": " + nm, { { wh, nm, "(διαγραφή)" } }, [l, act]() {
+            const std::string err = act ? act() : std::string();
+            if (!err.empty()) ShowNotice("Δεν έγινε: " + l, err);
+        });
+    });
+}
+
 void DrawConfirmModal() {
+    DrawNoticeModal();
     if (g_confirm.requested) {
         ImGui::OpenPopup("Επιβεβαίωση");
         g_confirm.requested = false;
@@ -205,7 +356,7 @@ void DrawConfirmModal() {
     }
     if (!g_confirm.open) return;
     ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
-    if (BeginGuardedModal("Επιβεβαίωση", g_confirm.open, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginGuardedModal("Επιβεβαίωση", g_confirm.open, ImGuiWindowFlags_None)) {
         ImGui::TextWrapped("%s", g_confirm.title.c_str());
         ImGui::Separator();
         if (ImGui::BeginTable("diff", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
@@ -222,9 +373,10 @@ void DrawConfirmModal() {
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        if (ImGui::Button("Επιβεβαίωση", ImVec2(150, 0))) {
-            if (g_confirm.onConfirm) g_confirm.onConfirm();
+        if (FormButton("Επιβεβαίωση", ImVec2(150, 0))) {
+            auto f = std::move(g_confirm.onConfirm); g_confirm.onConfirm = nullptr;
             g_confirm.open = false;
+            if (f) f();          // (it may ask a second confirmation: RequestConfirm again)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -288,7 +440,7 @@ bool InputMoney(const char* label, double* v) {
     auto it = editing.find(id);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%s", it != editing.end() ? it->second.c_str() : FormatMoney(*v).c_str());
-    ImGui::InputText(label, buf, sizeof(buf));
+   UiInputNumber(label, buf, sizeof(buf));
     bool changed = false;
     if (ImGui::IsItemActive()) {
         editing[id] = buf;
@@ -445,7 +597,7 @@ void DrawAttachmentsPanel(const char* entity, int entityId) {
     ImGui::SameLine(); ImGui::TextDisabled("ή σύρετε φωτογραφίες / βίντεο / PDF εδώ");
     if (askPath) {
         ImGui::SetNextItemWidth(360);
-        ImGui::InputTextWithHint("##path", "διαδρομή αρχείου", manualPath.data, sizeof(manualPath.data));
+        UiInputTextWithHint("##path", "διαδρομή αρχείου", manualPath.data, sizeof(manualPath.data));
         ImGui::SameLine();
         if (ImGui::SmallButton("Επισύναψη") && !manualPath.str().empty()) { addFiles({manualPath.str()}); manualPath.set(""); askPath = false; }
     }
@@ -462,7 +614,7 @@ void DrawAttachmentsPanel(const char* entity, int entityId) {
             if (ImGui::BeginPopup("rmatt")) {
                 ImGui::Text("Αφαίρεση «%s»", a.file_name.c_str());
                 ImGui::TextDisabled("Μένει στο ιστορικό. Χρειάζεται αιτιολογία.");
-                ImGui::SetNextItemWidth(300); ImGui::InputText("##why", reason.data, sizeof(reason.data));
+                ImGui::SetNextItemWidth(300); UiInputText("##why", reason.data, sizeof(reason.data));
                 ImGui::BeginDisabled(reason.str().size() < 3);
                 if (ImGui::Button("Αφαίρεση")) { g_app.conn->removeAttachment(a.id, reason.str()); ImGui::CloseCurrentPopup(); }
                 ImGui::EndDisabled();

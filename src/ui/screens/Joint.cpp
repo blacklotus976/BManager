@@ -19,13 +19,13 @@ static void DrawJointServiceDialog() {
     g_jointSvcWasOpen = g_showJointSvc;
     if (!g_showJointSvc) return;
     ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
-    if (BeginGuardedModal(title, g_showJointSvc, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::InputText("Όνομα", js_label.data, sizeof(js_label.data));
-        ImGui::InputTextMultiline("Σημειώσεις", js_notes.data, sizeof(js_notes.data), ImVec2(0, 50));
+    if (BeginGuardedModal(title, g_showJointSvc, ImGuiWindowFlags_None)) {
+        UiInputText("Όνομα", js_label.data, sizeof(js_label.data));
+        UiInputTextMultiline("Σημειώσεις", js_notes.data, sizeof(js_notes.data), ImVec2(0, 50));
         ImGui::PushTextWrapPos(480); ImGui::TextDisabled("Μια συντόμευση για κάτι που χρεώνετε συχνά στις πολυκατοικίες. Τα ποσά και τα μερίδια τα ορίζετε κάθε φορά που χρεώνετε."); ImGui::PopTextWrapPos();
         ImGui::Spacing();
         ImGui::BeginDisabled(js_label.str().empty());
-        if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) {
+        if (FormButton("Αποθήκευση", ImVec2(150, 0))) {
             Service s; s.label = js_label.str(); s.extra_notes = js_notes.str();
             std::string kind = "equal";
             int id = g_jointSvcId; bool active = true;   // joint services stay in the catalog for good
@@ -39,7 +39,7 @@ static void DrawJointServiceDialog() {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_showJointSvc = false; ImGui::CloseCurrentPopup(); }
+        if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_showJointSvc = false; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
@@ -152,7 +152,7 @@ static double JointDefaultCost() {
     if (g_jc.sourceId <= 0) return 0.0;
     if (g_jc.sourceType == 1) {
         double c = 0.0;
-        for (auto& s : g_app.conn->getMasterServiceComponents(g_jc.sourceId)) c = FromCents(ToCents(c) + ToCents(g_app.conn->getServiceCost(s.id)));
+        for (auto& s : g_app.conn->getMasterServiceComponents(g_jc.sourceId)) c = FromCents(ToCents(c) + ToCents(g_app.conn->getServiceCost(s.id)) * s.qty);
         return c;
     }
     return g_app.conn->getServiceCost(g_jc.sourceId);
@@ -205,7 +205,7 @@ void DrawJointChargeDialog() {
     long long srcKey = (long long)g_jc.sourceType * 1000003LL + g_jc.sourceId;
     if (g_jc.costFor != srcKey) { g_jc.costFor = srcKey; g_jc.cost = JointDefaultCost(); g_jc.costPaidManual = false;
         g_jc.comps.clear(); g_jc.compCost.clear(); g_jc.compPaid.clear(); g_jc.compPartner.clear(); g_jc.compPaidManual.clear();
-        if (g_jc.sourceType == 1 && g_jc.sourceId > 0) { g_jc.comps = g_app.conn->getMasterServiceComponents(g_jc.sourceId); for (auto& s : g_jc.comps) { g_jc.compCost.push_back(g_app.conn->getServiceCost(s.id)); g_jc.compPaid.push_back(g_jc.compCost.back()); g_jc.compPartner.push_back(-1); g_jc.compPaidManual.push_back(0); } } }
+        if (g_jc.sourceType == 1 && g_jc.sourceId > 0) { g_jc.comps = g_app.conn->getMasterServiceComponents(g_jc.sourceId); for (auto& s : g_jc.comps) { g_jc.compCost.push_back(g_app.conn->getServiceCost(s.id) * s.qty); g_jc.compPaid.push_back(g_jc.compCost.back()); g_jc.compPartner.push_back(-1); g_jc.compPaidManual.push_back(0); } } }
     ImGui::SetNextItemWidth(160); InputMoney("Σύνολο που χρεώνουμε (€)", &g_jc.d.total);
     SectionTitle("Τι μας κοστίζει και πώς πληρώνουμε τον συνεργάτη");
     if (g_jc.comps.empty()) { ImGui::SetNextItemWidth(160); InputMoney("Κόστος για εμάς (€)", &g_jc.cost); }
@@ -238,8 +238,8 @@ void DrawJointChargeDialog() {
     if (g_jc.cost > 0.005 && g_jc.d.total > 0.005)
         ImGui::TextColored(g_jc.d.total - g_jc.cost >= 0 ? kColIn : kColOut, "Κέρδος: %s", Eur(MoneySub(g_jc.d.total, g_jc.cost)).c_str());
     ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία:"); ImGui::SameLine(); DatePicker("jcdate", g_jc.date, ImVec2(0, 1));
-    ImGui::SameLine(); ImGui::SetNextItemWidth(320); ImGui::InputText("Περιγραφή", g_jc.label.data, sizeof(g_jc.label.data));
-    ImGui::SetNextItemWidth(560); ImGui::InputText("Σημείωση", g_jc.note.data, sizeof(g_jc.note.data));
+    ImGui::SameLine(); ImGui::SetNextItemWidth(320); UiInputText("Περιγραφή", g_jc.label.data, sizeof(g_jc.label.data));
+    ImGui::SetNextItemWidth(560); UiInputText("Σημείωση", g_jc.note.data, sizeof(g_jc.note.data));
     if (g_jc.loadedBuilding != g_jc.buildingId) JointLoadRows();
 
     // no automatic split: the shares are typed by hand; an excluded apartment keeps 0
@@ -276,7 +276,7 @@ void DrawJointChargeDialog() {
             if (r.included) {
                 if (InputMoney("##amt", &r.amount)) g_jc.manual = true;
             } else {
-                ImGui::InputTextWithHint("##why", "Γιατί εξαιρείται (υποχρεωτικό)", r.reason, sizeof(r.reason));
+                UiInputTextWithHint("##why", "Γιατί εξαιρείται (υποχρεωτικό)", r.reason, sizeof(r.reason));
             }
             ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
             if (r.included) {
@@ -331,7 +331,7 @@ void DrawJointChargeDialog() {
         int nExc = 0; for (auto& r : g_jc.d.rows) if (!r.included) nExc++;
         ImGui::TextColored(ImVec4(1.0f,0.8f,0.3f,1), "Επιβεβαίωση: %d χρεώσεις, %d εξαιρέσεις%s. Η κατανομή δεν αλλάζει μετά την αποθήκευση.", nInc, nExc,
                            g_jc.cost > 0.005 ? (", κόστος " + Eur(g_jc.cost) + " (πληρωμές " + Eur(g_jc.costPaid) + ")").c_str() : "");
-        if (ImGui::Button("Επιβεβαίωση χρέωσης", ImVec2(190, 0))) {
+        if (FormButton("Επιβεβαίωση χρέωσης", ImVec2(190, 0))) {
             std::string srcLabel;
             auto lines = JointLines(&srcLabel);
             JointOp op;
@@ -353,7 +353,7 @@ void DrawJointChargeDialog() {
         if (ImGui::Button("Πίσω", ImVec2(120, 0))) g_jc.confirming = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Κλείσιμο", ImVec2(150, 0))) { g_jc.show = false; ImGui::CloseCurrentPopup(); }
+    if (FormCancel("Κλείσιμο", ImVec2(150, 0))) { g_jc.show = false; ImGui::CloseCurrentPopup(); }
     if (!g_jc.show) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }

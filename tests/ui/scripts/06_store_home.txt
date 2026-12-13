@@ -21,8 +21,8 @@ shot S2_home_store_tab
 log ---- S3. bought 6 from the home tab -> no longer low
 click Αγορά | win=pagecontent | n=1
 wait 3
-field Πόσα τεμάχια; | win=Αγορά για την αποθήκη = 6
-click Καταχώριση | win=Αγορά για την αποθήκη
+field Πόσα τεμάχια; | win=Προσθήκη αποθέματος = 6
+click Καταχώριση | win=Προσθήκη αποθέματος
 wait 5
 check SELECT SUM(qty) FROM store_moves WHERE kind='in' => 6.0
 shot S3_home_store_ok
@@ -32,10 +32,16 @@ wait 5
 click Φίλτρο νερού | win=pagecontent
 wait 5
 shot S4_card
-click Κλείσιμο | win=Καρτέλα προϊόντος
-click Διαγραφή | win=pagecontent
+closewin Καρτέλα προϊόντος
+click Επεξεργασία | win=pagecontent
+wait 3
+click Διαγραφή προϊόντος | win=Προϊόν αποθήκης
+wait 3
 click Επιβεβαίωση
-wait 5
+wait 3
+click Επιβεβαίωση
+wait 3
+
 check SELECT active FROM store_items WHERE name='Φίλτρο νερού' => 0
 click ~Παλιά προϊόντα
 wait 5
@@ -43,8 +49,47 @@ shot S4b_old_products
 click Φίλτρο νερού | win=pagecontent
 wait 5
 shot S4c_old_card
-click Κλείσιμο | win=Καρτέλα προϊόντος
+closewin Καρτέλα προϊόντος
 click Επαναφορά | win=pagecontent | n=1
 wait 5
 check SELECT active FROM store_items WHERE name='Φίλτρο νερού' => 1
+log ---- S5. a new product in the list's first row, its supplier picked from the partners
+click Τρέχοντα προϊόντα | win=pagecontent
+wait 3
+click ##newrow | win=pagecontent
+wait 2
+type Λάμπα LED
+key Tab
+type LED-9
+wait 2
+click ~κανένας | win=pagecontent
+wait 2
+click Ανελκυστήρες Κρητικός Α.Ε. | win=##Popup
+wait 2
+key Enter
+wait 2
+key Enter
+wait 3
+check SELECT p.name FROM store_items i JOIN store_item_partners sp ON sp.item_id = i.id JOIN partners p ON p.id = sp.partner_id WHERE i.name = 'Λάμπα LED' => Ανελκυστήρες Κρητικός Α.Ε.
+shot S5_new_row_product
+log ---- S6. its card in tabs; more stock: 3 × 10 € = 30 €, owed to the supplier (a cost, no profit)
+click Λάμπα LED | win=pagecontent
+wait 5
+shot S6_card_overview
+click + Προσθήκη αποθέματος | win=Καρτέλα προϊόντος
+wait 3
+field Πόσα τεμάχια; | win=Προσθήκη αποθέματος = 3
+field Τιμή ανά τεμάχιο (€) | win=Προσθήκη αποθέματος = 10
+wait 2
+shot S6_add_stock
+click Καταχώριση | win=Προσθήκη αποθέματος
+wait 5
+check SELECT CAST(total AS INTEGER) FROM store_moves WHERE item_id = (SELECT id FROM store_items WHERE name = 'Λάμπα LED') => 30
+check SELECT CAST(c.balance AS INTEGER) || '/' || c.direction FROM charges c WHERE c.id = (SELECT charge_id FROM store_moves WHERE item_id = (SELECT id FROM store_items WHERE name = 'Λάμπα LED')) => 30/out
+click Αγορές | win=Καρτέλα προϊόντος
+wait 3
+shot S6_card_purchases
+click Στατιστικά | win=Καρτέλα προϊόντος
+wait 3
+closewin Καρτέλα προϊόντος
 quit

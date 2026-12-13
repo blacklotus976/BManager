@@ -10,6 +10,7 @@ void OpenAddPayment();
 void OpenPackageCharge(int pkgId);
 void OpenChargeService(int serviceId);
 void OpenClientCharge(int userId);
+void OpenQuickCharge(int userId, int kind, int id);   // Χρέωση with the client (kind -1) or the service (0) / package (1) filled in
 void OpenResolvePayment(const Payment& p);
 void OpenPayOut(const DataConn::PartnerJob& j);
 

@@ -1,0 +1,54 @@
+# needs 01-03 (Γιάννης Αλεξίου, «Πακέτο Φθινοπώρου»)
+log ---- Q1. a client's special code; quick charge finds him by it and shows it lit in its own column
+click Πελάτες | win=##nav
+wait 8
+click 5 | win=userstable | at=0.02
+wait 8
+click Επεξεργασία | win=Καρτέλα πελάτη
+wait 3
+field ##uspecial | win=Στοιχεία Πελάτη = ΣΚ-77
+click Αποθήκευση | win=Στοιχεία Πελάτη
+wait 3
+click Επιβεβαίωση
+wait 3
+check SELECT special_code FROM users WHERE id = 5 => ΣΚ-77
+closewin Καρτέλα πελάτη
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
+wait 3
+field ##qcwhoq = σκ-77
+wait 5
+expect ~Αλεξίου
+shot Q1_found_by_special_code
+log ---- Q2. a package's ΚΩΔ / ΕΙΔ.ΚΩΔ: saved in the editor, listed, found by quick charge
+click Πακέτα Υπηρεσιών | win=##nav
+wait 5
+click Πακέτο Φθινοπώρου | win=pagecontent
+wait 5
+click Επεξεργασία | win=Καρτέλα πακέτου
+wait 3
+field ΚΩΔ##pkc = ΠΚ-9
+field ΕΙΔ.ΚΩΔ##pks = Φ26
+click Αποθήκευση κωδικών
+click Επιβεβαίωση
+wait 5
+check SELECT code || '/' || special_code FROM master_services WHERE label = 'Πακέτο Φθινοπώρου' => ΠΚ-9/Φ26
+shot Q2_package_codes
+closewin Επεξεργασία πακέτου
+closewin Καρτέλα πακέτου
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
+wait 3
+field ##qcwhoq = Αλεξίου
+wait 5
+click ~Αλεξίου
+wait 3
+click Πακέτο υπηρεσιών
+wait 3
+field ##qcwhatq = φ26
+wait 5
+expect ~Πακέτο Φθινοπώρου
+shot Q2_found_by_package_code
+quit

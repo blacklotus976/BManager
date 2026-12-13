@@ -492,3 +492,79 @@ double HttpConn::getClientCredit(int userId) {
 int HttpConn::issueReceiptForMoney(const Receipt& rc, const std::vector<int>& moneyIds) {
     return IdOf(call(L"POST", "/api/money/receipt", json{{"receipt", ToJson(rc)}, {"money_ids", moneyIds}}.dump()));
 }
+
+// ---- Διαχείριση: the buildings we manage and their monthly expenses ----
+static json ToJson(const DataConn::BillReason& r) {
+    return {{"reason", r.reason}, {"amount", r.amount}, {"partner_id", r.partner_id}, {"partner", r.partner}, {"is_fee", r.is_fee}};
+}
+static json ToJson(const JointShare& s) {
+    return {{"apartment_id", s.apartment_id}, {"user_id", s.user_id}, {"amount", s.amount}, {"included", s.included},
+            {"exclude_reason", s.exclude_reason}, {"paid", s.paid}};
+}
+static json BillBody(const std::string& ym, const std::string& note, const std::vector<DataConn::BillReason>& reasons, const std::vector<JointShare>& shares) {
+    json r = json::array(), s = json::array();
+    for (auto& x : reasons) r.push_back(ToJson(x));
+    for (auto& x : shares) s.push_back(ToJson(x));
+    return {{"ym", ym}, {"note", note}, {"reasons", r}, {"shares", s}};
+}
+std::vector<DataConn::ManagedRow> HttpConn::pageManagedBuildings(const std::string& text, const SortSpec& sort, int offset, int limit) {
+    json so = json::array(); for (auto& [col, asc] : sort) so.push_back({{"col", col}, {"asc", asc}});
+    Resp r = call(L"POST", "/api/managed/page", json{{"text", text}, {"sort", so}, {"offset", offset}, {"limit", limit}}.dump());
+    return r.status == 200 ? ListFrom<ManagedRow>(r.body, [](const json& j) {
+        ManagedRow m; m.building_id = j.value("building_id", -1); m.user_id = j.value("user_id", -1); m.address = j.value("address", "");
+        m.afm = j.value("afm", ""); m.phone = j.value("phone", ""); m.email = j.value("email", ""); m.special_code = j.value("special_code", "");
+        m.apartments = j.value("apartments", 0); m.fund = j.value("fund", 0.0); m.owed = j.value("owed", 0.0);
+        m.initialFund = j.value("initial_fund", 0.0); m.fee = j.value("fee", -1.0); return m; }) : std::vector<ManagedRow>{};
+}
+int HttpConn::countManagedBuildings(const std::string& text) {
+    Resp r = call(L"GET", "/api/managed/count?text=" + UrlEncode(text));
+    json j = json::parse(r.body, nullptr, false);
+    return r.status == 200 && j.is_object() ? (int)j.value("value", 0.0) : 0;
+}
+int HttpConn::buildingClientId(int buildingId) {
+    Resp r = call(L"GET", "/api/buildings/" + std::to_string(buildingId) + "/client");
+    json j = json::parse(r.body, nullptr, false);
+    return r.status == 200 && j.is_object() ? j.value("id", -1) : -1;
+}
+int HttpConn::addMonthlyBill(int buildingId, const std::string& ym, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) {
+    return IdOf(call(L"POST", "/api/buildings/" + std::to_string(buildingId) + "/monthly-bills", BillBody(ym, note, reasons, shares).dump()));
+}
+std::vector<DataConn::MonthlyBill> HttpConn::getMonthlyBills(int buildingId, const std::string& ym, bool openOnly) {
+    Resp r = call(L"GET", "/api/buildings/" + std::to_string(buildingId) + "/monthly-bills?ym=" + UrlEncode(ym) + "&open_only=" + (openOnly ? "true" : "false"));
+    return r.status == 200 ? ListFrom<MonthlyBill>(r.body, [](const json& j) {
+        MonthlyBill b; b.id = j.value("id", -1); b.building_id = j.value("building_id", -1); b.op_id = j.value("op_id", -1); b.ym = j.value("ym", "");
+        b.status = j.value("status", "open"); b.resolved_date = j.value("resolved_date", ""); b.note = j.value("note", ""); b.created_at = j.value("created_at", "");
+        b.total = j.value("total", 0.0); b.covered = j.value("covered", 0.0); b.collected = j.value("collected", 0.0); b.owed = j.value("owed", 0.0);
+        b.whole = j.value("whole", false); return b; }) : std::vector<MonthlyBill>{};
+}
+std::vector<DataConn::BillReason> HttpConn::getBillReasons(int billId) {
+    Resp r = call(L"GET", "/api/monthly-bills/" + std::to_string(billId) + "/reasons");
+    return r.status == 200 ? ListFrom<BillReason>(r.body, [](const json& j) {
+        BillReason x; x.reason = j.value("reason", ""); x.amount = j.value("amount", 0.0); x.partner_id = j.value("partner_id", -1);
+        x.partner = j.value("partner", ""); x.is_fee = j.value("is_fee", false); return x; }) : std::vector<BillReason>{};
+}
+std::vector<DataConn::BillShare> HttpConn::getBillShares(int billId) {
+    Resp r = call(L"GET", "/api/monthly-bills/" + std::to_string(billId) + "/shares");
+    return r.status == 200 ? ListFrom<BillShare>(r.body, [](const json& j) {
+        BillShare s; s.user_id = j.value("user_id", -1); s.apartment_id = j.value("apartment_id", -1); s.name = j.value("name", "");
+        s.apartment = j.value("apartment", ""); s.amount = j.value("amount", 0.0); s.paid = j.value("paid", 0.0); s.balance = j.value("balance", 0.0);
+        if (j.contains("charges") && j["charges"].is_array()) for (auto& c : j["charges"]) s.charges.push_back(c.get<int>());
+        return s; }) : std::vector<BillShare>{};
+}
+bool HttpConn::resolveMonthlyBill(int billId, const std::string& date) {
+    return okCall(L"POST", "/api/monthly-bills/" + std::to_string(billId) + "/resolve", json{{"date", date}}.dump());
+}
+bool HttpConn::cancelMonthlyBill(int billId) { return okCall(L"DELETE", "/api/monthly-bills/" + std::to_string(billId)); }
+bool HttpConn::editMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares, double* returned) {
+    if (returned) *returned = 0;
+    Resp r = call(L"PUT", "/api/monthly-bills/" + std::to_string(billId), BillBody("", note, reasons, shares).dump());
+    if (r.status != 200) return false;
+    json j = json::parse(r.body, nullptr, false);
+    if (returned && j.is_object()) *returned = j.value("returned", 0.0);
+    return true;
+}
+double HttpConn::lastBillFee(int buildingId) {
+    Resp r = call(L"GET", "/api/buildings/" + std::to_string(buildingId) + "/last-fee");
+    json j = json::parse(r.body, nullptr, false);
+    return r.status == 200 && j.is_object() ? j.value("value", -1.0) : -1.0;
+}

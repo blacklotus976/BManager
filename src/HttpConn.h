@@ -120,6 +120,19 @@ public:
     double getClientCredit(int userId) override;
     int issueReceiptForMoney(const Receipt& r, const std::vector<int>& moneyIds) override;
 
+    // --- Διαχείριση: the buildings we manage and their monthly expenses ---
+    std::vector<ManagedRow> pageManagedBuildings(const std::string& text, const SortSpec& sort, int offset, int limit) override;
+    int countManagedBuildings(const std::string& text) override;
+    int buildingClientId(int buildingId) override;
+    int addMonthlyBill(int buildingId, const std::string& ym, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) override;
+    std::vector<MonthlyBill> getMonthlyBills(int buildingId, const std::string& ym, bool openOnly) override;
+    std::vector<BillReason> getBillReasons(int billId) override;
+    std::vector<BillShare> getBillShares(int billId) override;
+    bool resolveMonthlyBill(int billId, const std::string& date) override;
+    bool cancelMonthlyBill(int billId) override;
+    bool editMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares, double* returned) override;
+    double lastBillFee(int buildingId) override;
+
     std::string takeLastError() override {
         std::string e; e.swap(lastError_);
         if (e.empty() && fallback_) e = fallback_->takeLastError();

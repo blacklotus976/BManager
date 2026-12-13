@@ -281,7 +281,7 @@ std::vector<int> DrawChargeEditor(const std::vector<EditLine>& lines, bool later
 // the save: a reason, then each changed line as one correction (all its money moves with it)
 void DrawEditSave(const std::vector<EditLine>& lines, const std::vector<int>& changed, bool blocked) {
     ImGui::SetNextItemWidth(std::min(420.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-    ImGui::InputTextWithHint("##why", "Γιατί η διόρθωση (π.χ. λάθος τιμή)", g_edit.reason, sizeof g_edit.reason);
+    UiInputTextWithHint("##why", "Γιατί η διόρθωση (π.χ. λάθος τιμή)", g_edit.reason, sizeof g_edit.reason);
     ImGui::SameLine();
     ImGui::BeginDisabled(changed.empty() || blocked);
     if (ImGui::Button(changed.empty() ? "Αποθήκευση διόρθωσης" : ("Αποθήκευση διόρθωσης (" + std::to_string(changed.size()) + ")").c_str())) {
@@ -396,7 +396,7 @@ void DrawSubject(const Subject& s) {
         const double diff = (m.direction == "out" ? -1 : 1) * (correct - m.amount);
         ImGui::SameLine(); ImGui::TextDisabled("διαφορά στο αποθεματικό: %s%s", diff >= 0 ? "+" : "", Eur(diff).c_str());
         ImGui::SetNextItemWidth(std::min(420.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-        ImGui::InputTextWithHint("##why", "Γιατί η διόρθωση", g_edit.reason, sizeof g_edit.reason);
+        UiInputTextWithHint("##why", "Γιατί η διόρθωση", g_edit.reason, sizeof g_edit.reason);
         ImGui::SameLine();
         ImGui::BeginDisabled(std::llround(diff * 100) == 0 || !g_edit.reason[0]);
         if (ImGui::Button("Καταχώριση διόρθωσης")) {

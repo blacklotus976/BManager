@@ -206,8 +206,28 @@ std::string CurrentTimestampFolder();
 std::string PickFolderDialogWin32();
 #endif
 void DiffAdd(std::vector<FieldDiff>& d, const char* field, const std::string& a, const std::string& b);
+// ---- the keys of every form (a modal window) --------------------------------------------------------------------------
+// Enter presses the form's FormButton (its «Αποθήκευση» / «Καταχώριση» / «Επιβεβαίωση»: only when enabled, never from a
+// multi-line note), Esc presses its FormCancel («Άκυρο»), ↑ / ↓ go to the previous / next field, ← / → too when the
+// cursor is already at the start / end of the text. Tab / Shift+Tab as always.
+bool FormButton(const char* label, const ImVec2& size = ImVec2(0, 0));
+bool FormCancel(const char* label, const ImVec2& size = ImVec2(0, 0));
+void FormIgnoreNextEnter();                             // the UI test driver: its next Enter only ends typing in a field, it saves nothing
+void FormKeysFrame();                                   // once a frame, right after NewFrame
 bool BeginGuardedModal(const char* name, bool& show, ImGuiWindowFlags flags, const std::function<std::vector<FieldDiff>()>& changes = nullptr);
+// Every dialog: when it opens it fits its content (or the size its code asked for), centred; then it can be moved and resized
+// freely, and what is in it follows the new size.
+void FitModalOnOpen(const char* name);   // before Begin
+void FitModalAfterBegin();               // right after a Begin that returned true
+bool BeginModalFit(const char* name, bool* open = nullptr, ImGuiWindowFlags flags = 0);
 void RequestConfirm(const std::string& title, std::vector<FieldDiff> diffs, std::function<void()> onConfirm);
+// A message with one «OK» (e.g. why something cannot be done).
+void ShowNotice(const std::string& title, const std::string& text);
+// The delete of an edit dialog: a red button at the bottom right of the dialog. It asks twice; then doIt() (returns an
+// error, "" = done). blocked(): a reason it cannot be done now ("" = it can), shown instead of asking. closeDialog()
+// closes the edit dialog before the questions (the dialog's own «open» flag).
+void DeleteButtonBottomRight(const char* label, const std::string& what, const std::string& name, const std::function<std::string()>& blocked,
+                             const std::function<std::string()>& doIt, const std::function<void()>& closeDialog);
 void DrawConfirmModal();
 std::string Eur(double v);
 std::string DateGr(const std::string& iso);

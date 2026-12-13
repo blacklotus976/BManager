@@ -15,6 +15,8 @@ wait 3
 shot B1_bill_automation_open
 click ~Αυτοματισμός: βρέθηκαν | win=Μηνιαία έξοδα
 wait 3
+log our fee is always a line of the month (0 this time: nothing to compare with yet, the field starts empty)
+field ##fee | win=Μηνιαία έξοδα = 0
 field ##w | win=Μηνιαία έξοδα = ΔΕΗ κοινοχρήστων
 field ##a | win=Μηνιαία έξοδα = 45,50
 click ##p | win=Μηνιαία έξοδα
@@ -45,6 +47,7 @@ scrollto Καταχώριση και χρέωση ενοίκων | win=Μηνι�
 click Καταχώριση και χρέωση ενοίκων
 wait 5
 check SELECT COUNT(*) FROM monthly_bills => 1
+check SELECT COUNT(*) FROM monthly_bill_reasons WHERE is_fee = 1 => 1
 check SELECT printf('%.2f', total) FROM monthly_bills => 135.90
 check SELECT COUNT(*) FROM monthly_bill_reasons WHERE partner_id IS NOT NULL => 3
 check SELECT p.name FROM monthly_bill_reasons r JOIN building_partners p ON p.id = r.partner_id WHERE r.reason = 'Νερό κοινοχρήστων' => ΕΥΔΑΠ
@@ -53,26 +56,9 @@ check SELECT COUNT(*) FROM building_expense_shortcuts WHERE label = 'Λάμπε�
 check SELECT COUNT(*) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id WHERE o.kind = 'monthly' AND c.direction = 'in' => 3
 shot B1_active
 
-log ---- B2. next month from the shortcuts, one price changed (the shortcut learns it)
-click + Καταχώριση εξόδων μήνα
-wait 3
-click ##bym1 | win=Μηνιαία έξοδα
-click + Όλες
-wait 3
-shot B2_from_shortcuts
-field ##a | win=Μηνιαία έξοδα | n=1 = 47,20
-click Ίσα σε όλους
-scrollto Καταχώριση και χρέωση ενοίκων | win=Μηνιαία έξοδα
-click Καταχώριση και χρέωση ενοίκων
-wait 5
-check SELECT COUNT(*) FROM monthly_bills => 2
-check SELECT printf('%.2f', amount) FROM building_expense_shortcuts WHERE label = 'ΔΕΗ κοινοχρήστων' => 47.20
-check SELECT uses FROM building_expense_shortcuts WHERE label = 'ΔΕΗ κοινοχρήστων' => 2
-check SELECT COUNT(*) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id WHERE b.id = (SELECT MAX(id) FROM monthly_bills) AND r.partner_id IS NOT NULL => 3
-
 log ---- B3. a resident pays her share of the first month (Είσπραξη, with a receipt)
-scrollto Είσπραξη | win=activebills | n=4
-click Είσπραξη | n=4
+scrollto Είσπραξη | win=activebills | n=1
+click Είσπραξη | n=1
 wait 3
 log the receipt's date starts at the payment's day; another day picked from its calendar
 click ~Απόδειξη είσπραξης: όχι | win=Νέα είσπραξη
@@ -89,34 +75,61 @@ check SELECT COUNT(*) FROM receipts => 0
 # (v40: a resident's κοινόχρηστο share gets no receipt)
 check SELECT printf('%.2f', SUM(amount)) FROM payments WHERE direction = 'in' => 45.30
 
-log ---- B4. paying the first month's cost: the partners get paid, the deposit covers what the residents still owe
-scrollto Πληρωμή κόστους… | win=activebills | n=2
-click Πληρωμή κόστους… | n=2
-wait 5
-click Πληρωμή κόστους | win=billwin
-wait 3
+log ---- B4. paying the first month's cost: every line ticked, the deposit covers what the residents still owe
+scrollto Πληρωμή εξόδων… | win=activebills | n=1
+click Πληρωμή εξόδων… | n=1
+wait 4
 shot B4_pay_cost
-click ~Πληρωμή με χρήση αποθεματικού
+click Πληρωμή όλων | win=Πληρωμή εξόδων
 wait 5
 check SELECT status FROM monthly_bills WHERE id = 1 => resolved
 check SELECT printf('%.2f', covered) FROM monthly_bills WHERE id = 1 => 90.60
 check SELECT printf('%.2f', SUM(CASE WHEN direction='in' THEN amount ELSE -amount END)) FROM fund_moves => 409.40
-shot B4_bill_paid
-click Κλείσιμο | win=billwin
+check SELECT COUNT(*) FROM bill_line_pays WHERE bill_id = 1 => 5
+
+log ---- B2. next month (the first is paid), from the shortcuts, one price changed (the shortcut learns it); the fee comes filled in
+click + Καταχώριση εξόδων μήνα
+wait 3
+click ##bym1 | win=Μηνιαία έξοδα
+click + Όλες
+wait 3
+shot B2_from_shortcuts
+field ##a | win=Μηνιαία έξοδα | n=1 = 47,20
+click Ίσα σε όλους
+scrollto Καταχώριση και χρέωση ενοίκων | win=Μηνιαία έξοδα
+click Καταχώριση και χρέωση ενοίκων
+wait 5
+check SELECT COUNT(*) FROM monthly_bills => 2
+check SELECT printf('%.2f', amount) FROM building_expense_shortcuts WHERE label = 'ΔΕΗ κοινοχρήστων' => 47.20
+check SELECT uses FROM building_expense_shortcuts WHERE label = 'ΔΕΗ κοινοχρήστων' => 2
+check SELECT COUNT(*) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id WHERE b.id = (SELECT MAX(id) FROM monthly_bills) AND r.partner_id IS NOT NULL => 3
 
 log ---- B5. the partners' side: owed, paid, the card of one of them
 click Συνεργάτες πολυκατοικίας | win=mgwindow
 wait 3
 shot B5_partners
 log removing a partner still owed money is refused; one with nothing owed goes
-click Διαγραφή | win=mgwindow | n=2
-click Διαγραφή | win=Διαγραφή συνεργάτη πολυκατοικίας
+click Επεξεργασία | win=mgwindow | n=2
+wait 3
+click Διαγραφή συνεργάτη | win=Συνεργάτης πολυκατοικίας
+wait 3
+click Επιβεβαίωση
+wait 3
+click Επιβεβαίωση
 wait 3
 check SELECT active FROM building_partners WHERE name = 'ΔΕΗ' => 1
 shot B5_remove_refused
-click Διαγραφή | win=mgwindow | n=1
-click Διαγραφή | win=Διαγραφή συνεργάτη πολυκατοικίας
+click OK | win=Ειδοποίηση
 wait 3
+click Επεξεργασία | win=mgwindow | n=1
+wait 3
+click Διαγραφή συνεργάτη | win=Συνεργάτης πολυκατοικίας
+wait 3
+click Επιβεβαίωση
+wait 3
+click Επιβεβαίωση
+wait 3
+
 check SELECT active FROM building_partners WHERE name LIKE 'Ανελκυστήρες%' => 0
 click ΔΕΗ | win=mgwindow
 wait 5
@@ -131,8 +144,15 @@ field Προτεινόμενη τιμή (€) = 19,00
 click Αποθήκευση | win=Συντόμευση εξόδου
 wait 3
 check SELECT printf('%.2f', amount) FROM building_expense_shortcuts WHERE label = 'Νερό κοινοχρήστων' => 19.00
-click Διαγραφή | win=mgwindow | n=3
+click Επεξεργασία | win=mgwindow | n=3
 wait 3
+click Διαγραφή συντόμευσης | win=Συντόμευση εξόδου
+wait 3
+click Επιβεβαίωση
+wait 3
+click Επιβεβαίωση
+wait 3
+
 check SELECT COUNT(*) FROM building_expense_shortcuts => 2
 shot B6_shortcuts
 
@@ -142,6 +162,8 @@ wait 3
 shot B7_fund_after_cover
 
 log ---- B8. the money sections show the buildings' partners
+click Περισσότερα | win=##nav
+wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 click Χρεώσεις | win=pagecontent
 click Συνεργάτες πολυκατοικιών | n=1
@@ -160,6 +182,11 @@ log ---- B9. a month for the whole building as one (no split to the residents): 
 click Διαχείριση | win=##nav
 wait 6
 click Ενεργά έξοδα
+log the second month is paid first
+click Πληρωμή εξόδων… | n=1
+wait 3
+click Πληρωμή όλων | win=Πληρωμή εξόδων
+wait 4
 click + Καταχώριση εξόδων μήνα
 wait 3
 click ##bym1 | win=Μηνιαία έξοδα
@@ -180,7 +207,7 @@ click Καταχώριση και χρέωση πολυκατοικίας
 wait 5
 check SELECT COUNT(*) FROM monthly_bills WHERE whole = 1 => 1
 check SELECT printf('%.2f', total) FROM monthly_bills WHERE whole = 1 => 280.00
-check SELECT COUNT(*) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id WHERE b.whole = 1 => 2
+check SELECT COUNT(*) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id WHERE b.whole = 1 AND r.is_fee = 0 => 2
 check SELECT p.name || ' ' || printf('%.2f', r.amount) FROM monthly_bill_reasons r JOIN monthly_bills b ON b.id = r.bill_id JOIN building_partners p ON p.id = r.partner_id WHERE b.whole = 1 => ΔΕΗ 30.00
 check SELECT COUNT(*) FROM joint_shares s JOIN monthly_bills b ON b.op_id = s.op_id WHERE b.whole = 1 => 0
 check SELECT COUNT(*) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id JOIN monthly_bills b ON b.op_id = o.id JOIN users u ON u.id = c.user_id WHERE b.whole = 1 AND u.client_building_id = b.building_id AND c.apartment_id IS NULL => 1
@@ -190,13 +217,23 @@ log the partner's card counts it as owed while the month is open
 click Συνεργάτες πολυκατοικίας | win=mgwindow
 wait 3
 shot B9_partner_owed
-log the cost is paid (the fund covers it, nothing was collected): the partner's line turns paid
+log ---- B10. only the partner's line is paid now (the fund covers it); the repair waits: the month stays open
 click Ενεργά έξοδα | win=mgwindow
-click Πληρωμή κόστους… | n=1
+click Πληρωμή εξόδων… | n=1
 wait 3
-click Πληρωμή κόστους | win=###billwin
+click Καμία | win=Πληρωμή εξόδων
+click ~ΔΕΗ κοινοχρήστων | win=Πληρωμή εξόδων
 wait 2
-click Πληρωμή με χρήση αποθεματικού
+shot B10_pay_one_line
+click Πληρωμή επιλεγμένων | win=Πληρωμή εξόδων
+wait 4
+check SELECT status FROM monthly_bills WHERE whole = 1 => open
+check SELECT printf('%.2f', SUM(lp.amount)) FROM bill_line_pays lp JOIN monthly_bills b ON b.id = lp.bill_id WHERE b.whole = 1 => 30.00
+shot B10_two_bars
+log then the rest: the month is paid
+click Πληρωμή εξόδων… | n=1
+wait 3
+click Πληρωμή όλων | win=Πληρωμή εξόδων
 wait 4
 check SELECT status FROM monthly_bills WHERE whole = 1 => resolved
 check SELECT printf('%.2f', covered) FROM monthly_bills WHERE whole = 1 => 280.00

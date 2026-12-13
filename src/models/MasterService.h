@@ -10,4 +10,5 @@ struct MasterService {
     int id = -1;
     std::string label;
     std::string created_at;      // when it was entered (local time)
+    std::string code, special_code;   // ΚΩΔ and ΕΙΔ.ΚΩΔ: the office's own codes (free text, optional)
 };

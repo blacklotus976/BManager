@@ -48,8 +48,10 @@ click Καταχώριση | win=Νέα είσπραξη
 click Επιβεβαίωση
 wait 10
 check SELECT COUNT(*) FROM payments WHERE pay_date = date('now','localtime') AND direction='in' => 3
-log ---- J1. «Συντόμευση Χρέωσης»: who (recently charged first, or searched), what (a service), «Χρέωση ►»
-click Συντόμευση Χρέωσης | win=##nav
+log ---- J1. «Χρέωση»: who (recently charged first, or searched), what (a service), «Χρέωση ►»
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
 wait 5
 shot J1_quick_charge
 field ##qcwhoq = ΑΘΗΝΑΪΚΗ
@@ -77,6 +79,8 @@ click Πληρωμές συνεργατών ► | win=pagecontent
 wait 5
 shot J2_jump_pay_partners
 log ---- L2. later partner documents: what we paid without one, its invoice now for exactly what was paid
+click Περισσότερα | win=##nav
+wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 wait 3
 click Χρεώσεις | win=pagecontent
@@ -94,6 +98,8 @@ click Καταχώριση παραστατικού
 wait 5
 check SELECT COUNT(*) FROM partner_docs WHERE number = 'ΤΠ-900' AND amount > 0 => 1
 log ---- L1. later receipts: charges paid without a receipt, the receipt issued now for exactly that money
+click Περισσότερα | win=##nav
+wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
 wait 3
 click Χρεώσεις | win=pagecontent

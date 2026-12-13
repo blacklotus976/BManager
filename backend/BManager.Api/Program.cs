@@ -41,6 +41,7 @@ builder.Services.AddScoped<ResidentsService>();
 builder.Services.AddScoped<ServicesService>();
 builder.Services.AddScoped<ReceiptsService>();
 builder.Services.AddScoped<MoneyService>();
+builder.Services.AddScoped<MonthlyService>();
 
 builder.Services.AddControllers().AddJsonOptions(o =>
 {

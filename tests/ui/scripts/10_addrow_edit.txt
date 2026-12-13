@@ -1,0 +1,123 @@
+# After 01 and 02 (same work folder): the empty first row of the lists, an apartment with nobody in it charged, correcting
+# the active month (money paid beyond the new share goes back), the buildings list's fund and fee columns.
+wait 10
+log ---- C1. a new client written straight into the list's first row
+click Πελάτες | win=##nav
+wait 3
+log the type is a choice; the name is required
+click ##newrow | win=pagecontent
+wait 2
+click ~διαλέξτε | win=pagecontent
+wait 2
+click Ιδιώτης | win=##Popup
+wait 2
+type Δοκιμαστής Γραμμής
+key Tab
+type 6900000001
+key Enter
+wait 2
+shot C1_confirm_add
+log Enter asks «να προστεθεί;», Enter again adds
+key Enter
+wait 3
+check SELECT phone FROM users WHERE full_name = 'Δοκιμαστής Γραμμής' => 6900000001
+log refused: no name (only a phone)
+wait 3
+click ##newrow | win=pagecontent
+wait 2
+click ~διαλέξτε | win=pagecontent
+wait 2
+click Επιχείρηση | win=##Popup
+wait 2
+key Tab
+type 6900000002
+key Enter
+wait 2
+check SELECT COUNT(*) FROM users WHERE phone = '6900000002' => 0
+log accepted as written: a phone in any form (phone, email, ΑΦΜ, Τ.Κ., IBAN are free text)
+click ~+ νέα εγγραφή | win=pagecontent
+type Ελεύθερα Στοιχεία
+key Tab
+clear
+type +44 (0)20 7946
+key Enter
+wait 2
+shot C1_free_phone
+key Enter
+wait 3
+check SELECT phone FROM users WHERE full_name = 'Ελεύθερα Στοιχεία' => +44 (0)20 7946
+shot C1_clients_addrow
+
+log ---- C2. a new service and a new partner the same way
+click Υπηρεσίες | win=##nav
+wait 3
+click ##newrow | win=pagecontent
+type Γραμμή Υπηρεσία
+key Tab
+type 25
+key Enter
+wait 2
+key Enter
+wait 3
+check SELECT printf('%.2f', suggested_price) FROM services WHERE label = 'Γραμμή Υπηρεσία' => 25.00
+click Συνεργάτες | win=##nav
+wait 3
+click ##newrow | win=pagecontent
+type Γραμμή Συνεργάτης
+key Enter
+wait 2
+key Enter
+wait 3
+check SELECT COUNT(*) FROM partners WHERE name = 'Γραμμή Συνεργάτης' => 1
+
+log ---- C3. the buildings list: initial and current fund, our fee
+click Διαχείριση | win=##nav
+wait 4
+shot C3_managed_list
+click ##row
+wait 4
+log an apartment nobody lives in, from the first row of «Διαμερίσματα & ένοικοι»
+click Διαμερίσματα & ένοικοι | win=mgwindow
+wait 3
+click ##newrow | win=mgwindow
+type Γ9
+key Enter
+wait 2
+key Enter
+wait 3
+check SELECT COUNT(*) FROM apartments WHERE label = 'Γ9' => 1
+check SELECT COUNT(*) FROM residents r JOIN apartments a ON a.id = r.apartment_id WHERE a.label = 'Γ9' => 0
+
+log ---- C4. a new month: the fee comes filled in, the empty apartment is charged too (to the building, for Γ9)
+click Ενεργά έξοδα | win=mgwindow
+wait 3
+click + Καταχώριση εξόδων μήνα
+wait 3
+field ##fee | win=Μηνιαία έξοδα = 20
+field ##w | win=Μηνιαία έξοδα = Καθαριότητα
+field ##a | win=Μηνιαία έξοδα = 100
+click Ίσα σε όλους
+wait 2
+shot C4_month_with_empty_apartment
+scrollto Καταχώριση και χρέωση ενοίκων | win=Μηνιαία έξοδα
+click Καταχώριση και χρέωση ενοίκων
+wait 5
+check SELECT printf('%.2f', total) FROM monthly_bills WHERE id = (SELECT MAX(id) FROM monthly_bills) => 120.00
+check SELECT printf('%.2f', amount) FROM monthly_bill_reasons WHERE is_fee = 1 AND bill_id = (SELECT MAX(id) FROM monthly_bills) => 20.00
+check SELECT COUNT(*) FROM charges c JOIN apartments a ON a.id = c.apartment_id JOIN users u ON u.id = c.user_id WHERE a.label = 'Γ9' AND u.client_building_id IS NOT NULL => 1
+
+log ---- C5. correcting the active month: the cleaning was 70, not 100
+click Διόρθωση εξόδων…
+wait 3
+field ##a | win=Μηνιαία έξοδα = 70
+click Ίσα σε όλους
+wait 2
+shot C5_correction
+scrollto Αποθήκευση διόρθωσης | win=Μηνιαία έξοδα
+click Αποθήκευση διόρθωσης
+wait 5
+check SELECT printf('%.2f', total) FROM monthly_bills WHERE id = (SELECT MAX(id) FROM monthly_bills) => 90.00
+check SELECT printf('%.2f', amount) FROM monthly_bill_reasons WHERE is_fee = 0 AND bill_id = (SELECT MAX(id) FROM monthly_bills) => 70.00
+check SELECT printf('%.2f', SUM(c.amount_due)) FROM charges c JOIN joint_ops o ON o.batch_id = c.batch_id JOIN monthly_bills b ON b.op_id = o.id WHERE b.id = (SELECT MAX(id) FROM monthly_bills) AND c.direction = 'in' => 90.00
+shot C5_corrected
+quit

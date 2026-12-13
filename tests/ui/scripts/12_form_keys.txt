@@ -1,0 +1,47 @@
+# Part L (fresh db): the dialogs' keys. Esc closes a form without saving (an edit asks first if something changed); ↓ / Tab go to the next field; Enter saves (then
+# the confirm window, where Enter confirms); a wrong value keeps Save off, so Enter does nothing until it is fixed.
+wait 10
+log ---- L1. the new-client form: Esc closes it, nothing saved
+click Πελάτες | win=##nav
+wait 3
+click ~Νέος Πελάτης
+wait 3
+field ##uname = Πλήκτρα Esc
+key Escape
+wait 3
+check SELECT COUNT(*) FROM users WHERE full_name = 'Πλήκτρα Esc' => 0
+log ---- L2. a phone in any form is accepted: Enter saves and Enter confirms
+click ~Νέος Πελάτης
+wait 3
+click Ιδιώτης
+field ##uname = Πλήκτρα Enter
+field ##uphone = 123
+wait 2
+key Enter
+wait 3
+shot L2_confirm
+key Enter
+wait 3
+check SELECT phone FROM users WHERE full_name = 'Πλήκτρα Enter' => 123
+log ---- L3. the partner window: a short phone is fine too, Enter saves
+click Συνεργάτες | win=##nav
+wait 3
+click + Νέος συνεργάτης
+wait 3
+field ##pn = Πλήκτρα Συνεργάτης
+field ##pp = 21012
+wait 2
+key Enter
+wait 3
+check SELECT phone FROM partners WHERE name = 'Πλήκτρα Συνεργάτης' => 21012
+log ---- L4. the same partner name again is refused
+click + Νέος συνεργάτης
+wait 3
+field ##pn = πλήκτρα συνεργάτης
+wait 2
+shot L4_partner_name_taken
+key Enter
+wait 3
+check SELECT COUNT(*) FROM partners => 1
+key Escape
+wait 3

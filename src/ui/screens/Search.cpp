@@ -59,11 +59,19 @@ static void ResetSearchForm() {
     sq_p_from.clear(); sq_p_to.clear(); sq_p_dir = 0; sq_p_status = 0;
 }
 
-static bool SqHit(const std::string& hay, const TextBuf& needle) {
-    std::string n = needle.str();
-    return n.empty() || SubstrCI(hay, n);
+// every word of the search somewhere in the text (accents and capitals ignored): «παπ 112» finds Παπαδάκης, Τ.Κ. 11257
+static bool SqHit(const std::string& hay, const std::string& needle) {
+    if (needle.empty()) return true;
+    const std::string h = FoldGreek(hay), n = FoldGreek(needle);
+    for (size_t i = 0; i < n.size(); ) {
+        while (i < n.size() && (n[i] == ' ' || n[i] == ',')) i++;
+        size_t j = i; while (j < n.size() && n[j] != ' ' && n[j] != ',') j++;
+        if (j > i && h.find(n.substr(i, j - i)) == std::string::npos) return false;
+        i = j;
+    }
+    return true;
 }
-static bool SqHit(const std::string& hay, const std::string& needle) { return needle.empty() || SubstrCI(hay, needle); }
+static bool SqHit(const std::string& hay, const TextBuf& needle) { return SqHit(hay, needle.str()); }
 
 // Draws `text` with every part that matches one of `needles` lit in yellow. Matching is
 // done on the Greek-folded text; the fold keeps byte lengths, so the positions carry over.
@@ -261,7 +269,7 @@ static void SqCompute(int cat, bool form, const std::string& quick, SqResults& o
         for (auto& s : g_app.services) {
             auto pit = cx.pkgsOfService.find(s.id);
             std::string pk = pit != cx.pkgsOfService.end() ? pit->second : "";
-            if (!SqHit(s.label + " " + s.extra_notes + " " + pk, quick)) continue;
+            if (!SqHit(s.label + " " + s.code + " " + s.extra_notes + " " + pk + " " + std::to_string(s.id), quick)) continue;
             if (form) {
                 if (!SqHit(s.label, sq_s_label) || !SqHit(s.extra_notes, sq_s_notes) || !SqHit(pk, sq_s_pkg)) continue;
                 if (sq_s_min > 0.0 && s.suggested_price < sq_s_min) continue;
@@ -273,8 +281,8 @@ static void SqCompute(int cat, bool form, const std::string& quick, SqResults& o
     case 5:
         for (auto& ms : cx.summaries) {
             std::string comps;
-            for (auto& c : ms.components) comps += c.label + ", ";
-            if (!SqHit(ms.masterService.label + " " + comps, quick)) continue;
+            for (auto& c : ms.components) comps += c.label + " " + c.code + ", ";
+            if (!SqHit(ms.masterService.label + " " + ms.masterService.code + " " + ms.masterService.special_code + " " + comps, quick)) continue;
             if (form && (!SqHit(ms.masterService.label, sq_k_name) || !SqHit(comps, sq_k_service))) continue;
             out.packages.push_back(&ms);
         }
@@ -304,7 +312,8 @@ static void SqCompute(int cat, bool form, const std::string& quick, SqResults& o
 
 // The text the user typed for this category (quick box + its filter fields) -> what to light up.
 static std::vector<std::string> SqNeedles(int cat, const std::string& quick) {
-    std::vector<std::string> v; if (!quick.empty()) v.push_back(quick);
+    std::vector<std::string> v;
+    { std::string w; for (char ch : quick + " ") { if (ch == ' ' || ch == '\t') { if (!w.empty()) v.push_back(w); w.clear(); } else w += ch; } }   // each word lights where it matches
     auto add = [&](const TextBuf& b) { if (!b.str().empty()) v.push_back(b.str()); };
     if (cat == 1) { add(sq_u_name); add(sq_u_phone); add(sq_u_code); add(sq_u_addr); add(sq_u_area); add(sq_u_postal); add(sq_u_apt); }
     if (cat == 2) { add(sq_b_addr); add(sq_b_area); add(sq_b_postal); add(sq_b_afm); }
@@ -520,7 +529,7 @@ void DrawSearchScreen() {
     ImGui::SetWindowFontScale(scale);
     if (firstFrame) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(barW);
-    ImGui::InputTextWithHint("##sqall", "Αναζητήστε πελάτη, πολυκατοικία, διαμέρισμα, υπηρεσία, πληρωμή...", sq_all.data, sizeof(sq_all.data));
+    UiInputTextWithHint("##sqall", "Αναζητήστε πελάτη, πολυκατοικία, διαμέρισμα, υπηρεσία, πληρωμή...", sq_all.data, sizeof(sq_all.data));
     const bool commit = ImGui::IsItemDeactivatedAfterEdit();
     if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { ResetSearchForm(); g_sqCat = 0; }
     ImGui::SetWindowFontScale(1.0f);
@@ -586,6 +595,7 @@ void DrawSearchScreen() {
         std::vector<std::vector<int>> lines(1); float lineW = 0.0f;
         for (int i = 0; i < IM_ARRAYSIZE(kSqCats); i++) {
             if (!kReceipts && i == 7) continue;                             // BM_RECEIPTS off
+            if (i > 0 && !quick.empty() && g_sqCat != i && res.Count(i) == 0) continue;     // nothing found there: the chip steps aside
             const float w = SqChipWidth(labels[i].c_str());
             if (!lines.back().empty() && lineW + sp + w > availW - 8.0f) { lines.emplace_back(); lineW = 0.0f; }
             lineW += (lines.back().empty() ? 0.0f : sp) + w; lines.back().push_back(i);
@@ -665,7 +675,7 @@ void DrawSearchScreen() {
         if (ImGui::SmallButton("Καθαρισμός φίλτρων")) { std::string keep = sq_all.str(); ResetSearchForm(); sq_all.set(keep); }
         auto field = [](const char* hint, TextBuf& b, float w) {
             ImGui::SetNextItemWidth(w);
-            ImGui::InputTextWithHint((std::string("##sq") + hint).c_str(), hint, b.data, sizeof(b.data));
+            UiInputTextWithHint((std::string("##sq") + hint).c_str(), hint, b.data, sizeof(b.data));
         };
         auto money = [](const char* hint, double& v, float w) {
             ImGui::SetNextItemWidth(w);
@@ -773,102 +783,8 @@ void DrawSearchScreen() {
         return;
     }
 
-    // ================================================================ ALL: one column per kind; an empty one takes half the width
-    if (all) {
-        const float resH = ImGui::GetContentRegionAvail().y;
-        const int pageSize = std::max(4, (int)((resH - 130.0f) / 50.0f));
-        struct Col { int cat; const char* title; ImVec4 accent; };
-        // buildings are clients (under «Πελάτες»); their apartments stay searchable on their own
-        const Col cols[] = { {1, "Πελάτες", ImVec4(0.35f, 0.65f, 1.0f, 1)}, {2, "Διαχείριση", ImVec4(0.30f, 0.80f, 0.70f, 1)}, {4, "Υπηρεσίες", ImVec4(0.95f, 0.75f, 0.30f, 1)},
-                              {3, "Διαμερίσματα", ImVec4(0.55f, 0.85f, 0.45f, 1)},
-                              {6, "Πληρωμές", ImVec4(0.95f, 0.45f, 0.55f, 1)}, {7, "Αποδείξεις", ImVec4(0.55f, 0.85f, 0.75f, 1)}, {8, "Συνεργάτες", ImVec4(0.80f, 0.60f, 0.95f, 1)},
-                              {9, "Προσφορές", ImVec4(0.95f, 0.65f, 0.35f, 1)}, {10, "Σημειώσεις", ImVec4(0.90f, 0.85f, 0.45f, 1)},
-                              {11, "Συμβάσεις", ImVec4(0.45f, 0.75f, 0.95f, 1)}, {12, "Αποθήκη", ImVec4(0.75f, 0.70f, 0.55f, 1)}, {13, "Συν. πολυκατοικιών", ImVec4(0.65f, 0.80f, 0.55f, 1)} };
-        const int nCols = IM_ARRAYSIZE(cols);
-        float weights[IM_ARRAYSIZE(cols)], wsum = 0;
-        for (int i = 0; i < nCols; i++) { weights[i] = !kReceipts && cols[i].cat == 7 ? 0.0f : res.Count(cols[i].cat) > 0 ? 1.0f : 0.5f; wsum += weights[i]; }
-        const float usable = ImGui::GetContentRegionAvail().x - (float)(nCols - 1) * sp;
-        for (int ci = 0; ci < nCols; ci++) {
-            const Col& c = cols[ci];
-            if (!kReceipts && c.cat == 7) continue;                      // BM_RECEIPTS off
-            const float colW = usable * weights[ci] / wsum;
-            if (ci) ImGui::SameLine();
-            ImGui::BeginChild((std::string("sqcol") + std::to_string(c.cat)).c_str(), ImVec2(colW, resH), true);
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, p.y + 2), ImVec2(p.x + 4, p.y + ImGui::GetTextLineHeight() + 2), ImGui::ColorConvertFloat4ToU32(c.accent), 2.0f);
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12);
-            ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1.0f), "%s", c.title);
-            ImGui::SameLine(); ImGui::TextDisabled("%d", res.Count(c.cat));
-            ImGui::Separator();
-            // payments / receipts: only the first rows are loaded here; the category chip opens the full list
-            const int cnt = c.cat == 6 ? (int)res.payments.size() : c.cat == 7 ? (int)res.receipts.size() : res.Count(c.cat);   // (partners: Count)
-            int from, to; int pages = SqPageRange(c.cat, cnt, pageSize, from, to);
-            const auto hl = SqNeedles(c.cat, quick);
-            if (res.Count(c.cat) == 0) ImGui::TextDisabled("Κανένα αποτέλεσμα.");
-            for (int i = from; i < to; i++) {
-                ImGui::PushID(i);
-                if (c.cat == 1) {
-                    const User& u = *res.users[i];
-                    const bool place = u.kind == "building";
-                    std::string l2 = std::string(KindLabel(u.kind)) + (u.phone.empty() ? "" : "  ·  " + u.phone) +
-                                     (!place && !u.address.empty() ? "  ·  " + u.address + (u.apartment.empty() ? "" : ", " + u.apartment) : "") +
-                                     (u.afm.empty() ? "" : "  ·  ΑΦΜ " + u.afm);
-                    if (SqRow(u.full_name, l2, hl, colW, true)) OpenUserProfile(u.id);
-                } else if (c.cat == 4) {
-                    const Service& s = *res.services[i];
-                    char pr[32]; std::snprintf(pr, sizeof(pr), "%s", Eur(s.suggested_price).c_str());
-                    auto pit = cx.pkgsOfService.find(s.id);
-                    if (SqRow(s.label, std::string(pr) + (pit != cx.pkgsOfService.end() ? "  ·  " + pit->second : ""), hl, colW, true)) OpenServiceDetail(s.id);
-                } else if (c.cat == 3) {
-                    const SqARow& a = res.apartments[i];
-                    if (SqRow(a.b.address + " — " + a.a.label, (a.current.empty() ? "κενό" : a.current) + "  ·  " + std::to_string(a.moves) + " κινήσεις", hl, colW, true)) { GoToApartment(a.a.id); }
-                } else if (c.cat == 2) {
-                    const SqMRow& m = *res.mgmt[i];
-                    if (SqRow(std::string(kSqMKind[m.kind]) + ": " + m.title, m.line2, hl, colW, true)) OpenSqMRow(m);
-                } else if (c.cat == 6) {
-                    const Payment& py = res.payments[i];
-                    char d[64]; std::snprintf(d, sizeof(d), "%04d-%02d-%02d · %s / %s", py.year, py.month, py.day,
-                                              FormatMoney(py.amount_paid).c_str(), Eur(py.amount_due).c_str());
-                    if (SqRow(g_app.userName(py.user_id), ChargeLabel(py) + "  ·  " + d, hl, colW, true)) OpenPaymentView(py.id);
-                } else if (c.cat == 9) {
-                    const Offer& o = res.offers[i]; ImVec4 oc; std::string st = OfferStateText(o, oc);
-                    if (SqRow(o.name, OfferValueText(o) + "  ·  " + st, hl, colW, true)) OpenOffersPage();
-                } else if (c.cat == 10) {
-                    const Note& n = res.notes[i];
-                    if (SqRow(n.title.empty() ? std::string("(χωρίς τίτλο)") : n.title, n.content.substr(0, 90), hl, colW, true)) OpenNoteFromSearch(n);
-                } else if (c.cat == 8) {
-                    const Partner& pr = res.partners[i];
-                    if (SqRow(pr.name, pr.trade + (pr.phone.empty() ? "" : "  ·  " + pr.phone), hl, colW, true)) OpenPartnerProfile(pr.id);
-                } else if (c.cat == 11) {
-                    const auto& k = res.contracts[i];
-                    if (SqRow(k.user_name + " — " + k.label, Eur(k.total) + (ToCents(k.owedNow) > 0 ? "  ·  χρωστάει " + Eur(k.owedNow) : "") + (k.cancelled ? "  ·  ακυρωμένη" : k.open ? "  ·  ανοιχτή" : "  ·  ολοκληρώθηκε"), hl, colW, true)) OpenContractView(k.id);
-                } else if (c.cat == 12) {
-                    const auto& it = res.store[i];
-                    if (SqRow(it.name, QtyStr(it.stock) + " σε απόθεμα" + (it.partners.empty() ? "" : "  ·  " + it.partners) + (it.low() ? "  ·  χαμηλό" : ""), hl, colW, true)) OpenStoreCard(it.id);
-                } else if (c.cat == 13) {
-                    const auto& b = res.bpartners[i];
-                    if (SqRow(b.name, b.building + (b.trade.empty() ? "" : "  ·  " + b.trade) + (ToCents(b.owed) > 0 ? "  ·  του χρωστάμε " + Eur(b.owed) : ""), hl, colW, true)) OpenBuildingPartnerCard(b.id);
-                } else {
-                    const Receipt& r = res.receipts[i];
-                    char no[32]; std::snprintf(no, sizeof(no), "%s-%06d", SeriesLabel(r.series).c_str(), r.number);
-                    std::string refs = r.paper_ref.empty() ? "" : "  ·  χειρ. " + r.paper_ref;
-                    if (!r.bank_ref.empty()) refs += "  ·  " + r.bank_ref;
-                    std::string l2 = r.issue_date + "  ·  " + Eur(r.total) + (r.status == "void" ? "  ·  ΑΚΥΡΩΜΕΝΗ" : "") + refs;
-                    if (SqRow(std::string(no) + "  " + (r.user_id > 0 ? g_app.userName(r.user_id) : ""), l2, hl, colW, true)) OpenReceiptView(r.id);
-                }
-                ImGui::PopID();
-            }
-            if ((c.cat == 6 || c.cat == 7) && res.Count(c.cat) > cnt && ImGui::SmallButton("Όλα τα αποτελέσματα ►")) g_sqCat = c.cat;
-            ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - ImGui::GetFrameHeightWithSpacing() - 8.0f));
-            SqPagerDraw(c.cat, cnt, pages, "pg");
-            ImGui::EndChild();
-        }
-        return;
-    }
-
     // ================================================================ ONE CATEGORY: wide, paged table
-    ImGui::BeginChild("searchresults", ImVec2(0, 0), false);
-    const auto hl = SqNeedles(g_sqCat, quick);
+    std::vector<std::string> hl;
 
     // every category is a list on the shared module (its own column search, sort, sums, fitting, Excel); a row click opens it
     static ListView sqg[14];
@@ -884,29 +800,33 @@ void DrawSearchScreen() {
     };
     const double NaN = std::nan("");
     auto none = [](const auto&, int) { return false; };
-    if (g_sqCat == 1) {
+    auto drawCat = [&](int cat) {
+    hl = SqNeedles(cat, quick);
+    if (cat == 1) {
         SqSection("Πελάτες", (int)res.users.size(), ImVec4(0.35f, 0.65f, 1.0f, 1));
-        static const ListColDef cols[] = { LC("Πελάτης"), LC("Τηλέφωνο"), LC("Κωδ."), LC("Διεύθυνση"), LC("Διαμ."), LC("Περιοχή"), LC("Τ.Κ."), LC("Τύπος") };
-        sqList("search_users", sqg[1], cols, 8, res.users,
-            [](const User* const& u, int c) -> std::string { switch (c) { case 0: return u->full_name; case 1: return u->phone; case 2: return u->special_code; case 3: return u->address;
-                case 4: return u->apartment; case 5: return u->area; case 6: return u->postal_code; default: return KindLabel(u->kind); } },
-            [](const User* const& u, int c) { if (c != 7) return false; ImGui::TextColored(KindColor(u->kind), "%s", KindLabel(u->kind)); return true; },
+        static const ListColDef cols[] = { LC("Πελάτης"), LC("Τηλέφωνο"), LC("ΚΩΔ"), LC("ΕΙΔ.ΚΩΔ"), LC("Διεύθυνση"), LC("Διαμ."), LC("Περιοχή"), LC("Τ.Κ."), LC("Τύπος"),
+                                           LC("Email"), LC("ΑΦΜ"), LC("Διαχειριστής"), LC("Επιπλέον"), LC("DB ID") };
+        sqList("search_users", sqg[1], cols, 14, res.users,
+            [](const User* const& u, int c) -> std::string { switch (c) { case 0: return u->full_name; case 1: return u->phone; case 2: return u->code; case 3: return u->special_code;
+                case 4: return u->address; case 5: return u->apartment; case 6: return u->area; case 7: return u->postal_code; case 8: return KindLabel(u->kind);
+                case 9: return u->email; case 10: return u->afm; case 11: return u->manager_name; case 12: return ExtraText(u->extra_json); default: return std::to_string(u->id); } },
+            [](const User* const& u, int c) { if (c != 8) return false; ImGui::TextColored(KindColor(u->kind), "%s", KindLabel(u->kind)); return true; },
             [](const User* const& u) { OpenUserProfile(u->id); });
-    } else if (g_sqCat == 2) {
+    } else if (cat == 2) {
         SqSection("Διαχείριση", (int)res.mgmt.size(), ImVec4(0.30f, 0.80f, 0.70f, 1));
-        static const ListColDef cols[] = { LC("Είδος"), LC("Όνομα / αιτία"), LC("Πολυκατοικία"), LC("Ημ/νία"), LC("Ποσό"), LC("Οφείλονται") };
+        static const ListColDef cols[] = { LC("Είδος"), LC("Όνομα / αιτία"), LC("Πολυκατοικία"), LC("Ημ/νία"), LC("Ποσό"), LC("Οφείλονται"), LC("Λεπτομέρειες") };
         sqg[2].Numbers({ {4, LN_MONEY, true}, {5, LN_MONEY, false} });
-        sqListN("search_mgmt", sqg[2], cols, 6, res.mgmt,
+        sqListN("search_mgmt", sqg[2], cols, 7, res.mgmt,
             [](const SqMRow* const& m, int c) -> std::string { switch (c) { case 0: return kSqMKind[m->kind]; case 1: return m->title;
                 case 2: return m->kind == 0 ? m->line2.substr(0, m->line2.find("  ·  ")) : m->building; case 3: return m->date.empty() ? std::string() : DateGr(m->date);
-                case 4: return m->kind == 0 ? std::string() : Eur(m->amount); default: return m->owed > 0.005 ? Eur(m->owed) : std::string(); } },
+                case 4: return m->kind == 0 ? std::string() : Eur(m->amount); case 5: return m->owed > 0.005 ? Eur(m->owed) : std::string(); default: return m->line2; } },
             [](const SqMRow* const& m, int c) {
                 if (c == 0) { ImGui::TextColored(m->kind == 0 ? ImVec4(0.85f, 0.85f, 0.85f, 1) : m->kind == 1 || m->kind == 4 ? kColOut : m->kind == 2 ? kColIn : ImVec4(0.55f, 0.65f, 1.0f, 1), "%s", kSqMKind[m->kind]); return true; }
                 if (c == 5 && m->owed > 0.005) { ImGui::TextColored(kColOwed, "%s", Eur(m->owed).c_str()); return true; }
                 return false; },
             [](const SqMRow* const& m) { OpenSqMRow(*m); },
             [NaN](const SqMRow* const& m, int c) -> double { return c == 4 && m->kind != 0 ? m->amount : c == 5 && m->owed > 0.005 ? m->owed : NaN; });
-    } else if (g_sqCat == 3) {
+    } else if (cat == 3) {
         SqSection("Διαμερίσματα", (int)res.apartments.size(), ImVec4(0.55f, 0.85f, 0.45f, 1));
         static const ListColDef cols[] = { LC("Πολυκατοικία"), LC("Διαμέρισμα"), LC("ΑΦΜ"), LC("Κάτοικος σήμερα"), LC("Κινήσεις") };
         sqg[3].Numbers({ {4, LN_INT, false} });
@@ -915,7 +835,7 @@ void DrawSearchScreen() {
                 case 3: return r.current.empty() ? std::string("κενό") : r.current; default: return std::to_string(r.moves); } },
             none, [](const SqARow& r) { GoToApartment(r.a.id); },
             [NaN](const SqARow& r, int c) -> double { return c == 4 ? (double)r.moves : NaN; });
-    } else if (g_sqCat == 4) {
+    } else if (cat == 4) {
         SqSection("Υπηρεσίες", (int)res.services.size(), ImVec4(0.95f, 0.75f, 0.30f, 1));
         static Cached<std::unordered_map<int, int>> clientsPerService;          // distinct clients per service: one GROUP BY (client, service), cached
         const auto& cps = clientsPerService.get("", [] {
@@ -923,26 +843,27 @@ void DrawSearchScreen() {
             for (auto& g : g_app.conn->paymentTotalsBy(DataConn::PayGroup::UserService, {}))
                 m[std::atoi(g.key.substr(g.key.find('|') + 1).c_str())]++;
             return m; });
-        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Τιμή"), LC("Πακέτα"), LC("Πελάτες"), LC("Σημειώσεις") };
+        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Τιμή"), LC("Πακέτα"), LC("Πελάτες"), LC("Σημειώσεις"), LC("ΚΩΔ"), LC("ID") };
         sqg[4].Numbers({ {1, LN_MONEY, true}, {3, LN_INT, false} });
-        sqListN("search_services", sqg[4], cols, 5, res.services,
+        sqListN("search_services", sqg[4], cols, 7, res.services,
             [&](const Service* const& sv, int c) -> std::string { switch (c) { case 0: return sv->label; case 1: return Eur(sv->suggested_price);
                 case 2: { auto it = cx.pkgsOfService.find(sv->id); return it == cx.pkgsOfService.end() ? std::string() : it->second; }
-                case 3: { auto it = cps.find(sv->id); return std::to_string(it == cps.end() ? 0 : it->second); } default: return sv->extra_notes; } },
+                case 3: { auto it = cps.find(sv->id); return std::to_string(it == cps.end() ? 0 : it->second); } case 5: return sv->code; case 6: return std::to_string(sv->id); default: return sv->extra_notes; } },
             none, [](const Service* const& sv) { OpenServiceDetail(sv->id); },
             [&](const Service* const& sv, int c) -> double { if (c == 1) return sv->suggested_price; if (c == 3) { auto it = cps.find(sv->id); return it == cps.end() ? 0.0 : (double)it->second; } return NaN; });
-    } else if (g_sqCat == 5) {
+    } else if (cat == 5) {
         SqSection("Πακέτα", (int)res.packages.size(), ImVec4(0.75f, 0.55f, 0.95f, 1));
-        static const ListColDef cols[] = { LC("Πακέτο"), LC("Υπηρεσίες"), LC("Σύνολο"), LC("Περιέχει") };
+        static const ListColDef cols[] = { LC("Πακέτο"), LC("Υπηρεσίες"), LC("Σύνολο"), LC("Περιέχει"), LC("ΚΩΔ"), LC("ΕΙΔ.ΚΩΔ") };
         sqg[5].Numbers({ {1, LN_INT, false}, {2, LN_MONEY, true} });
-        sqListN("search_packages", sqg[5], cols, 4, res.packages,
+        sqListN("search_packages", sqg[5], cols, 6, res.packages,
             [](const DataConn::MasterServiceSummary* const& ms, int c) -> std::string {
                 double tot = 0; std::string comps; for (auto& k : ms->components) { tot += k.suggested_price; comps += (comps.empty() ? "" : ", ") + k.label; }
-                switch (c) { case 0: return ms->masterService.label; case 1: return std::to_string(ms->components.size()); case 2: return Eur(tot); default: return comps; } },
+                switch (c) { case 0: return ms->masterService.label; case 1: return std::to_string(ms->components.size()); case 2: return Eur(tot);
+                             case 4: return ms->masterService.code; case 5: return ms->masterService.special_code; default: return comps; } },
             none, [](const DataConn::MasterServiceSummary* const&) {},
             [NaN](const DataConn::MasterServiceSummary* const& ms, int c) -> double {
                 if (c == 1) return (double)ms->components.size(); if (c != 2) return NaN; long long t = 0; for (auto& k : ms->components) t += ToCents(k.suggested_price); return FromCents(t); });
-    } else if (g_sqCat == 6) {
+    } else if (cat == 6) {
         SqSection("Πληρωμές", (int)res.payCount, ImVec4(0.95f, 0.45f, 0.55f, 1));
         ImGui::TextDisabled("Σύνολο οφειλής: %s   ·   Σύνολο πληρωμένου: %s   (όλων των αποτελεσμάτων)", Eur(res.payDue).c_str(), Eur(res.payPaid).c_str());
         static const ListColDef cols[] = { LC("Ημ/νία"), LC("Πελάτης"), LC("Υπηρεσία"), LC("Πολυκατοικία"), LC("Τύπος"), LC("Κατάσταση"), LC("Οφειλή"), LC("Πληρωμένο") };
@@ -960,7 +881,7 @@ void DrawSearchScreen() {
             [](const Payment& py) { OpenPaymentView(py.id); },
             [NaN](const Payment& py, int c) -> double { return c == 6 ? py.amount_due : c == 7 ? py.amount_paid : NaN; },
             [d = res.payDue, pd = res.payPaid] { return ListDbSums({ {6, d}, {7, pd} }); });       // every result, not only the rows listed
-    } else if (g_sqCat == 7) {
+    } else if (cat == 7) {
         SqSection("Αποδείξεις", (int)res.rcCount, ImVec4(0.55f, 0.85f, 0.75f, 1));
         ImGui::TextDisabled("Σύνολο σε ισχύ: %s   ·   αναζήτηση σε αριθμό, χειρόγραφη, αναφορά τράπεζας, RF και όνομα πελάτη", Eur(res.rcTotal).c_str());
         static const ListColDef cols[] = { LC("Αριθμός"), LC("Ημ/νία"), LC("Πελάτης"), LC("Αναφορές"), LC("Σύνολο"), LC("Κατάσταση") };
@@ -976,13 +897,14 @@ void DrawSearchScreen() {
             [](const Receipt& r) { OpenReceiptView(r.id); },
             [NaN](const Receipt& r, int c) -> double { return c == 4 && r.status != "void" ? r.total : NaN; },
             [t = res.rcTotal] { return ListDbSums({ {4, t} }); });
-    } else if (g_sqCat == 8) {
+    } else if (cat == 8) {
         SqSection("Συνεργάτες", (int)res.partners.size(), ImVec4(0.80f, 0.60f, 0.95f, 1));
-        static const ListColDef cols[] = { LC("Συνεργάτης"), LC("Ειδικότητα"), LC("Τηλέφωνο"), LC("Email") };
-        sqList("search_partners", sqg[8], cols, 4, res.partners,
-            [](const Partner& pr, int c) -> std::string { switch (c) { case 0: return pr.name; case 1: return pr.trade; case 2: return pr.phone; default: return pr.email; } },
+        static const ListColDef cols[] = { LC("Συνεργάτης"), LC("Ειδικότητα"), LC("Τηλέφωνο"), LC("Email"), LC("ΑΦΜ"), LC("IBAN"), LC("Σημειώσεις"), LC("Επιπλέον") };
+        sqList("search_partners", sqg[8], cols, 8, res.partners,
+            [](const Partner& pr, int c) -> std::string { switch (c) { case 0: return pr.name; case 1: return pr.trade; case 2: return pr.phone; case 3: return pr.email;
+                case 4: return pr.afm; case 5: return pr.iban; case 6: return pr.notes; default: return ExtraText(pr.extra_json); } },
             none, [](const Partner& pr) { OpenPartnerProfile(pr.id); });
-    } else if (g_sqCat == 9) {
+    } else if (cat == 9) {
         SqSection("Προσφορές", (int)res.offers.size(), ImVec4(0.95f, 0.65f, 0.35f, 1));
         static const ListColDef cols[] = { LC("Προσφορά"), LC("Έκπτωση"), LC("Για"), LC("Διάρκεια"), LC("Κατάσταση") };
         sqList("search_offers", sqg[9], cols, 5, res.offers,
@@ -991,14 +913,14 @@ void DrawSearchScreen() {
                 case 3: return DateGr(o.valid_from) + " - " + DateGr(o.valid_to); default: { ImVec4 oc; return OfferStateText(o, oc); } } },
             [](const Offer& o, int c) { if (c != 4) return false; ImVec4 oc; std::string st = OfferStateText(o, oc); ImGui::TextColored(oc, "%s", st.c_str()); return true; },
             [](const Offer&) { OpenOffersPage(); });
-    } else if (g_sqCat == 10) {
+    } else if (cat == 10) {
         SqSection("Σημειώσεις", (int)res.notes.size(), ImVec4(0.90f, 0.85f, 0.45f, 1));
         static const ListColDef cols[] = { LC("Τίτλος"), LC("Κείμενο"), LC("Ημ/νία") };
         sqList("search_notes", sqg[10], cols, 3, res.notes,
             [](const Note& n, int c) -> std::string { switch (c) { case 0: return n.title.empty() ? std::string("(χωρίς τίτλο)") : n.title;
                 case 1: return n.content.substr(0, 200); default: return DateGr(n.created_at.substr(0, 10)); } },
             none, [](const Note& n) { OpenNoteFromSearch(n); });
-    } else if (g_sqCat == 11) {
+    } else if (cat == 11) {
         SqSection("Συμβάσεις", (int)res.contracts.size(), ImVec4(0.45f, 0.75f, 0.95f, 1));
         using K = DataConn::Contract;
         static const ListColDef cols[] = { LC("Πελάτης"), LC("Σύμβαση"), LC("Από"), LC("Έως"), LC("Σύνολο"), LC("Εισπράχθηκαν"), LC("Χρωστάει"), LC("Κατάσταση") };
@@ -1010,7 +932,7 @@ void DrawSearchScreen() {
             [](const K& k, int c) { if (c == 6 && ToCents(k.owedNow) > 0) { ImGui::TextColored(kColOwed, "%s", Eur(k.owedNow).c_str()); return true; } return false; },
             [](const K& k) { OpenContractView(k.id); },
             [NaN](const K& k, int c) -> double { return c == 4 ? k.total : c == 5 ? k.collected : c == 6 ? k.owedNow : NaN; });
-    } else if (g_sqCat == 12) {
+    } else if (cat == 12) {
         SqSection("Αποθήκη", (int)res.store.size(), ImVec4(0.75f, 0.70f, 0.55f, 1));
         using I = DataConn::StoreItem;
         static const ListColDef cols[] = { LC("Προϊόν"), LC("Κωδικός"), LC("Προμηθευτής"), LC("Απόθεμα"), LC("Αγοράστηκαν"), LC("Χρησιμοποιήθηκαν"), LC("Δαπάνη"), LC("Σε υπηρεσίες") };
@@ -1021,7 +943,7 @@ void DrawSearchScreen() {
             [](const I& it, int c) { if (c == 3 && it.low()) { ImGui::TextColored(kColOwed, "%s", QtyStr(it.stock).c_str()); return true; } return false; },
             [](const I& it) { OpenStoreCard(it.id); },
             [NaN](const I& it, int c) -> double { return c == 3 ? it.stock : c == 4 ? it.bought : c == 5 ? it.used : c == 6 ? it.spent : NaN; });
-    } else if (g_sqCat == 13) {
+    } else if (cat == 13) {
         SqSection("Συνεργάτες πολυκατοικιών", (int)res.bpartners.size(), ImVec4(0.65f, 0.80f, 0.55f, 1));
         using P = DataConn::BuildingPartner;
         static const ListColDef cols[] = { LC("Συνεργάτης"), LC("Ειδικότητα"), LC("Πολυκατοικία"), LC("Τηλέφωνο"), LC("Του χρωστάμε"), LC("Πληρώσαμε"), LC("Τελευταία πληρωμή") };
@@ -1033,5 +955,21 @@ void DrawSearchScreen() {
             [](const P& b) { OpenBuildingPartnerCard(b.id); },
             [NaN](const P& b, int c) -> double { return c == 4 ? b.owed : c == 5 ? b.paid : NaN; });
     }
+    };
+    ImGui::BeginChild("searchresults", ImVec2(0, 0), false);
+    if (all) {      // every category that found something, one under the other, with its columns; the empty ones are not there at all
+        static const int order[] = { 1, 4, 5, 12, 8, 11, 2, 3, 6, 7, 9, 10, 13 };
+        for (int cat : order) {
+            if (cat == 7 && !kReceipts) continue;
+            if (res.Count(cat) == 0) continue;
+            ImGui::PushID(cat);
+            drawCat(cat);
+            if ((cat == 6 || cat == 7) && res.Count(cat) > (cat == 6 ? (int)res.payments.size() : (int)res.receipts.size())) {
+                if (ImGui::SmallButton("Όλα τα αποτελέσματα ►")) g_sqCat = cat;
+            } else if (ImGui::SmallButton((std::string("Μόνο ") + kSqCats[cat] + " ►").c_str())) g_sqCat = cat;
+            ImGui::PopID();
+            ImGui::Dummy(ImVec2(0, 10));
+        }
+    } else drawCat(g_sqCat);
     ImGui::EndChild();
 }

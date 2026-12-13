@@ -1,4 +1,5 @@
 // Αποθήκη: store items, purchases, an item's card.
+#include "Validate.h"
 #include "Ui.h"
 // a store item picked from a searchable popup; returns true when one was chosen
 bool PickStoreItem(const char* id, DataConn::ServiceItem& out) {
@@ -8,7 +9,7 @@ bool PickStoreItem(const char* id, DataConn::ServiceItem& out) {
     if (ImGui::BeginPopup("pickitem")) {
         static char q[96] = "";
         if (ImGui::IsWindowAppearing()) { q[0] = 0; ImGui::SetKeyboardFocusHere(); }
-        ImGui::SetNextItemWidth(320); ImGui::InputTextWithHint("##q", "προϊόν, ΚΩΔ, προμηθευτής…", q, sizeof q);
+        ImGui::SetNextItemWidth(320); UiInputTextWithHint("##q", "προϊόν, ΚΩΔ, προμηθευτής…", q, sizeof q);
         ImGui::BeginChild("##items", ImVec2(320, 220));
         for (auto& it : g_app.conn->pageStoreItems(q, 0, 40)) {
             ImGui::PushID(it.id);
@@ -44,48 +45,48 @@ void OpenStoreCard(int id) { g_storeCardId = id; GoToPage(PAGE_STORAGE); }
 static bool g_storeDirty = false;       // something saved: the list reads again
 
 static void DrawStoreItemForm() {
-    static int loadedFor = -3; static TextBuf name, code, notes; static double cost = 0.0, minStock = 0.0; static std::vector<int> partners; static int addPartner = -1;
+    static int loadedFor = -3; static TextBuf name, code, notes; static double cost = 0.0, minStock = 0.0; static std::vector<int> partners; 
     static std::string err;
     if (g_storeEditId == -2) { loadedFor = -3; return; }
     if (loadedFor != g_storeEditId) {
-        loadedFor = g_storeEditId; err.clear(); addPartner = -1;
+        loadedFor = g_storeEditId; err.clear();
         DataConn::StoreItem it = g_storeEditId > 0 ? g_app.conn->getStoreItem(g_storeEditId) : DataConn::StoreItem{};
         name.set(it.name); code.set(it.code); notes.set(it.notes); cost = it.suggested_cost; minStock = it.min_stock; partners = it.partner_ids;
+        if (partners.size() > 1) partners.resize(1);      // one supplier at most
         ImGui::OpenPopup("Προϊόν αποθήκης");
     }
     ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
     bool open = true;
-    if (ImGui::BeginPopupModal("Προϊόν αποθήκης", &open, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::InputText("Προϊόν", name.data, sizeof(name.data));
-        ImGui::InputTextWithHint("ΚΩΔ", "κωδικός (προαιρετικά)", code.data, sizeof(code.data));
+    if (BeginModalFit("Προϊόν αποθήκης", &open, ImGuiWindowFlags_None)) {
+        UiInputText("Προϊόν", name.data, sizeof(name.data));
+        UiInputTextWithHint("ΚΩΔ", "κωδικός (προαιρετικά)", code.data, sizeof(code.data));
         InputMoney("Προτεινόμενο κόστος ανά τεμάχιο (€)", &cost);
         ImGui::SetNextItemWidth(120);
         ImGui::InputDouble("Όριο ειδοποίησης (τεμάχια)", &minStock, 0.0, 0.0, "%.2f");
         if (minStock < 0) minStock = 0;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Όταν το απόθεμα πέσει κάτω από αυτό, η αρχική σελίδα το δείχνει στην καρτέλα «Αποθήκη».\n0 = καμία ειδοποίηση.");
         ImGui::SameLine(); ImGui::TextDisabled(minStock > 0 ? "ειδοποίηση κάτω από %s" : "χωρίς ειδοποίηση", QtyStr(minStock).c_str());
-        ImGui::InputTextMultiline("Σημειώσεις", notes.data, sizeof(notes.data), ImVec2(0, 50));
-        ImGui::Spacing(); ImGui::TextDisabled("Προμηθευτής (συνήθως ένας):");
-        int drop = -1;
-        for (size_t i = 0; i < partners.size(); i++) {
-            ImGui::PushID((int)i); ImGui::BulletText("%s", g_app.conn->getPartner(partners[i]).name.c_str());
-            ImGui::SameLine(); if (ImGui::SmallButton("x")) drop = (int)i; ImGui::PopID();
-        }
-        if (drop >= 0) partners.erase(partners.begin() + drop);
-        if (PickPartner("storepartner", addPartner, 300.0f) && addPartner > 0) {
-            if (std::find(partners.begin(), partners.end(), addPartner) == partners.end()) partners.push_back(addPartner);
-            addPartner = -1;
-        }
+        UiInputTextMultiline("Σημειώσεις", notes.data, sizeof(notes.data), ImVec2(0, 50));
+        ImGui::Spacing(); ImGui::TextDisabled("Προμηθευτής: κανένας ή ένας συνεργάτης (από αυτόν αγοράζουμε, χωρίς κέρδος για εμάς)");
+        {   int sup = partners.empty() ? -1 : partners.front();
+            if (PickPartner("storepartner", sup, 300.0f)) partners = sup > 0 ? std::vector<int>{ sup } : std::vector<int>{};
+            if (!partners.empty()) { ImGui::SameLine(); if (ImGui::SmallButton("χωρίς προμηθευτή")) partners.clear(); } }
         if (!err.empty()) ImGui::TextColored(kColOut, "%s", err.c_str());
         ImGui::Spacing();
         ImGui::BeginDisabled(name.str().find_first_not_of(" ") == std::string::npos);
-        if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) {
+        if (FormButton("Αποθήκευση", ImVec2(150, 0))) {
             DataConn::StoreItem it; it.id = g_storeEditId; it.name = name.str(); it.code = code.str(); it.notes = notes.str(); it.suggested_cost = cost; it.min_stock = minStock; it.partner_ids = partners;
             if (g_app.conn->saveStoreItem(it) > 0) { g_storeDirty = true; g_storeEditId = -2; ImGui::CloseCurrentPopup(); }
             else err = g_app.conn->takeLastError();
         }
         ImGui::EndDisabled();
-        ImGui::SameLine(); if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_storeEditId = -2; ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(); if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_storeEditId = -2; ImGui::CloseCurrentPopup(); }
+        if (g_storeEditId > 0) {
+            const int id = g_storeEditId;
+            DeleteButtonBottomRight("Διαγραφή προϊόντος", "Προϊόν", name.str(), nullptr, [id]() -> std::string {
+                if (!g_app.conn->removeStoreItem(id)) return g_app.conn->takeLastError();
+                g_storeDirty = true; return ""; }, [] { g_storeEditId = -2; });
+        }
         ImGui::EndPopup();
     }
     if (!open) g_storeEditId = -2;
@@ -101,49 +102,49 @@ void DrawStorePurchase() {
         qty = 1.0; unit = it.suggested_cost; total = unit; totalManual = false;
         partner = it.partner_ids.empty() ? -1 : it.partner_ids.front(); paidNow = false; docType = 0; method = 0;
         docNo.set(""); notes.set(""); date = CurrentDateString(); docDate = date; err.clear();
-        ImGui::OpenPopup("Αγορά για την αποθήκη");
+        ImGui::OpenPopup("Προσθήκη αποθέματος");
     }
     ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Appearing);
     bool open = true;
-    if (ImGui::BeginPopupModal("Αγορά για την αποθήκη", &open, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginModalFit("Προσθήκη αποθέματος", &open, ImGuiWindowFlags_None)) {
         ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.35f, 1), "%s", it.name.c_str());
         if (!it.code.empty()) { ImGui::SameLine(); ImGui::TextDisabled("ΚΩΔ %s", it.code.c_str()); }
         ImGui::TextDisabled("Απόθεμα τώρα: %s", QtyStr(it.stock).c_str());
         ImGui::Separator();
         ImGui::SetNextItemWidth(140);
         if (ImGui::InputDouble("Πόσα τεμάχια;", &qty, 1.0, 10.0, "%.2f")) { if (qty < 0) qty = 0; }
-        InputMoney("Κόστος ανά τεμάχιο (€) - προτεινόμενο, αλλάζει", &unit);
+        InputMoney("Τιμή ανά τεμάχιο (€)", &unit);
         if (!totalManual) total = RoundMoney(qty * unit);
-        if (InputMoney("Σύνολο (€)", &total)) totalManual = true;
+        if (InputMoney("Σύνολο (€) = τιμή × τεμάχια, αλλάζει", &total)) totalManual = true;
         if (totalManual) { ImGui::SameLine(); if (ImGui::SmallButton("από τον υπολογισμό")) totalManual = false; }
         ImGui::TextColored(kColOut, "Κόστος για εμάς: %s", Eur(-total).c_str());
         ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία:"); ImGui::SameLine(); DatePicker("storebuydate", date, ImVec2(0, 1));
-        ImGui::Spacing(); ImGui::TextDisabled("Προμηθευτής (προαιρετικά): η αγορά γράφεται και ως κόστος προς αυτόν.");
+        ImGui::Spacing(); ImGui::TextDisabled("Προμηθευτής: το ποσό είναι σκέτο κόστος προς αυτόν (χωρίς κέρδος για εμάς): το πληρώνουμε τώρα ή του το χρωστάμε.");
         PickPartner("storebuypartner", partner, 320.0f);
         if (partner > 0) {
-            ImGui::Checkbox("Πληρώθηκε τώρα", &paidNow);
+            ImGui::Checkbox("Το πληρώνουμε τώρα", &paidNow);
             if (paidNow) {
                 static const char* kDoc[3] = { "Χωρίς παραστατικό", "Τιμολόγιο", "Απόδειξη" };
                 ImGui::SetNextItemWidth(220); ImGui::Combo("Παραστατικό συνεργάτη", &docType, kDoc, 3);
                 ImGui::SetNextItemWidth(220); ImGui::Combo("Τρόπος πληρωμής", &method, kReceiptMethodNames, IM_ARRAYSIZE(kReceiptMethodNames));
                 if (docType > 0) {
-                    ImGui::SetNextItemWidth(200); ImGui::InputTextWithHint("##sbdocno", "Αριθμός παραστατικού", docNo.data, sizeof(docNo.data));
+                    ImGui::SetNextItemWidth(200); UiInputTextWithHint("##sbdocno", "Αριθμός παραστατικού", docNo.data, sizeof(docNo.data));
                     ImGui::SameLine(); ImGui::AlignTextToFramePadding(); CellText("Ημ/νία:"); ImGui::SameLine(); DatePicker("storebuydocdate", docDate, ImVec2(0, 1));
                 }
-            } else ImGui::TextDisabled("Θα φαίνεται ως οφειλή προς τον συνεργάτη, μέχρι να πληρωθεί.");
+            } else ImGui::TextColored(kColOwed, "Μένει οφειλή μας προς τον συνεργάτη: %s, μέχρι να πληρωθεί.", Eur(total).c_str());
         }
-        ImGui::InputTextWithHint("##sbnotes", "σημειώσεις (προαιρετικά)", notes.data, sizeof(notes.data));
+        UiInputTextWithHint("##sbnotes", "σημειώσεις (προαιρετικά)", notes.data, sizeof(notes.data));
         if (!err.empty()) ImGui::TextColored(kColOut, "%s", err.c_str());
         ImGui::Spacing();
         ImGui::BeginDisabled(qty <= 0.0 || date.size() != 10);
-        if (ImGui::Button("Καταχώριση", ImVec2(160, 0))) {
+        if (FormButton("Καταχώριση", ImVec2(160, 0))) {
             const std::string dt = docType == 1 ? "invoice" : docType == 2 ? "receipt" : "";
             if (g_app.conn->addStorePurchase(it.id, qty, unit, total, partner, date, notes.str(), partner > 0 && paidNow, kReceiptMethodCodes[method],
                                              partner > 0 && paidNow ? dt : std::string(), docNo.str(), docDate) > 0) { g_storeDirty = true; g_storeBuyId = -1; ImGui::CloseCurrentPopup(); }
             else err = g_app.conn->takeLastError();
         }
         ImGui::EndDisabled();
-        ImGui::SameLine(); if (ImGui::Button("Ακύρωση", ImVec2(150, 0))) { g_storeBuyId = -1; ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(); if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_storeBuyId = -1; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
     if (!open) g_storeBuyId = -1;
@@ -177,55 +178,6 @@ static void DrawStoreCard() {
             ImGui::SameLine(); if (ImGui::SmallButton("Επαναφορά")) { if (g_app.conn->restoreStoreItem(it.id)) g_storeDirty = true; }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το προϊόν ξαναμπαίνει στα τρέχοντα, με όλο το ιστορικό του");
         }
-        if (!it.notes.empty()) ImGui::TextDisabled("%s", it.notes.c_str());
-        {   int curN = 0, uses = 0; for (auto& l : d.svcs) if (l.current) curN++; for (auto& m : d.moves) if (m.kind == "use") uses++;
-            ImGui::TextDisabled("Συνδέεται τώρα με:"); ImGui::SameLine();
-            if (curN == 0) ImGui::TextDisabled("καμία υπηρεσία");
-            bool first = true;
-            for (auto& l : d.svcs) if (l.current) {
-                if (!first) { ImGui::SameLine(0, 0); ImGui::TextDisabled(","); } ImGui::SameLine(); first = false;
-                ImGui::PushID(l.id); if (LinkCell(l.name + (std::abs(l.qtyPerUse - 1.0) > 1e-9 ? " ×" + QtyStr(l.qtyPerUse) : std::string()))) OpenServiceDetail(l.id); ImGui::PopID();
-            }
-            ImGui::SameLine(0, 16);
-            ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.4f, 1), "· εφαρμόστηκε σε %d %s", uses, uses == 1 ? "χρέωση" : "χρεώσεις");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Όλες οι χρεώσεις που το χρησιμοποίησαν, από οποιαδήποτε υπηρεσία (και παλιές συνδέσεις)"); }
-        // ---- the figures
-        double usesN = 0; int nUse = 0, nIn = 0; for (auto& m : d.moves) { if (m.kind == "use") { nUse++; usesN += m.qty; } else nIn++; }
-        const double avg = it.bought > 0 ? it.spent / it.bought : 0.0;
-        if (ImGui::BeginTable("##figs", 4, ImGuiTableFlags_SizingStretchSame)) {
-            auto tile = [&](const char* label, const std::string& v, ImVec4 col, const std::string& sub) {
-                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", label);
-                ImGui::SetWindowFontScale(1.2f); ImGui::TextColored(col, "%s", v.c_str()); ImGui::SetWindowFontScale(1.0f);
-                if (!sub.empty()) ImGui::TextDisabled("%s", sub.c_str()); };
-            ImGui::TableNextRow();
-            tile("Απόθεμα", QtyStr(it.stock), it.stock < 0 ? kColOut : it.low() ? kColOwed : ImVec4(0.6f, 0.9f, 0.6f, 1),
-                 it.min_stock > 0 ? (std::string(it.low() ? "κάτω από το όριο " : "όριο ") + QtyStr(it.min_stock)) : std::string("χωρίς όριο ειδοποίησης"));
-            tile("Αγοράστηκαν", QtyStr(it.bought), ImVec4(0.85f, 0.88f, 0.95f, 1), std::to_string(nIn) + (nIn == 1 ? " αγορά" : " αγορές"));
-            tile("Χρησιμοποιήθηκαν", QtyStr(it.used), ImVec4(0.95f, 0.7f, 0.4f, 1), std::to_string(nUse) + (nUse == 1 ? " χρέωση" : " χρεώσεις"));
-            tile("Κόστος αγορών", Eur(-it.spent), kColOut, avg > 0 ? "μέσο κόστος " + Eur(avg) + " / τεμάχιο" : std::string());
-            ImGui::EndTable();
-        }
-        ImGui::TextDisabled("Προτεινόμενο κόστος: %s · τελευταία κίνηση: %s", Eur(it.suggested_cost).c_str(), it.last_move.empty() ? "—" : DateGr(it.last_move).c_str());
-        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - (it.active ? 290.0f : 90.0f));
-        if (it.active) {
-            if (ImGui::Button("+ Αγορά")) g_storeBuyId = it.id;
-            ImGui::SameLine(); if (ImGui::Button("Επεξεργασία")) g_storeEditId = it.id;
-            ImGui::SameLine();
-        }
-        if (ImGui::Button("Κλείσιμο##storecard")) open = false;
-        if (ImGui::CollapsingHeader("Ανά μήνα")) {
-            static std::map<int, ListView> mg;
-            static const ListColDef cols[] = { LC("Μήνας"), LC("Αγορές"), LC("Χρήση"), LC("Κόστος αγορών") };
-            auto text = [](const auto& m, int c) -> std::string { switch (c) { case 0: return m.month.substr(5, 2) + "/" + m.month.substr(0, 4);
-                case 1: return QtyStr(m.bought); case 2: return QtyStr(m.used); default: return Eur(m.spent); } };
-            auto text_num_store_months = [&](const auto& m, int c) -> double { switch (c) { case 0: return std::nan("");
-                case 1: return (double)(m.bought); case 2: return (double)(m.used); default: return std::nan(""); }  return std::nan(""); };
-            mg[it.id].Numbers({ {1, LN_QTY, false}, {2, LN_QTY, false} });
-            if (!d.months.empty()) DrawMiniListN("store_months", mg[it.id], cols, 4, d.months, text,
-                [&](const auto& m, int c) { if (c == 3) CostCell(m.spent); else CellText(text(m, c).c_str()); }, [](const auto&) {}, text_num_store_months);
-            if (d.months.empty()) ImGui::TextDisabled("Καμία κίνηση ακόμα.");
-        }
-
         // ---- one table of moves (uses or purchases)
         auto movesTable = [&](const char* id, bool uses, auto&& keep, bool showWho) {
             std::vector<const DataConn::StoreMove*> rows;
@@ -311,8 +263,89 @@ static void DrawStoreCard() {
                 if (n < nOldAll) { if (ImGui::Button(("Δείξε περισσότερα (" + std::to_string(nOldAll - n) + " ακόμα)##old").c_str())) nOld++; }
             }
             ImGui::PopID(); };
-        tiesSection("Υπηρεσίες που το χρησιμοποιούν", true, d.svcs, svcSplit, nSvcCur, nSvcOld);
-        tiesSection("Προμηθευτές", false, d.parts, partSplit, nPartCur, nPartOld);
+        // ---- the card in tabs, like the clients, services and partners
+        auto supName = it.partner_ids.empty() ? std::string("—") : g_app.conn->getPartner(it.partner_ids.front()).name;
+        if (ImGui::BeginTabBar("##storetabs")) {
+            if (ImGui::BeginTabItem("Επισκόπηση")) {
+                ImGui::BeginChild("cardbody", ImVec2(0, 0), ImGuiChildFlags_None);
+                DrawDetailsBox("storedet", "Στοιχεία προϊόντος", {
+                    { "Προϊόν", it.name }, { "ΚΩΔ", it.code }, { "Προμηθευτής", supName },
+                    { "Προτεινόμενη τιμή / τεμάχιο", it.suggested_cost > 0.005 ? Eur(it.suggested_cost) : std::string() },
+                    { "Όριο ειδοποίησης", it.min_stock > 0 ? QtyStr(it.min_stock) + " τεμάχια" : std::string("χωρίς") },
+                    { "Σημειώσεις", it.notes } }, it.active ? std::function<void()>([id = it.id] { g_storeEditId = id; }) : std::function<void()>());
+                ImGui::Spacing();
+        // ---- the figures
+        double usesN = 0; int nUse = 0, nIn = 0; for (auto& m : d.moves) { if (m.kind == "use") { nUse++; usesN += m.qty; } else nIn++; }
+        const double avg = it.bought > 0 ? it.spent / it.bought : 0.0;
+        if (ImGui::BeginTable("##figs", 4, ImGuiTableFlags_SizingStretchSame)) {
+            auto tile = [&](const char* label, const std::string& v, ImVec4 col, const std::string& sub) {
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", label);
+                ImGui::SetWindowFontScale(1.2f); ImGui::TextColored(col, "%s", v.c_str()); ImGui::SetWindowFontScale(1.0f);
+                if (!sub.empty()) ImGui::TextDisabled("%s", sub.c_str()); };
+            ImGui::TableNextRow();
+            tile("Απόθεμα", QtyStr(it.stock), it.stock < 0 ? kColOut : it.low() ? kColOwed : ImVec4(0.6f, 0.9f, 0.6f, 1),
+                 it.min_stock > 0 ? (std::string(it.low() ? "κάτω από το όριο " : "όριο ") + QtyStr(it.min_stock)) : std::string("χωρίς όριο ειδοποίησης"));
+            tile("Αγοράστηκαν", QtyStr(it.bought), ImVec4(0.85f, 0.88f, 0.95f, 1), std::to_string(nIn) + (nIn == 1 ? " αγορά" : " αγορές"));
+            tile("Χρησιμοποιήθηκαν", QtyStr(it.used), ImVec4(0.95f, 0.7f, 0.4f, 1), std::to_string(nUse) + (nUse == 1 ? " χρέωση" : " χρεώσεις"));
+            tile("Κόστος αγορών", Eur(-it.spent), kColOut, avg > 0 ? "μέσο κόστος " + Eur(avg) + " / τεμάχιο" : std::string());
+            ImGui::EndTable();
+        }
+                ImGui::TextDisabled("Τελευταία κίνηση: %s", it.last_move.empty() ? "—" : DateGr(it.last_move).c_str());
+                if (it.active) {
+                    ImGui::Spacing();
+                    if (FormButton("+ Προσθήκη αποθέματος", ImVec2(240, 0))) g_storeBuyId = it.id;
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Πόσα τεμάχια, τιμή ανά τεμάχιο, σύνολο (αλλάζει): σκέτο κόστος προς τον προμηθευτή, πληρωμένο ή οφειλή");
+                }
+                ImGui::Spacing();
+        {   int curN = 0, uses = 0; for (auto& l : d.svcs) if (l.current) curN++; for (auto& m : d.moves) if (m.kind == "use") uses++;
+            ImGui::TextDisabled("Συνδέεται τώρα με:"); ImGui::SameLine();
+            if (curN == 0) ImGui::TextDisabled("καμία υπηρεσία");
+            bool first = true;
+            for (auto& l : d.svcs) if (l.current) {
+                if (!first) { ImGui::SameLine(0, 0); ImGui::TextDisabled(","); } ImGui::SameLine(); first = false;
+                ImGui::PushID(l.id); if (LinkCell(l.name + (std::abs(l.qtyPerUse - 1.0) > 1e-9 ? " ×" + QtyStr(l.qtyPerUse) : std::string()))) OpenServiceDetail(l.id); ImGui::PopID();
+            }
+            ImGui::SameLine(0, 16);
+            ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.4f, 1), "· εφαρμόστηκε σε %d %s", uses, uses == 1 ? "χρέωση" : "χρεώσεις");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Όλες οι χρεώσεις που το χρησιμοποίησαν, από οποιαδήποτε υπηρεσία (και παλιές συνδέσεις)"); }
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Αγορές")) {
+                ImGui::BeginChild("cardbody", ImVec2(0, 0), ImGuiChildFlags_None);
+                if (it.active && ImGui::Button("+ Προσθήκη αποθέματος##t")) g_storeBuyId = it.id;
+                tiesSection("Προμηθευτές", false, d.parts, partSplit, nPartCur, nPartOld);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Χρήσεις")) {
+                ImGui::BeginChild("cardbody", ImVec2(0, 0), ImGuiChildFlags_None);
+                ImGui::TextDisabled("Ποιες υπηρεσίες το χρησιμοποιούν ορίζεται στην υπηρεσία (μέρος της υπηρεσίας).");
+                tiesSection("Υπηρεσίες που το χρησιμοποιούν", true, d.svcs, svcSplit, nSvcCur, nSvcOld);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Στατιστικά")) {
+                ImGui::BeginChild("cardbody", ImVec2(0, 0), ImGuiChildFlags_None);
+                SectionTitle("Ανά μήνα");
+        {
+            static std::map<int, ListView> mg;
+            static const ListColDef cols[] = { LC("Μήνας"), LC("Αγορές"), LC("Χρήση"), LC("Κόστος αγορών") };
+            auto text = [](const auto& m, int c) -> std::string { switch (c) { case 0: return m.month.substr(5, 2) + "/" + m.month.substr(0, 4);
+                case 1: return QtyStr(m.bought); case 2: return QtyStr(m.used); default: return Eur(m.spent); } };
+            auto text_num_store_months = [&](const auto& m, int c) -> double { switch (c) { case 0: return std::nan("");
+                case 1: return (double)(m.bought); case 2: return (double)(m.used); default: return std::nan(""); }  return std::nan(""); };
+            mg[it.id].Numbers({ {1, LN_QTY, false}, {2, LN_QTY, false} });
+            if (!d.months.empty()) DrawMiniListN("store_months", mg[it.id], cols, 4, d.months, text,
+                [&](const auto& m, int c) { if (c == 3) CostCell(m.spent); else CellText(text(m, c).c_str()); }, [](const auto&) {}, text_num_store_months);
+            if (d.months.empty()) ImGui::TextDisabled("Καμία κίνηση ακόμα.");
+        }
+
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
     }
     ImGui::End();
     if (!open) g_storeCardId = -1;
@@ -405,6 +438,28 @@ void DrawStorageScreen() {
     if (m.g.Begin("store", "storetable", cols, ST_COUNT, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable, ImVec2(0, -pagerH))) {
         auto P = [&](int c) { return m.g.Pos(c); };
+        {   // the empty first row: a new product written straight into the list, its supplier picked from the partners (or none)
+            static long long ver = -1; static std::vector<Partner> parts; static std::vector<std::string> names;
+            if (ver != (long long)g_app.conn->dataVersion()) { ver = (long long)g_app.conn->dataVersion(); parts = g_app.conn->pagePartners("", true, SortSpec{}, 0, 1000000);
+                names = { "— κανένας —" }; for (auto& pp : parts) names.push_back(pp.name); }
+            using F = ListView::AddField; std::vector<F> f(4);
+            f[0].col = ST_NAME; f[0].required = ListView::Always(); f[0].how = "Το όνομα του προϊόντος (μοναδικό).";
+            f[0].check = [](const std::string& t) {
+                for (auto& x : g_app.conn->pageStoreItems("", 0, 1000000)) if (FoldGreek(x.name) == FoldGreek(VTrim(t))) return std::string("Υπάρχει ήδη προϊόν «") + x.name + "».";
+                return CheckLength(t, 120); };
+            f[1].col = ST_CODE; f[1].check = [](const std::string& t) { return CheckLength(t, 40); };
+            f[2].col = ST_SUPP; f[2].choices = names; f[2].def = names.front();
+            f[3].col = ST_SUGG; f[3].check = CheckMoneyNonNeg; f[3].number = true; f[3].hint = "τιμή / τεμάχιο";
+            m.g.AddRow(f, [](const ListView::AddVals& v, std::string& err) {
+                auto get = [&](int c) { auto i = v.find(c); return i == v.end() ? std::string() : i->second; };
+                DataConn::StoreItem it; it.name = VTrim(get(ST_NAME)); it.code = VTrim(get(ST_CODE));
+                std::string c = get(ST_SUGG); std::string n; for (char ch : c) if (ch == ',') n += '.'; else if ((ch >= '0' && ch <= '9') || ch == '.') n += ch;
+                it.suggested_cost = n.empty() ? 0.0 : std::atof(n.c_str());
+                const std::string sup = get(ST_SUPP);
+                for (auto& pp : parts) if (pp.name == sup) { it.partner_ids = { pp.id }; break; }
+                if (g_app.conn->saveStoreItem(it) <= 0) { err = g_app.conn->takeLastError(); if (err.empty()) err = "Το προϊόν δεν αποθηκεύτηκε."; return false; }
+                g_storeDirty = true; return true; });
+        }
         for (auto& it : pg.rows) {
             ImGui::PushID(it.id);
             m.g.Row();
@@ -424,15 +479,9 @@ void DrawStorageScreen() {
             ImGui::TableSetColumnIndex(P(ST_SPENT)); CostCell(it.spent);
             ImGui::TableSetColumnIndex(P(ST_LAST)); if (it.last_move.empty()) ImGui::TextDisabled("—"); else CellText(DateGr(it.last_move).c_str());
             ImGui::TableSetColumnIndex(P(ST_ACT));
-            if (ImGui::SmallButton(" + ")) g_storeBuyId = it.id;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Αγορά: πόσα τεμάχια μπαίνουν στην αποθήκη");
+            if (ImGui::SmallButton("+ Απόθεμα")) g_storeBuyId = it.id;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Προσθήκη αποθέματος: τεμάχια, τιμή, σύνολο · κόστος προς τον προμηθευτή (πληρωμένο ή οφειλή)");
             ImGui::SameLine(); if (ImGui::SmallButton("Επεξεργασία")) g_storeEditId = it.id;
-            ImGui::SameLine(); if (ImGui::SmallButton("Διαγραφή")) {
-                const int id = it.id;
-                RequestConfirm("Διαγραφή προϊόντος", { {"Προϊόν", it.name, "(πηγαίνει στα «Παλιά προϊόντα»)"}, {"Απόθεμα", QtyStr(it.stock), "-"} },
-                               [id]() { if (g_app.conn->removeStoreItem(id)) g_storeDirty = true; });
-            }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το προϊόν φεύγει από τα τρέχοντα και πάει στα «Παλιά προϊόντα» με όλο το ιστορικό του· δεν το χρησιμοποιούν πια οι υπηρεσίες.");
             ImGui::PopID();
         }
         m.g.End();

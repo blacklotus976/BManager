@@ -294,6 +294,8 @@ int RunApp(DataConn* conn, const std::string& dbPath) {
     {
         ImGuiStyle& style = ImGui::GetStyle();
         style.WindowRounding = 10.0f;
+        style.WindowBorderHoverPadding = 10.0f;     // every window's edges are easy to grab and drag bigger
+        ImGui::GetIO().ConfigWindowsResizeFromEdges = true;
         style.ChildRounding = 8.0f;
         style.FrameRounding = 6.0f;
         style.PopupRounding = 7.0f;
@@ -344,7 +346,7 @@ int RunApp(DataConn* conn, const std::string& dbPath) {
         colors[ImGuiCol_Separator]          = ImVec4(0.26f, 0.27f, 0.33f, 0.65f);
         colors[ImGuiCol_SeparatorHovered]   = ImVec4(0.30f, 0.55f, 0.70f, 0.80f);
         colors[ImGuiCol_SeparatorActive]    = ImVec4(0.32f, 0.62f, 0.80f, 1.00f);
-        colors[ImGuiCol_ResizeGrip]         = ImVec4(0.30f, 0.55f, 0.70f, 0.35f);
+        colors[ImGuiCol_ResizeGrip]         = ImVec4(0.30f, 0.55f, 0.70f, 0.60f);
         colors[ImGuiCol_ResizeGripHovered]  = ImVec4(0.30f, 0.55f, 0.70f, 0.70f);
         colors[ImGuiCol_ResizeGripActive]   = ImVec4(0.32f, 0.62f, 0.80f, 0.95f);
         colors[ImGuiCol_Tab]                = ImVec4(0.13f, 0.15f, 0.19f, 1.00f);
@@ -436,6 +438,7 @@ int RunApp(DataConn* conn, const std::string& dbPath) {
 #endif
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+        FormKeysFrame();                                // the forms' keys: arrows between fields
         TextScaleKeys();
 
         PollServerSwitch();

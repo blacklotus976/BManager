@@ -1,5 +1,10 @@
 // The list module: every table of the app that shows a list (ListView.h says how a screen uses it).
 #include "Ui.h"
+#include "ListSheet.h"
+#include "Validate.h"
+#include <set>
+#include <fstream>
+#include <filesystem>
 
 // =====================================================================================================================
 // paging, sorting, rows
@@ -168,8 +173,28 @@ static void ColApply(const std::string& line, std::vector<int>& order, const Lis
     for (int pos = 0; pos < n; pos++) if (defs[order[pos]].arrows) out[pos] = movable[mi++];  // fixed columns (actions) stay where the list puts them
     order = out;
 }
+// lists.ini: per list, whether its first row (a new entry) shows:   clients.addrow = 0
+static std::map<std::string, std::string> g_listPrefs; static std::string g_listPrefsPath; static bool g_listPrefsDirty = false;
+static std::set<std::string> g_addRowLists;                 // lists that have a first row (their menu offers to turn it off)
+bool ListView::AddRowOn(const std::string& listId) { auto it = g_listPrefs.find(listId + ".addrow"); return it == g_listPrefs.end() || it->second != "0"; }
+static void SetAddRowOn(const std::string& listId, bool on) { g_listPrefs[listId + ".addrow"] = on ? "1" : "0"; g_listPrefsDirty = true; }
+static void ListPrefsSave() {
+    if (!g_listPrefsDirty || g_listPrefsPath.empty()) return;
+    std::ofstream f(std::filesystem::u8path(g_listPrefsPath), std::ios::trunc); if (!f.is_open()) return;
+    f << "# Ρυθμίσεις κάθε λίστας (από το μενού «...»).  λίστα.addrow = 0: χωρίς την πρώτη γραμμή νέας εγγραφής.\n";
+    for (auto& [k, v] : g_listPrefs) f << k << " = " << v << "\n";
+    g_listPrefsDirty = false;
+}
 void ColLoad(const std::string& path) {
     g_colPath = path; g_colSaved.clear();
+    g_listPrefsPath = (std::filesystem::u8path(path).parent_path() / "lists.ini").u8string(); g_listPrefs.clear();
+    {   std::ifstream lf(std::filesystem::u8path(g_listPrefsPath)); std::string line;
+        while (std::getline(lf, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            const size_t eq = line.find(" = "); if (eq != std::string::npos) g_listPrefs[line.substr(0, eq)] = line.substr(eq + 3);
+        } }
+    SheetLoad((std::filesystem::u8path(path).parent_path() / "sheets.ini").u8string());      // the formula columns
     std::ifstream f(std::filesystem::u8path(path)); std::string line;
     while (std::getline(f, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
@@ -179,6 +204,7 @@ void ColLoad(const std::string& path) {
     }
 }
 void ColSaveIfChanged() {
+    ListPrefsSave();
     if (!g_colDirty || g_colPath.empty()) return;
     std::ofstream f(std::filesystem::u8path(g_colPath), std::ios::trunc);
     if (!f.is_open()) return;
@@ -204,7 +230,7 @@ static void ColRemember(const std::string& listId, std::vector<int>& order, cons
     if (now != last) { saved = now; last = now; g_colDirty = true; }                 // moved here: write it down
     else if (saved != now) { ColApply(saved, order, defs); last = ColLine(order, defs); }   // moved in another copy of this list
 }
-void ListView::Remember() { ColRemember(id_, order, defs_); }
+void ListView::Remember() { if (rememberOrder) ColRemember(id_, order, defs_); }
 
 // =====================================================================================================================
 // the sums (Σ): Όχι -> Όλα -> Κάθετα -> Οριζόντια. Vertical: a «Σύνολο» row under the rows with each number column's sum.
@@ -221,6 +247,8 @@ struct ListView::Table {
     int extraCol = -1, dataRow = -1;
     float fontScale = 1.0f, baseFont = 0.0f;
     bool noRowSums = false; int mismatch = 0;
+    bool faded = false;                                                    // the first row is being written: the rest is dimmed until End
+    ImGuiWindow* idleWin = nullptr; ImRect idleRect, idleClip; bool idleHover = false;   // the first row at rest: one band «+ νέα σειρά», painted after the table
     std::vector<char> enabled;                                             // per place: is the column shown
     std::map<int, float> manual;                                           // widths set by hand (per logical column)
     std::pair<std::string, std::vector<float>> seenAuto;                   // the widest the button columns have been
@@ -235,6 +263,9 @@ struct ListView::Table {
     // row numbers: the strip's width (0 = off), the numbers of this page's rows, and the default order's numbers by row text
     float gutter = 0.0f, idxTop = 0.0f; bool indented = false;
     std::vector<int> pageNums; std::map<std::string, std::vector<int>> defaultNums;
+    // formula columns (ListSheet.h): how many, their values on this page, widths, sums, which are numbers
+    int nx = 0; std::vector<std::vector<SheetVal>> fx; std::vector<float> fxW; std::vector<double> fxSum; std::vector<char> fxNum;
+    bool bigClick = false, exportReq = false;
 };
 ListView::Idx& ListView::IdxOf(const std::string& listId) { static std::map<std::string, Idx> s; return s[listId]; }
 
@@ -254,6 +285,7 @@ static void ListIdxCell(const ListView::Table& tb, const char* text, bool header
 ListView::Sums& ListView::SumsOf(const std::string& listId) { static std::map<std::string, Sums> s; return s[listId]; }
 bool ListView::SumRowShown() const { const Sums& s = SumsOf(id_); return s.mode == 1 || s.mode == 2; }
 void ListView::Numbers(std::initializer_list<ListNumCol> cols) { if (numsSet_) return; nums_ = cols; numsSet_ = true; }
+void ListView::Numbers(const std::vector<ListNumCol>& cols) { if (numsSet_) return; nums_ = cols; numsSet_ = true; }
 void ListView::RowParts(std::initializer_list<const char*> names) { if (partsSet_) return; for (auto* n : names) parts_.push_back(n); partsSet_ = true; }
 int ListView::PartsN() const { return parts_.size() >= 2 ? 2 : 1; }
 std::string ListView::RowHeader() const {
@@ -298,10 +330,28 @@ static float ListColNeed(const ListColDef& d) {
 // ---- the «⋯» menu: Excel, the sums and which pages they count ----------------------------------------------------------
 static const char* const kSumModeMenu[4] = { "Όχι", "Όλα (γραμμή κάτω και στήλη δεξιά)", "Μόνο κάθετα (γραμμή «Σύνολο» κάτω)", "Μόνο οριζόντια (στήλη «Σύνολο γραμμής» δεξιά)" };
 // the list's button above its right end: says what it holds (Excel and the sums), lit blue while the sums are on
-static const char* const kListMenuText = "Excel · Σ";
-static float ListMenuW() { return ImGui::CalcTextSize(kListMenuText).x * 0.9f + ImGui::GetFrameHeight() * 1.2f; }
+static const char* const kListMenuText = "...";
+static float ListBigW() { return ImGui::GetFrameHeight() * 0.82f + 4.0f; }
+static float ListMenuW() { return ImGui::CalcTextSize(kListMenuText).x * 0.9f + ImGui::GetFrameHeight() * 1.2f + ListBigW() + 4.0f; }
+// the enlarge button: the list as a spreadsheet, full screen (four corners drawn, the same on every machine)
+static bool ListBigButton(const char* id) {
+    const float h = ImGui::GetFrameHeight() * 0.82f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(h + 4.0f, h));
+    const bool hov = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + h + 4.0f, p.y + h), hov ? IM_COL32(60, 68, 88, 255) : IM_COL32(44, 50, 66, 235), 4.0f);
+    dl->AddRect(p, ImVec2(p.x + h + 4.0f, p.y + h), IM_COL32(110, 120, 145, 150), 4.0f);
+    const ImU32 c = IM_COL32(230, 237, 248, 255); const float m = h * 0.24f, L = h * 0.22f, x0 = p.x + m + 2.0f, y0 = p.y + m, x1 = p.x + h + 2.0f - m, y1 = p.y + h - m;
+    dl->AddLine(ImVec2(x0, y0), ImVec2(x0 + L, y0), c, 1.5f); dl->AddLine(ImVec2(x0, y0), ImVec2(x0, y0 + L), c, 1.5f);
+    dl->AddLine(ImVec2(x1, y0), ImVec2(x1 - L, y0), c, 1.5f); dl->AddLine(ImVec2(x1, y0), ImVec2(x1, y0 + L), c, 1.5f);
+    dl->AddLine(ImVec2(x0, y1), ImVec2(x0 + L, y1), c, 1.5f); dl->AddLine(ImVec2(x0, y1), ImVec2(x0, y1 - L), c, 1.5f);
+    dl->AddLine(ImVec2(x1, y1), ImVec2(x1 - L, y1), c, 1.5f); dl->AddLine(ImVec2(x1, y1), ImVec2(x1, y1 - L), c, 1.5f);
+    if (hov) ImGui::SetTooltip("Η λίστα σαν φύλλο Excel σε πλήρη οθόνη: στήλες A, B, C..., νέες στήλες με τύπους");
+    return pressed;
+}
 static bool ListMenuButton(const char* id, bool sums) {
-    const float h = ImGui::GetFrameHeight() * 0.82f, w = ListMenuW();
+    const float h = ImGui::GetFrameHeight() * 0.82f, w = ListMenuW() - ListBigW() - 4.0f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(id, ImVec2(w, h));
     const bool hov = ImGui::IsItemHovered();
@@ -314,14 +364,19 @@ static bool ListMenuButton(const char* id, bool sums) {
     dl->AddText(ImGui::GetFont(), fs, ImVec2(tx, p.y + (h - ts.y) * 0.5f), IM_COL32(230, 237, 248, 255), kListMenuText);
     const ImVec2 tc(tx + ts.x + tri * 2.0f, p.y + h * 0.5f);                   // ▾: it opens a menu
     dl->AddTriangleFilled(ImVec2(tc.x - tri, tc.y - tri * 0.5f), ImVec2(tc.x + tri, tc.y - tri * 0.5f), ImVec2(tc.x, tc.y + tri * 0.7f), IM_COL32(230, 237, 248, 255));
-    if (hov) ImGui::SetTooltip("Εξαγωγή της λίστας σε Excel, και τα αθροίσματα (Σ): κάτω από τις στήλες, στο τέλος κάθε γραμμής,\nμόνο της σελίδας ή όλων των σελίδων");
+    if (hov) ImGui::SetTooltip("Επιλογές της λίστας: φύλλο Excel (πλήρης οθόνη ή παράθυρο), στήλες με τύπους, εξαγωγή σε Excel,\nαθροίσματα (Σ) και αρίθμηση γραμμών");
     return pressed;
 }
 // the menu itself (opened with OpenPopup("##listmenu") in the same ID scope); true when «Εξαγωγή σε Excel» was chosen
-static bool ListMenuPopup(const std::string& listId, bool hasNumbers, std::map<ImGuiID, std::shared_ptr<ListView::Table>>& tables) {
-    bool excel = false;
-    if (!ImGui::BeginPopup("##listmenu")) return false;
-    if (ImGui::MenuItem("Εξαγωγή σε Excel…")) excel = true;
+static int ListMenuPopup(const std::string& listId, bool hasNumbers, std::map<ImGuiID, std::shared_ptr<ListView::Table>>& tables) {
+    int excel = 0;
+    if (!ImGui::BeginPopup("##listmenu")) return 0;
+    if (ImGui::MenuItem("Φύλλο Excel σε πλήρη οθόνη")) excel = 2;
+    {   const size_t nf = SheetColsOf(listId).size();
+        if (nf) ImGui::TextDisabled("Στήλες με τύπους: %d (αλλάζουν στο φύλλο)", (int)nf);
+        else ImGui::TextDisabled("Νέες στήλες με τύπους (π.χ. E * C): στο φύλλο"); }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Εξαγωγή σε Excel…")) excel = 1;
     ListView::Sums& st = ListView::SumsOf(listId);
     ImGui::Separator();
     ImGui::TextDisabled("Αθροίσματα (Σ) των στηλών με αριθμούς");
@@ -335,6 +390,12 @@ static bool ListMenuPopup(const std::string& listId, bool hasNumbers, std::map<I
     if (off) ImGui::EndDisabled();
     if (!hasNumbers) ImGui::TextDisabled("(αυτή η λίστα δεν έχει στήλες με ποσά)");
     ImGui::Separator();
+    if (g_addRowLists.count(listId)) {
+        bool on = ListView::AddRowOn(listId);
+        if (ImGui::Checkbox("Πρώτη γραμμή για νέα εγγραφή", &on)) SetAddRowOn(listId, on);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Η κενή γραμμή πάνω πάνω, για να γράφετε μια νέα εγγραφή κατευθείαν στη λίστα.\nΗ επιλογή κρατιέται για αυτή τη λίστα.");
+        ImGui::Separator();
+    }
     ListView::Idx& ix = ListView::IdxOf(listId);
     ImGui::Checkbox("Αρίθμηση γραμμών (#)", &ix.on);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Μια στήλη με τον αριθμό κάθε γραμμής, πάντα πρώτη (δεν μετακινείται)");
@@ -355,7 +416,7 @@ static void ColFilterPopup(int col, const char* name, DataConn::ColFilters& cf, 
     static char search[128] = "";
     if (ImGui::IsWindowAppearing()) { search[0] = 0; ImGui::SetKeyboardFocusHere(); }
     ImGui::TextDisabled("%s", name);
-    ImGui::SetNextItemWidth(280); ImGui::InputTextWithHint("##cfq", "Αναζήτηση τιμής...", search, sizeof(search));
+    ImGui::SetNextItemWidth(280); UiInputTextWithHint("##cfq", "Αναζήτηση τιμής...", search, sizeof(search));
     if (ImGui::SmallButton("Μόνο όσα περιέχουν το κείμενο") && search[0]) { cf.text[col] = search; cf.in.erase(col); pager.Reset(); }
     ImGui::SameLine();
     if (ImGui::SmallButton("Καθαρισμός")) { cf.in.erase(col); cf.text.erase(col); pager.Reset(); }
@@ -397,6 +458,7 @@ bool ListView::Begin(const std::string& listId, const char* tableId, const ListC
         const float x0 = ImGui::GetCursorPosX(), availW = size.x > 0.0f ? size.x : ImGui::GetContentRegionAvail().x + (size.x < 0.0f ? size.x : 0.0f);
         ImGui::PushID(tableId);
         ImGui::SetCursorPosX(x0 + std::max(0.0f, availW - ListMenuW()));
+        t.bigClick = ListBigButton("##big") || t.bigClick; ImGui::SameLine(0, 4.0f);
         t.menuClick = ListMenuButton("##excel", SumsOf(id_).mode != 0);
         ImGui::PopID();
         ImGui::SetCursorPosX(x0);
@@ -408,12 +470,18 @@ bool ListView::Begin(const std::string& listId, const char* tableId, const ListC
         if (t.indented) { ImGui::Indent(t.gutter); if (osz.x > 0.0f) osz.x = std::max(50.0f, osz.x - t.gutter); }
     }
     const Sums& st = SumsOf(id_);
-    bool hasRow = false; for (auto& nc : nums_) if (nc.row) hasRow = true;
+    bool hasRow = !SheetRowSumOf(id_).empty(); for (auto& nc : nums_) if (nc.row) hasRow = true;   // the table's own row total counts too
     t.vert = st.mode == 1 || st.mode == 2;
     t.horiz = (st.mode == 1 || st.mode == 3) && hasRow && !t.noRowSums;
     t.extraCol = -1; t.dataRow = -1; t.inData = false; t.pushedFont = false;
     flags &= ~ImGuiTableFlags_ScrollX;                                   // a list fits the screen: no sideways scrolling
-    if (!ImGui::BeginTable(tableId, ncols + (t.horiz ? 1 : 0), flags, osz)) {
+    {   auto& fc = SheetColsOf(id_); bool legacy = false;                    // an old sheets.ini: letters in the definition order -> names
+        for (auto& c : fc) legacy = legacy || c.legacy;
+        if (legacy) { SheetRefs dr; for (int l = 0; l < n_; l++) if (defs_[l].arrows && defs_[l].name[0]) { dr.logical.push_back(l); dr.names.push_back(defs_[l].name); }
+                      for (auto& c : fc) if (c.legacy) { c.expr = SheetToNames(c.expr, dr, fc); c.legacy = false; }
+                      SheetTouch(); } }
+    t.nx = (int)SheetColsOf(id_).size();                                 // the list's formula columns, after its own
+    if (!ImGui::BeginTable(tableId, ncols + t.nx + (t.horiz ? 1 : 0), flags, osz)) {
         // not shown: still answer the menu (it lives outside the table)
         if (t.indented) { ImGui::Unindent(t.gutter); t.indented = false; }
         Ended(t, ImRect(ImGui::GetCursorScreenPos(), ImGui::GetCursorScreenPos()));
@@ -437,6 +505,12 @@ bool ListView::Begin(const std::string& listId, const char* tableId, const ListC
 // The widths, worked out BEFORE the columns are set up (so even the first frame of a table that comes back is right): from
 // the rows' own text (measured), never from last frame's sizes; they fill the table; when they do not fit, the font gets
 // smaller (to 75%) and every column shrinks alike, never below its own header.
+// a formula column's width: its widest value or its name (measured with the rows), at the font of now
+static float FxWidth(const ListView::Table& tb, int k) {
+    const float base = k < (int)tb.fxW.size() && tb.fxW[k] > 0.0f ? tb.fxW[k] : 90.0f;
+    return std::floor(std::max(60.0f, base) * ListFontNow(tb)) + ImGui::GetStyle().CellPadding.x * 2.0f;
+}
+
 void ListView::SetupColumns(Table& tb) {
     ImGuiTable* t = ImGui::GetCurrentTable();
     const int n = n_;
@@ -444,11 +518,12 @@ void ListView::SetupColumns(Table& tb) {
     std::vector<float> fin(n, -1.0f);                       // the width of each place (display order), -1 = let it be
     const std::string sumHdr = RowHeader();
     const float sumColW = std::max(ImGui::CalcTextSize(sumHdr.c_str()).x, ImGui::CalcTextSize(PartsN() > 1 ? "-00.000,00 € | 00.000,00 €" : "").x) + ImGui::GetStyle().CellPadding.x * 2.0f + 14.0f;
-    const bool horiz = tb.horiz && t->ColumnsCount == n + 1;
+    const bool horiz = tb.horiz && t->ColumnsCount == n + tb.nx + 1;
     if (t) {
         const float kMaxCol = 420.0f, pad = ImGui::GetStyle().CellPadding.x * 2.0f + 1.0f;
         const float fs = ListFontNow(tb);                                    // this frame's font: sizes below are at 100%
         float avail = t->OuterRect.GetWidth() - ((t->Flags & ImGuiTableFlags_ScrollY) && t->InnerWindow && t->InnerWindow->ScrollbarY ? ImGui::GetStyle().ScrollbarSize : 0.0f) - 4.0f - (horiz ? sumColW + pad : 0.0f);
+        for (int k = 0; k < tb.nx; k++) avail -= FxWidth(tb, k) + pad;      // the formula columns keep their own widths
         auto& man = tb.manual;                                               // a width set by hand stays
         if (t->LastResizedColumn >= 0 && t->LastResizedColumn < n) man[order[t->LastResizedColumn]] = t->Columns[t->LastResizedColumn].WidthRequest;
         // a column of buttons (no header arrows): the widest its buttons have been since the data changed (buttons do not stretch
@@ -492,8 +567,14 @@ void ListView::SetupColumns(Table& tb) {
     }
     if (!kReceipts)                                          // BM_RECEIPTS off: receipt / document columns are not shown
         for (int pos = 0; pos < n; pos++) if (ListIsDocCol(defs[order[pos]].name)) ImGui::TableSetColumnEnabled(pos, false);
+    {   const auto& fcols = SheetColsOf(id_);                             // the formula columns: after the list's own, in their order
+        for (int k = 0; k < tb.nx; k++) {
+            const std::string lab = (k < (int)fcols.size() ? fcols[k].name : std::string()) + "###lf" + std::to_string(k);
+            ImGui::TableSetupColumn(lab.c_str(), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoReorder | ImGuiTableColumnFlags_NoSort, FxWidth(tb, k));
+        }
+    }
     if (!t) return;
-    if (horiz) { ImGui::TableSetupColumn((sumHdr + "###lcsum").c_str(), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoReorder | ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoHide, sumColW); tb.extraCol = n; }
+    if (horiz) { ImGui::TableSetupColumn((sumHdr + "###lcsum").c_str(), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoReorder | ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoHide, sumColW); tb.extraCol = n + tb.nx; }
     for (int d = 0; d < n && d < t->ColumnsCount; d++)
         if (fin[d] > 0.0f && std::fabs(t->Columns[d].WidthRequest - fin[d]) > 0.5f) t->Columns[d].WidthRequest = fin[d];
 }
@@ -521,7 +602,7 @@ void ListView::HeaderRow(Table& tb) {
         const Sums& ss = SumsOf(id_);
         std::string key = std::to_string(g_app.conn->dataVersion()) + "|" + std::to_string(g_app.reloadGen) + "|" + std::to_string(pager.offset) + "|" +
                           std::to_string(pager.pageSize) + "|" + std::to_string(ss.mode) + (ss.allPages ? "A" : "P") + "|" + SortKeyStr(sort.keys) + "|" + ListFilterKey(*this) +
-                          (IdxOf(id_).on ? (IdxOf(id_).follow ? "|IF" : "|I") : "");
+                          (IdxOf(id_).on ? (IdxOf(id_).follow ? "|IF" : "|I") : "") + "|S" + std::to_string(SheetGen());
         if (tb.key != key) {
             tb.key = key;
             const auto rows = data.texts(true);
@@ -548,6 +629,21 @@ void ListView::HeaderRow(Table& tb) {
                 const std::string shown = ShowDate(rows[i][l]);
                 tb.need[l] = std::max(tb.need[l], std::min(ImGui::CalcTextSize(shown.c_str()).x / fsNow, 420.0f));      // at 100% size
             }
+            {   // the formula columns: their values on this page, their widths, and (with the sums on) their sums
+                const auto& fcols = SheetColsOf(id_); const SheetRefs refs = Refs();
+                tb.fx.clear(); tb.fxW.assign(fcols.size(), 0.0f); tb.fxSum.assign(fcols.size(), 0.0); tb.fxNum.assign(fcols.size(), 0);
+                for (size_t k = 0; k < fcols.size(); k++) tb.fxW[k] = ImGui::CalcTextSize(fcols[k].name.c_str()).x / fsNow + 16.0f;
+                SheetCalc calc(refs, fcols, rows);                               // all the rows: C:C adds up every page
+                for (size_t i = from; i < to && !fcols.empty(); i++) {
+                    tb.fx.push_back(calc.Row(i));
+                    for (size_t k = 0; k < fcols.size(); k++) tb.fxW[k] = std::max(tb.fxW[k], std::min(ImGui::CalcTextSize(tb.fx.back()[k].text.c_str()).x / fsNow + 12.0f, 300.0f));
+                }
+                if (!fcols.empty() && ss.mode != 0) {
+                    const size_t a = ss.allPages ? 0 : from, b = ss.allPages ? rows.size() : to;
+                    for (size_t i = a; i < b; i++) { const auto& v = calc.Row(i);
+                        for (size_t k = 0; k < v.size(); k++) if (v[k].isNum) { tb.fxSum[k] += v[k].num; tb.fxNum[k] = 1; } }
+                }
+            }
             if (ss.mode != 0 && !nums_.empty()) {
                 for (auto& nc : nums_) if (nc.col >= 0 && nc.col < nl) { tb.num[nc.col] = 1; tb.money[nc.col] = nc.kind == LN_MONEY; tb.ints[nc.col] = nc.kind == LN_INT; tb.anyNum = true; }
                 std::vector<double> pageSum(nl, 0.0);
@@ -568,6 +664,15 @@ void ListView::HeaderRow(Table& tb) {
                 }
                 tb.parts = PartsN();
                 for (auto& nc : nums_) if (nc.row && nc.col < nl) tb.grand[ListPartOf(nc.row)] += ListSignOf(nc.row) * tb.colSum[nc.col];
+            }
+            // the table's own row total (set in the sheet): worked out here from the rows, so it may use formula columns too
+            if (ss.mode != 0 && !SheetRowSumOf(id_).empty()) {
+                std::vector<SheetCol> c2 = SheetColsOf(id_); SheetCol sc; sc.name = "Σ"; sc.expr = SheetRowSumOf(id_); c2.push_back(sc);
+                const SheetRefs refs2 = Refs(); SheetCalc calc2(refs2, c2, rows); const int last = (int)c2.size() - 1;
+                tb.rowSum.clear(); tb.parts = 1; tb.anyNum = true; tb.grand = { 0, 0 };
+                for (size_t i = from; i < to; i++) { const SheetVal& v = calc2.Get(i, last); tb.rowSum.push_back({ v.isNum ? v.num : 0.0, 0.0 }); }
+                const size_t a = ss.allPages ? 0 : from, b = ss.allPages ? rows.size() : to;
+                for (size_t i = a; i < b; i++) { const SheetVal& v = calc2.Get(i, last); if (v.isNum) tb.grand[0] += v.num; }
             }
         }
     }
@@ -658,6 +763,15 @@ void ListView::HeaderRow(Table& tb) {
         if (data.values && ImGui::BeginPopup("##colfilter")) { ColFilterPopup(l, def.name, cf, pager, data.values); ImGui::EndPopup(); }
         ImGui::PopID();
     }
+    {   const auto& fcols = SheetColsOf(id_); const SheetRefs refs = Refs();
+        for (int k = 0; k < tb.nx && k < (int)fcols.size(); k++) {
+            if (!ImGui::TableSetColumnIndex(n + k)) continue;
+            const SheetCol& c = fcols[k];
+            ImGui::TextColored(c.color ? ImGui::ColorConvertU32ToFloat4(c.color | 0xFF000000u) : accent, "%s", c.name.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Στήλη %s με τύπο:  = %s\nΑλλάζει στο φύλλο της λίστας (το κουμπί μεγέθυνσης ή «...» → Φύλλο Excel).",
+                                                          SheetLetter((int)refs.logical.size() + k).c_str(), SheetToLetters(c.expr, refs, fcols).c_str());
+        }
+    }
     if (tb.extraCol >= 0 && ImGui::TableSetColumnIndex(tb.extraCol)) {
         ImGui::TextColored(kSumCol, "%s", RowHeader().c_str());
         if (PartsN() > 1 && ImGui::IsItemHovered()) ImGui::SetTooltip("Κάθε γραμμή: τα εισπραγμένα μείον το κόστος | ό,τι οφείλεται ακόμα");
@@ -678,6 +792,214 @@ void ListView::FillRowSum(Table& t) {
     }
     ImGui::TableEndCell(tb); tb->CurrentColumn = -1;
 }
+namespace {
+struct AddRowState { ListView::AddVals vals; int editing = -1; bool focus = false; std::string err; char buf[512] = ""; bool tried = false; bool choosing = false; int openChoice = -1; int leftFrame = -100; };
+AddRowState& AddRowOf(const std::string& id) { static std::map<std::string, AddRowState> s; return s[id]; }
+}
+void ListView::AddRow(const std::vector<int>& writable, const std::function<bool(const AddVals&, std::string& err)>& commit) {
+    std::vector<AddField> f; for (int c : writable) { AddField a; a.col = c; f.push_back(a); }
+    AddRow(f, commit);
+}
+// how to fill a cell, when the screen did not say: from its check (the same functions the forms use)
+static std::string AddHowOf(const ListView::AddField& f) {
+    if (!f.how.empty()) return f.how;
+    if (!f.choices.empty()) return "Διαλέξτε από τη λίστα.";
+    using Fn = std::string (*)(const std::string&);
+    if (const Fn* p = f.check.target<Fn>()) {
+        if (*p == &CheckPhone) return "Τηλέφωνο";
+        if (*p == &CheckEmail) return "Email";
+        if (*p == &CheckIban) return "IBAN";
+        if (*p == &CheckAfm) return "ΑΦΜ";
+        if (*p == &CheckTk) return "Τ.Κ.";
+        if (*p == &CheckMoneyNonNeg) return "Ποσό σε €, 0 ή περισσότερο: π.χ. 25 ή 12,50.";
+    }
+    return f.hint ? std::string("Κείμενο: ") + f.hint + "." : "Κείμενο.";
+}
+static bool AddIsNumber(const ListView::AddField& f) {
+    if (f.number) return true;
+    using Fn = std::string (*)(const std::string&);
+    const Fn* p = f.check.target<Fn>(); return p && *p == &CheckMoneyNonNeg;
+}
+void ListView::AddRow(const std::vector<AddField>& fields, const std::function<bool(const AddVals&, std::string& err)>& commit) {
+    if (!cur_ || !cur_->inData) return;
+    g_addRowLists.insert(id_);                                           // its «...» menu may turn it off
+    if (!AddRowOn(id_)) return;
+    AddRowState& st = AddRowOf(id_);
+    for (auto& f : fields) if (!f.def.empty() && !st.vals.count(f.col)) st.vals[f.col] = f.def;
+    ImGui::TableNextRow();
+    if (cur_->gutter > 0.0f) {
+        if (cur_->dataRow < 0) { ImGuiTable* it = ImGui::GetCurrentTable(); cur_->idxTop = it && it->ColumnsCount > 0 ? it->Columns[0].ClipRect.Min.y : 0.0f; }
+        ListIdxCell(*cur_, "–", false);
+    }
+    const bool writing = st.editing >= 0 || st.choosing;
+    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(writing ? ImVec4(0.22f, 0.40f, 0.26f, 0.75f) : ImVec4(0.20f, 0.30f, 0.22f, 0.35f)));
+    ImGui::PushID("##addrow");
+    auto trimmed = [&]() { AddVals v; for (auto& [c, t] : st.vals) { const size_t a = t.find_first_not_of(" \t"), b = t.find_last_not_of(" \t"); if (a != std::string::npos) v[c] = t.substr(a, b - a + 1); } return v; };
+    auto nameOf = [&](int c) { std::string n = c >= 0 && c < n_ ? defs_[c].name : ""; return n; };
+    // what is wrong with the row now: cells typed wrong, then needed cells left empty
+    auto problems = [&](const AddVals& v, std::map<int, std::string>* perCell) {
+        std::string wrong, missing;
+        for (auto& f : fields) {
+            auto it = v.find(f.col); const std::string t = it == v.end() ? std::string() : it->second;
+            std::string why;
+            if (!t.empty() && !f.choices.empty() && std::find(f.choices.begin(), f.choices.end(), t) == f.choices.end()) why = "Διαλέξτε από τη λίστα.";
+            else if (!t.empty() && f.check) why = f.check(t);
+            if (!why.empty()) { if (perCell) (*perCell)[f.col] = why; if (wrong.empty()) wrong = nameOf(f.col) + ": " + why; }
+            else if (t.empty() && f.required && f.required(v)) { if (perCell) (*perCell)[f.col] = "Υποχρεωτικό."; missing += (missing.empty() ? "" : ", ") + nameOf(f.col); }
+        }
+        if (!wrong.empty()) return wrong;
+        if (!missing.empty()) return "Λείπει: " + missing + ".";
+        return std::string();
+    };
+    const AddVals now = trimmed();
+    std::map<int, std::string> cellErr; const std::string rowErr = problems(now, &cellErr);
+    bool typed = false; for (auto& f : fields) { auto it = now.find(f.col); if (it != now.end() && it->second != f.def) typed = true; }
+    // Enter: when every cell is right, «Να προστεθεί;» with what was written (Enter again adds it, Esc goes back to the row)
+    auto save = [&] {
+        st.err.clear(); st.tried = true;
+        const AddVals v = trimmed();
+        bool any = false; for (auto& f : fields) { auto it = v.find(f.col); if (it != v.end() && it->second != f.def) any = true; }
+        if (!any) { st.err = "Γράψτε πρώτα τα στοιχεία της νέας εγγραφής."; return; }
+        const std::string why = problems(v, nullptr);
+        if (!why.empty()) { st.err = why; return; }
+        std::vector<FieldDiff> shown;
+        for (auto& f : fields) { auto it = v.find(f.col); if (it != v.end()) shown.push_back({ nameOf(f.col), "-", it->second }); }
+        AddRowState* sp = &st; auto cm = commit;
+        st.editing = -1;
+        RequestConfirm("Νέα εγγραφή: να προστεθεί;", shown, [sp, cm, v]() {
+            if (cm(v, sp->err)) { sp->vals.clear(); sp->editing = -1; sp->err.clear(); sp->tried = false; }
+            else if (sp->err.empty()) sp->err = "Δεν αποθηκεύτηκε.";
+        });
+    };
+    // the text cells in order, for Tab / Shift+Tab
+    std::vector<int> textCols; for (auto& f : fields) if (f.choices.empty() && !f.extra && Col(f.col)) textCols.push_back(f.col);
+    auto step = [&](int from, int dir) {
+        for (size_t i = 0; i < textCols.size(); i++) if (textCols[i] == from) return textCols[(i + textCols.size() + dir) % textCols.size()];
+        return textCols.empty() ? -1 : textCols[0];
+    };
+    // at rest (nothing written, nothing chosen): no cells, one band over the row; a click opens the row for writing
+    const int fnow = ImGui::GetFrameCount();
+    const bool holding = fnow - st.leftFrame <= 2 || (ImGui::IsMouseDown(0) && fnow - st.leftFrame < 600);   // the click that left a cell has not landed yet
+    if (!holding) st.leftFrame = -100000;
+    if (st.editing < 0 && !st.choosing && !typed && st.err.empty() && !holding) {
+        ImGuiTable* it = ImGui::GetCurrentTable();
+        int firstVis = -1; for (int d = 0; it && d < it->ColumnsCount; d++) if (it->Columns[d].IsEnabled) { firstVis = d; break; }
+        if (it && firstVis >= 0 && ImGui::TableSetColumnIndex(firstVis)) {
+            const bool click = ImGui::Selectable("##newrow", false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(0, ImGui::GetTextLineHeight()));
+            cur_->idleHover = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            const bool click2 = cur_->idleHover && ImGui::IsMouseReleased(0) && !ImGui::IsMouseDragging(0);   // also when something else still held the mouse
+            cur_->idleWin = ImGui::GetCurrentWindow(); cur_->idleClip = it->InnerClipRect;
+            cur_->idleRect = ImRect(ImVec2(it->WorkRect.Min.x, ImGui::GetItemRectMin().y - ImGui::GetStyle().CellPadding.y), ImVec2(it->WorkRect.Max.x, ImGui::GetItemRectMax().y + ImGui::GetStyle().CellPadding.y));
+            if (click || click2) {
+                if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; }
+                else if (!fields.empty() && !fields[0].choices.empty()) { st.choosing = true; st.openChoice = fields[0].col; }
+            }
+        }
+        ImGui::PopID();
+        return;
+    }
+    bool first = true, cancel = false;
+    float rowY1 = 0, rowY2 = 0; if (ImGuiTable* it = ImGui::GetCurrentTable()) { rowY1 = it->RowPosY1; rowY2 = it->RowPosY2; }
+    for (auto& f : fields) {
+        const int c = f.col;
+        if (!Col(c)) continue;
+        ImGui::PushID(c);
+        const std::string t = st.vals.count(c) ? st.vals[c] : std::string();
+        const bool need = f.required && f.required(now);
+        const std::string how = AddHowOf(f);
+        auto ce = cellErr.find(c);
+        const bool bad = ce != cellErr.end() && (!t.empty() || st.tried);
+        if (bad) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(150, 50, 45, 120));
+        else if (need && t.empty()) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(150, 120, 40, 60));
+        if (f.extra) {                                                       // «Επιπλέον»: a click opens a window of name = value lines
+            static std::vector<std::pair<TextBuf, TextBuf>> rows;
+            const std::string shown = (t.empty() ? "+ " + nameOf(c) + "…" : ExtraText(t)) + "##ex";
+            ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0))) {
+                rows.clear(); for (auto& [k, x] : ExtraFromJson(t)) { rows.emplace_back(); rows.back().first.set(k); rows.back().second.set(x); }
+                rows.emplace_back(); st.editing = -1; st.choosing = true; ImGui::OpenPopup("Επιπλέον στοιχεία##addx");
+            }
+            ImGui::PopStyleColor();
+            ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
+            if (BeginModalFit("Επιπλέον στοιχεία##addx", nullptr, ImGuiWindowFlags_None)) {
+                st.choosing = true;
+                ImGui::TextDisabled("Ό,τι θέλετε: ένα όνομα και η τιμή του σε κάθε γραμμή.");
+                for (size_t i = 0; i < rows.size(); ) {
+                    ImGui::PushID((int)i);
+                    ImGui::SetNextItemWidth(170); UiInputTextWithHint("##k", "όνομα (π.χ. Όροφος)", rows[i].first.data, sizeof(rows[i].first.data)); ImGui::SameLine();
+                    ImGui::SetNextItemWidth(260); UiInputTextWithHint("##v", "τιμή", rows[i].second.data, sizeof(rows[i].second.data)); ImGui::SameLine();
+                    const bool gone = ImGui::SmallButton("x");
+                    ImGui::PopID();
+                    if (gone) rows.erase(rows.begin() + i); else i++;
+                }
+                if (ImGui::SmallButton("+ Γραμμή")) rows.emplace_back();
+                ImGui::Spacing();
+                static bool typedLast = false;                               // Enter that ends typing in a box is not «OK»
+                const bool enterOk = ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !ImGui::IsAnyItemActive() && !typedLast;
+                typedLast = ImGui::IsAnyItemActive();
+                if (ImGui::Button("OK", ImVec2(120, 0)) || enterOk) {
+                    ExtraList xl; for (auto& [k, x] : rows) { const std::string kk = VTrim(k.str()), vv = VTrim(x.str()); if (!kk.empty() || !vv.empty()) xl.push_back({ kk.empty() ? "Σημείωση" : kk, vv }); }
+                    if (xl.empty()) st.vals.erase(c); else st.vals[c] = ExtraToJson(xl);
+                    st.choosing = false; st.err.clear(); ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { st.choosing = false; ImGui::CloseCurrentPopup(); }
+                ImGui::EndPopup();
+            }
+        } else if (!f.choices.empty()) {                                            // a dropdown: one click opens it
+            const std::string shown = (t.empty() ? "+ " + nameOf(c) + (need ? " *" : "") + " (διαλέξτε…)" : t) + "##ch";
+            ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? ImVec4(0.95f, 0.75f, 0.35f, 0.9f) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0)) || st.openChoice == c) { st.editing = -1; st.openChoice = -1; st.choosing = true; ImGui::OpenPopup("##choices"); }
+            ImGui::PopStyleColor();
+            if (ImGui::BeginPopup("##choices")) {
+                st.choosing = true;
+                for (auto& o : f.choices) if (ImGui::Selectable(o.c_str(), o == t)) { st.vals[c] = o; st.err.clear(); st.choosing = false; if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; } }
+                ImGui::EndPopup();
+            } else if (st.openChoice < 0 && !ImGui::IsPopupOpen("##choices")) st.choosing = false;
+        } else if (st.editing == c) {
+            if (st.focus) { std::snprintf(st.buf, sizeof(st.buf), "%s", t.c_str()); ImGui::SetKeyboardFocusHere(); st.focus = false; }
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            const std::string hint = nameOf(c);                              // just the column's name inside the empty cell: no instructions
+            const bool enter = AddIsNumber(f) ? UiInputNumberWithHint("##w", hint.c_str(), st.buf, sizeof(st.buf), ImGuiInputTextFlags_EnterReturnsTrue)
+                                              : UiInputTextWithHint("##w", hint.c_str(), st.buf, sizeof(st.buf), ImGuiInputTextFlags_EnterReturnsTrue);
+            st.vals[c] = st.buf;
+            if (ImGui::IsItemActive() || enter) st.err.clear();
+            if (enter) { save(); if (!st.err.empty()) { st.focus = true; st.editing = c; } }
+            else if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) { st.editing = step(c, ImGui::GetIO().KeyShift ? -1 : 1); st.focus = true; }
+            else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated() || ImGui::IsItemFocused())) cancel = true;   // Esc: the new row is dropped (the text box reverts and lets go in the same frame)
+            else if (ImGui::IsItemDeactivated() && !st.focus) {          // left by a click outside the row: the new row is dropped
+                const float my = ImGui::GetIO().MousePos.y;
+                const bool outside = ImGui::IsMouseDown(0) && (my < ImGui::GetItemRectMin().y - 4.0f || my > ImGui::GetItemRectMax().y + 4.0f
+                                    || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));   // above, below, beside the list, or another window
+                if (outside) { cancel = true; st.leftFrame = ImGui::GetFrameCount(); }
+            }   // a click on another cell of the row: it stays open until that click lands
+        } else {
+            const bool lead = !textCols.empty() && c == textCols[0];          // the first text cell says what the row is
+            const std::string shown = !t.empty() ? t : (lead ? "+ νέα εγγραφή: " : "+ ") + nameOf(c) + (need ? " *" : "");
+            ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? (need ? ImVec4(0.95f, 0.75f, 0.35f, 0.9f) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            if (ImGui::Selectable((shown + "##c").c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0))) { st.editing = c; st.focus = true; }
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::IsItemHovered() && st.editing != c && bad) {
+            ImGui::SetTooltip("%s", ce->second.c_str());
+        }
+        if (first && (!st.err.empty() || (typed && !rowErr.empty()))) {
+            ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "(!)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", !st.err.empty() ? st.err.c_str() : rowErr.c_str());
+        }
+        first = false;
+        ImGui::PopID();
+    }
+    // the row open but no cell being written (e.g. after a choice): Esc, or a click anywhere off the row, drops it too
+    if (st.editing < 0 && (typed || st.choosing || !st.vals.empty()) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
+        const float my = ImGui::GetIO().MousePos.y;
+        if (ImGui::IsMouseClicked(0) && (my < rowY1 - 2.0f || my > rowY2 + 2.0f || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))) cancel = true;
+    }
+    if (cancel) { st.vals.clear(); st.err.clear(); st.tried = false; st.editing = -1; st.choosing = false; st.openChoice = -1; }
+    ImGui::PopID();
+    // while it is being written, the rest of the list steps back (dimmed until the table ends) so the row stands out
+    if (writing && !cancel && !cur_->faded) { ImGui::BeginDisabled(true); cur_->faded = true; }     // the rest of the list: dimmed and not clickable
+}
 void ListView::Row(ImGuiTableRowFlags flags, float minHeight) {
     ImGui::TableNextRow(flags, minHeight);
     if (!cur_ || !cur_->inData) return;
@@ -689,11 +1011,30 @@ void ListView::Row(ImGuiTableRowFlags flags, float minHeight) {
         ListIdxCell(t, std::to_string(num).c_str(), false);
     }
     FillRowSum(*cur_);
+    FillFormulas(*cur_);
+}
+
+// a row's formula cells, as FillRowSum: filled when the row starts, then the row is the list's again
+void ListView::FillFormulas(Table& t) {
+    if (t.nx <= 0 || t.dataRow < 0 || t.dataRow >= (int)t.fx.size() || t.noRowSums) return;
+    ImGuiTable* tb = ImGui::GetCurrentTable();
+    if (!tb) return;
+    const auto& fcols = SheetColsOf(id_); const auto& v = t.fx[t.dataRow];
+    bool any = false;
+    for (int k = 0; k < t.nx && k < (int)v.size() && k < (int)fcols.size(); k++) {
+        if (!ImGui::TableSetColumnIndex(n_ + k)) continue;
+        any = true;
+        if (fcols[k].color) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, (fcols[k].color & 0x00FFFFFFu) | 0x45000000u);
+        if (!v[k].err.empty()) { ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "%s", v[k].text.c_str()); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", v[k].err.c_str()); }
+        else ImGui::TextUnformatted(v[k].text.c_str());
+    }
+    if (any) { ImGui::TableEndCell(tb); tb->CurrentColumn = -1; }
 }
 
 void ListView::End() {
     if (!cur_) return;
     Table& tb = *cur_; cur_ = nullptr;
+    if (tb.faded) { ImGui::EndDisabled(); tb.faded = false; }
     ImGuiTable* t = ImGui::GetCurrentTable();
     const ImRect outer = t ? t->OuterRect : ImRect();
     std::vector<float> lines; float ly1 = 0, ly2 = 0; ImGuiWindow* lwin = nullptr; ImRect lclip;
@@ -713,6 +1054,12 @@ void ListView::End() {
                 if (d == tb.extraCol) {
                     if (ImGui::TableSetColumnIndex(d)) { bool mo = false, wh = true; for (size_t l = 0; l < tb.num.size(); l++) if (tb.num[l]) { if (tb.money[l]) mo = true; if (!tb.ints[l]) wh = false; }
                         ImGui::TextColored(kSumCol, "%s", ListPartsText(tb.grand, tb.parts, mo, wh).c_str()); }
+                    continue;
+                }
+                if (d >= (int)order.size() && d < (int)order.size() + tb.nx) {
+                    const int k = d - (int)order.size(); const auto& fcols = SheetColsOf(id_);
+                    if (k < (int)tb.fxNum.size() && k < (int)fcols.size() && tb.fxNum[k] && ImGui::TableSetColumnIndex(d))
+                        ImGui::TextColored(kSumCol, "%s", SheetFormat(tb.fxSum[k], fcols[k].fmt).c_str());
                     continue;
                 }
                 if (d >= (int)order.size()) continue;
@@ -744,6 +1091,17 @@ void ListView::End() {
 #endif      // pushed inside the table (its own window when it scrolls): popped there too
     ImGui::EndTable();
     if (tb.indented) { ImGui::Unindent(tb.gutter); tb.indented = false; }
+    if (tb.idleWin) {                                 // the first row at rest: one band over the whole row (no column lines), «+ νέα σειρά» in the middle
+        ImDrawList* dl = tb.idleWin->DrawList;
+        ImRect r = tb.idleRect; r.ClipWith(tb.idleClip);
+        dl->PushClipRect(tb.idleClip.Min, tb.idleClip.Max, false);
+        dl->AddRectFilled(r.Min, r.Max, tb.idleHover ? IM_COL32(46, 78, 56, 255) : IM_COL32(34, 52, 42, 255));
+        const char* lab = "+ νέα σειρά";
+        const ImVec2 ts = ImGui::CalcTextSize(lab);
+        dl->AddText(ImVec2(r.GetCenter().x - ts.x * 0.5f, r.GetCenter().y - ts.y * 0.5f), tb.idleHover ? IM_COL32(170, 240, 180, 255) : IM_COL32(120, 200, 140, 255), lab);
+        dl->PopClipRect();
+        tb.idleWin = nullptr;
+    }
     if (lwin) {                                       // after the table is merged: on top of everything it drew
         ImDrawList* dl = lwin->DrawList;
         dl->PushClipRect(lclip.Min, lclip.Max, false);
@@ -867,6 +1225,7 @@ bool ExcelButton(const char* id, const char* tip) {
 
 // The list as a workbook: the columns in their current order (hidden ones and the actions left out), its filters and sort,
 // one page or every page, and (asked) the sums; a second sheet says what was exported.
+const std::vector<SheetCol>* SheetWorkFor(const std::string& id);
 void ListView::Export(Table& tb, const std::vector<std::vector<std::string>>& rows, bool all, const std::string& title, bool filtersKept,
                       const std::string& search, int sums, const std::vector<std::vector<double>>* nums) {
     const ListColDef* defs = defs_;
@@ -875,7 +1234,11 @@ void ListView::Export(Table& tb, const std::vector<std::vector<std::string>>& ro
     const bool numbered = IdxOf(id_).on;              // the row numbers go first, as on screen
     xlsx::Sheet sh; sh.filterRow = 1; sh.freezeRows = 1;
     sh.name = title.rfind(" - ") != std::string::npos ? title.substr(title.rfind(" - ") + 3) : title;     // the list's own name (the last part of where it is)
-    { std::vector<xlsx::Cell> h; if (numbered) h.push_back(xlsx::T("#", xlsx::Header)); for (int l : cols) h.push_back(xlsx::T(defs[l].name, xlsx::Header)); sh.rows.push_back(h); }
+    const std::vector<SheetCol>* fw = SheetWorkFor(id_);                          // the formula columns go with it (as the open sheet shows them)
+    const auto& fcols = fw ? *fw : SheetColsOf(id_); const SheetRefs refs = Refs();
+    { std::vector<xlsx::Cell> h; if (numbered) h.push_back(xlsx::T("#", xlsx::Header)); for (int l : cols) h.push_back(xlsx::T(defs[l].name, xlsx::Header));
+      for (auto& c : fcols) h.push_back(xlsx::T(c.name, xlsx::Header)); sh.rows.push_back(h); }
+    std::vector<double> fxs(fcols.size(), 0.0); std::vector<char> fxn(fcols.size(), 0);
     // phones, ΑΦΜ, IBAN and codes are text even when they look like numbers
     auto textCol = [&](int l) { const std::string n = FoldGreek(defs[l].name); for (const char* k : { "τηλ", "αφμ", "iban", "κωδ", "τκ", "αριθμ" }) if (n.find(FoldGreek(k)) != std::string::npos) return true; return false; };
     size_t from = 0, to = rows.size();
@@ -890,6 +1253,7 @@ void ListView::Export(Table& tb, const std::vector<std::vector<std::string>>& ro
     if (horiz && anyNum) { if (nParts > 1) for (auto& nm : parts_) sh.rows[0].push_back(xlsx::T(("Σ " + nm).c_str(), xlsx::Header));
                            else sh.rows[0].push_back(xlsx::T(RowHeader().c_str(), xlsx::Header)); }
     std::vector<double> colSum(cols.size(), 0.0); std::array<double, 2> grand{ 0, 0 };
+    SheetCalc calc(refs, fcols, rows);
     for (size_t i = from; i < to; i++) {
         const std::vector<std::string>& cells = rows[i];
         std::vector<xlsx::Cell> r; if (numbered) r.push_back(ShownCell(std::to_string(i + 1)));
@@ -900,6 +1264,8 @@ void ListView::Export(Table& tb, const std::vector<std::vector<std::string>>& ro
             else if (!(cols[k] < (int)cells.size() && ListCellNumber(cells[cols[k]], v, mo, wh))) continue;                          // (filters dropped for the export)
             colSum[k] += v; if (rowCol[k]) rs[ListPartOf(rowCol[k])] += ListSignOf(rowCol[k]) * v; }
         grand[0] += rs[0]; grand[1] += rs[1];
+        if (!fcols.empty()) { const auto& fv = calc.Row(i);
+            for (size_t k = 0; k < fv.size(); k++) { r.push_back(fv[k].isNum ? ShownCell(fv[k].text) : xlsx::T(fv[k].text)); if (fv[k].isNum) { fxs[k] += fv[k].num; fxn[k] = 1; } } }
         if (horiz && anyNum) for (int pi = 0; pi < nParts; pi++) r.push_back(ShownCell(ListSumText(rs[pi], rMoney, rWhole)));
         sh.rows.push_back(r);
     }
@@ -911,6 +1277,7 @@ void ListView::Export(Table& tb, const std::vector<std::vector<std::string>>& ro
             else if (!labelled) { labelled = true; r.push_back(xlsx::T(all ? "Σύνολο (όλες οι σελίδες)" : "Σύνολο σελίδας", xlsx::Header)); }
             else r.push_back(xlsx::T(""));
         }
+        for (size_t k = 0; k < fcols.size(); k++) r.push_back(fxn[k] ? ShownCell(SheetFormat(fxs[k], fcols[k].fmt)) : xlsx::T(""));
         if (horiz) for (int pi = 0; pi < nParts; pi++) r.push_back(ShownCell(ListSumText(grand[pi], rMoney, rWhole)));
         sh.rows.push_back(r);
     }
@@ -941,7 +1308,10 @@ void ListView::Ended(Table& tb, const ImRect& outer) {
     ImGui::PushID((int)tb.id);
     if (tb.menuClick) ImGui::OpenPopup("##listmenu");
     tb.menuClick = false;
-    const bool click = ListMenuPopup(id_, !nums_.empty(), tables_);
+    const int menu = ListMenuPopup(id_, !nums_.empty(), tables_);
+    if (menu == 2 || menu == 3 || tb.bigClick) OpenSheet(tb, menu != 3);
+    tb.bigClick = false;
+    const bool click = menu == 1 || tb.exportReq; tb.exportReq = false;
     w->DC.CursorPos = sp; w->DC.CursorPosPrevLine = spl; w->DC.CurrLineSize = cls; w->DC.PrevLineSize = pls; w->DC.CurrLineTextBaseOffset = clb;
     w->DC.PrevLineTextBaseOffset = plb; w->DC.IsSameLine = same; w->DC.IsSetPos = setp; w->DC.CursorMaxPos = cmax; w->DC.IdealMaxPos = imax;
     static std::vector<std::vector<std::string>> rows, rowsAll; static std::string search;
@@ -961,7 +1331,7 @@ void ListView::Ended(Table& tb, const ImRect& outer) {
         ImGui::OpenPopup("Εξαγωγή σε Excel");                  // always asked: the pages, the filters, the sums
     }
     ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Εξαγωγή σε Excel", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (BeginModalFit("Εξαγωγή σε Excel", nullptr, ImGuiWindowFlags_None)) {
         const std::string filt = filterText();
         const auto& use = tb.askKeep ? rows : rowsAll;
         ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", title.c_str());
@@ -1000,5 +1370,619 @@ void ListView::Ended(Table& tb, const ImRect& outer) {
         ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    SheetWindow(tb, title);
     ImGui::PopID();
+}
+
+// =====================================================================================================================
+// The list as a spreadsheet (the enlarge button, or «...» -> Φύλλο Excel): full screen or in a window over the app. Two
+// header rows (A B C..., then the names) and a Σ row, the rows with the list's search, filters and sort, and the formula
+// columns: «+ Νέα στήλη με τύπο», then its name, formula, colour and format. Every change is kept in sheets.ini at once,
+// and the list itself shows the formula columns too.
+// =====================================================================================================================
+SheetRefs ListView::Refs() const {
+    SheetRefs r;
+    for (int pos = 0; pos < (int)order.size(); pos++) { const int l = order[pos];       // like Excel: the letters follow the screen
+        if (l >= 0 && l < n_ && defs_[l].arrows && defs_[l].name[0]) { r.logical.push_back(l); r.names.push_back(defs_[l].name); } }
+    return r;
+}
+namespace {
+// one line of the suggestions under the formula: what it shows, what it explains, what it puts in
+struct SheetSugg { std::string label, hint, insert; };
+struct SheetState {
+    bool open = false, full = true, appear = false; std::string list; ImGuiID table = 0;
+    // the formula columns while the sheet is open: changed here, kept in sheets.ini only when closing with «Αποθήκευση»
+    std::vector<SheetCol> work; bool dirty = false; int workGen = 0; int layoutGen = 0;   // layoutGen: a column moved, the table starts afresh (widths by the new places)
+    // the formula bar: the column being written (-1 none, work.size() = a new one), its name and formula (with letters)
+    int sel = -1, confirmDel = -1; char name[128] = ""; char expr[512] = "";
+    bool focusExpr = false; int cursorTo = -1, cursor = 0, exprFrame = -100;
+    std::vector<SheetSugg> sugg; int suggSel = 0; bool suggNav = false; int tokStart = 0; std::string tokWas;
+    int closeStep = 0; bool closeSave = false; bool helpOpen = false; char helpQ[64] = "";
+    std::string dataKey, viewKey; std::vector<std::vector<std::string>> rows; std::vector<std::vector<SheetVal>> fx;
+    std::vector<double> sum; std::vector<char> isNum, isMoney; std::vector<int> count; std::vector<float> width;
+    // the table's own row total (Σ γραμμής, saved form) and its editor; the totals per row and their sum
+    std::string rowSum; char rsBuf[512] = ""; std::string rowTotKey; std::vector<double> rowTot; std::vector<char> rowTotOk; double rowTotAll = 0; bool rowTotMoney = false;
+    // the free cells under the rows: "row,col" -> what was written (formulas with [names]); the one being written
+    std::map<std::string, std::string> cells; std::string cellAt; char cellBuf[512] = ""; bool cellFocus = false; int cellsGen = 0;
+    std::string cellKey; std::map<std::string, SheetVal> cellVals;
+};
+SheetState g_sheet;
+
+// the word being typed at the cursor: after an open «[» a column's name, else letters/digits (Greek too)
+void SheetToken(const std::string& e, int cur, int& st, bool& bracket, bool& inString) {
+    int lb = -1; bool q = false;
+    for (int i = 0; i < cur && i < (int)e.size(); i++) { const char c = e[i]; if (c == '"') q = !q; else if (!q && c == '[') lb = i; else if (!q && c == ']') lb = -1; }
+    inString = q; bracket = false; st = cur;
+    if (q) return;
+    if (lb >= 0) { st = lb + 1; bracket = true; return; }
+    while (st > 0) { const unsigned char c = (unsigned char)e[st - 1]; if (std::isalnum(c) || c >= 0x80 || c == '_') st--; else break; }
+}
+// what fits the word: columns (by letter or by name) and functions (by name, or by what they do: «μήκος» -> LEN)
+std::vector<SheetSugg> SheetSuggest(const std::string& prefix, bool bracket, const SheetRefs& refs, const std::vector<SheetCol>& cols, int self) {
+    std::vector<SheetSugg> out;
+    std::vector<std::pair<std::string, int>> names;            // every column a formula here may use, with its letter index
+    for (size_t i = 0; i < refs.names.size(); i++) names.push_back({ refs.names[i], (int)i });
+    for (int k = 0; k < (int)cols.size() && k < self; k++) names.push_back({ cols[k].name, (int)refs.names.size() + k });
+    const std::string fp = SheetFold(prefix);
+    auto has = [&](const std::string& ins) { for (auto& s : out) if (s.insert == ins) return true; return false; };
+    if (bracket) {
+        for (auto& [n, i] : names) if (fp.empty() || SheetFold(n).find(fp) != std::string::npos)
+            out.push_back({ "[" + n + "]", "στήλη " + SheetLetter(i), n + "]" });
+        return out;
+    }
+    if (prefix.empty()) return out;
+    std::string up = prefix; bool ascii = true;
+    for (auto& c : up) { if ((unsigned char)c >= 0x80) ascii = false; c = (char)std::toupper((unsigned char)c); }
+    if (ascii && std::all_of(up.begin(), up.end(), [](char c) { return c >= 'A' && c <= 'Z'; }))
+        for (auto& [n, i] : names) if (SheetLetter(i) == up) out.push_back({ up, "= " + n, up });
+    if (ascii) for (auto& f : SheetFunctions()) if (std::string(f.name).rfind(up, 0) == 0)
+        out.push_back({ std::string(f.name) + f.args, f.desc, std::string(f.name) + "(" });
+    if (fp.size() >= 2) {
+        for (auto& f : SheetFunctions()) {
+            const std::string ins = std::string(f.name) + "(";
+            if (has(ins)) continue;
+            if (SheetFold(std::string(f.words) + " " + f.desc).find(fp) != std::string::npos)
+                out.push_back({ std::string(f.name) + f.args, f.desc, ins });
+        }
+        for (auto& [n, i] : names) if (SheetFold(n).find(fp) != std::string::npos && !has("[" + n + "]"))
+            out.push_back({ "[" + n + "]", "στήλη " + SheetLetter(i), "[" + n + "]" });
+    }
+    if (out.size() > 12) out.resize(12);
+    return out;
+}
+int SheetExprCallback(ImGuiInputTextCallbackData* d) {
+    SheetState& g = g_sheet;
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackAlways) {
+        if (g.cursorTo >= 0) { d->CursorPos = d->SelectionStart = d->SelectionEnd = std::min(g.cursorTo, d->BufTextLen); g.cursorTo = -1; }
+        g.cursor = d->CursorPos;
+    } else if (d->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+        if (!g.sugg.empty()) { const int n = (int)g.sugg.size(); g.suggNav = true; g.suggSel = (g.suggSel + (d->EventKey == ImGuiKey_UpArrow ? n - 1 : 1)) % n; }
+    } else if (d->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {       // Tab: the highlighted suggestion goes in
+        if (!g.sugg.empty() && g.suggSel < (int)g.sugg.size()) {
+            const int st = std::min(g.tokStart, d->CursorPos);
+            d->DeleteChars(st, d->CursorPos - st); d->InsertChars(d->CursorPos, g.sugg[g.suggSel].insert.c_str());
+            g.sugg.clear(); g.suggNav = false;
+        }
+    }
+    return 0;
+}
+std::string SheetTrim(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+}
+// the formula columns the sheet shows while it is open for this list (the export takes those), else nullptr
+const std::vector<SheetCol>* SheetWorkFor(const std::string& id) { return g_sheet.open && g_sheet.list == id ? &g_sheet.work : nullptr; }
+
+void ListView::OpenSheet(Table& t, bool fullScreen) {
+    g_sheet.open = true; g_sheet.full = true; (void)fullScreen;      /* whole screen only, for now (TODO.md) */ g_sheet.list = id_; g_sheet.table = t.id; g_sheet.sel = -1; g_sheet.appear = true;
+    g_sheet.work = SheetColsOf(id_); g_sheet.dirty = false; g_sheet.workGen++; g_sheet.dataKey.clear(); g_sheet.viewKey.clear();
+    g_sheet.closeStep = 0; g_sheet.confirmDel = -1; g_sheet.sugg.clear();
+    g_sheet.rowSum = SheetRowSumOf(id_); g_sheet.rowTotKey.clear();
+    std::snprintf(g_sheet.rsBuf, sizeof g_sheet.rsBuf, "%s", SheetToLetters(g_sheet.rowSum, Refs(), g_sheet.work).c_str());
+    g_sheet.cells = SheetCellsOf(id_); g_sheet.cellAt.clear(); g_sheet.cellsGen++; g_sheet.cellKey.clear();
+}
+void ListView::SheetWindow(Table& tb, const std::string& title) {
+    if (!g_sheet.open || g_sheet.list != id_ || g_sheet.table != tb.id || !data.texts) return;
+    SheetState& g = g_sheet;
+    auto& work = g.work;
+    const SheetRefs refs = Refs();
+    const int nb = (int)refs.logical.size(), nw = (int)work.size();
+    const int frame = ImGui::GetFrameCount();
+    if (g.sel > nw) g.sel = -1;
+    const bool editing = g.sel >= 0;
+
+    // ---- the formula bar's state: is what is written right, and what would the columns be with it
+    std::string nameErr, exprErr, namesForm; std::vector<SheetCol> tmp = work; bool barDirty = false;
+    if (editing) {
+        const std::string nm = SheetTrim(g.name);
+        if (g.sel == nw) { SheetCol c; c.name = nm; c.color = IM_COL32(70, 130, 200, 255); tmp.push_back(c); } else tmp[g.sel].name = nm;
+        nameErr = SheetCheckName(nm, refs, work, g.sel == nw ? -1 : g.sel);
+        namesForm = SheetToNames(g.expr, refs, tmp);
+        exprErr = SheetCheck(namesForm, refs, tmp, g.sel);
+        tmp[g.sel].expr = namesForm;
+        barDirty = g.sel == nw ? g.expr[0] != 0 : (nm != work[g.sel].name || namesForm != work[g.sel].expr);
+    }
+    const bool barOk = editing && nameErr.empty() && exprErr.empty();
+    const std::vector<SheetCol>& view = (barDirty && barOk) ? tmp : work;     // what is written shows at once, if it is right
+    const int nf = (int)view.size();
+
+    int pendingSel = -1;
+    auto selectNow = [&](int k) {
+        g.sel = k; g.confirmDel = -1; g.sugg.clear(); g.suggNav = false;
+        if (k < (int)work.size()) { std::snprintf(g.name, sizeof g.name, "%s", work[k].name.c_str()); std::snprintf(g.expr, sizeof g.expr, "%s", SheetToLetters(work[k].expr, refs, work).c_str()); }
+        else { int n = (int)work.size() + 1; std::string nm;
+               do { nm = "Στήλη με τύπο " + std::to_string(n++); } while (!SheetCheckName(nm, refs, work, -1).empty());
+               std::snprintf(g.name, sizeof g.name, "%s", nm.c_str()); g.expr[0] = 0; }
+        g.focusExpr = true; g.cursorTo = (int)std::strlen(g.expr);
+    };
+    auto selectCol = [&](int k) { pendingSel = k; };               // done after the frame is drawn
+    auto insertText = [&](const std::string& s, int replaceFrom) {      // into the formula at the cursor (replacing from `replaceFrom`)
+        std::string e = g.expr; const int c = std::min(g.cursor, (int)e.size()); const int st = replaceFrom >= 0 ? std::min(replaceFrom, c) : c;
+        std::string ins = s;
+        if (replaceFrom < 0 && st > 0 && (std::isalnum((unsigned char)e[st - 1]) || e[st - 1] == ']' || e[st - 1] == ')')) ins = " " + ins;
+        e.replace(st, c - st, ins);
+        std::snprintf(g.expr, sizeof g.expr, "%s", e.c_str());
+        g.cursorTo = st + (int)ins.size(); g.cursor = g.cursorTo; g.focusExpr = true; g.sugg.clear(); g.suggNav = false;
+    };
+    auto applyBar = [&]() -> bool {
+        if (!barOk) return false;
+        const std::string nm = SheetTrim(g.name);
+        if (g.sel == (int)work.size()) { SheetCol c; c.name = nm; c.expr = namesForm; c.color = IM_COL32(70, 130, 200, 255); work.push_back(c); }
+        else { const std::string old = work[g.sel].name; if (old != nm) SheetRenameRefs(work, old, nm); work[g.sel].name = nm; work[g.sel].expr = namesForm; }
+        g.dirty = true; g.workGen++;
+        std::snprintf(g.expr, sizeof g.expr, "%s", SheetToLetters(work[g.sel].expr, refs, work).c_str());
+        return true;
+    };
+
+    // ---- the rows (as the list shows them: its search, filters and sort, every page) and the formula values
+    const std::string dataKey = std::to_string(g_app.conn->dataVersion()) + "|" + std::to_string(g_app.reloadGen) + "|" + SortKeyStr(sort.keys) + "|" + ListFilterKey(*this);
+    if (g.dataKey != dataKey) { g.dataKey = dataKey; g.rows = data.texts(true); g.viewKey.clear(); }
+    {   std::string vk = std::to_string(g.workGen) + "|" + std::to_string(nb);
+        for (int i = 0; i < nb; i++) vk += "|" + std::to_string(refs.logical[i]);
+        for (auto& c : view) vk += "\x1f" + c.name + "\x1e" + c.expr + "\x1e" + std::to_string(c.fmt);
+        if (g.viewKey != vk) {
+            g.viewKey = vk;
+            SheetCalc calc(refs, view, g.rows);
+            g.fx.clear(); for (size_t i = 0; i < g.rows.size(); i++) g.fx.push_back(nf ? calc.Row(i) : std::vector<SheetVal>());
+            const int nc = nb + nf;
+            g.sum.assign(nc, 0.0); g.count.assign(nc, 0); g.isNum.assign(nc, 0); g.isMoney.assign(nc, 0); g.width.assign(nc, 0.0f);
+            std::vector<char> text(nc, 0);
+            for (size_t i = 0; i < g.rows.size(); i++) {
+                for (int c = 0; c < nb; c++) {
+                    const int l = refs.logical[c]; const std::string& v = l < (int)g.rows[i].size() ? g.rows[i][l] : std::string();
+                    if (i < 300) g.width[c] = std::max(g.width[c], std::min(ImGui::CalcTextSize(ShowDate(v).c_str()).x, 320.0f));
+                    double d; if (SheetNumber(v, d)) { g.sum[c] += d; g.count[c]++; if (v.find("\xE2\x82\xAC") != std::string::npos) g.isMoney[c] = 1; }
+                    else if (!v.empty() && v != "—" && v != "-") text[c] = 1;
+                }
+                for (int k = 0; k < nf && k < (int)g.fx[i].size(); k++) {
+                    const SheetVal& v = g.fx[i][k];
+                    if (i < 300) g.width[nb + k] = std::max(g.width[nb + k], std::min(ImGui::CalcTextSize(v.text.c_str()).x, 320.0f));
+                    if (v.isNum) { g.sum[nb + k] += v.num; g.count[nb + k]++; } else if (!v.text.empty()) text[nb + k] = 1;
+                }
+            }
+            for (int c = 0; c < nc; c++) g.isNum[c] = g.count[c] > 0 && !text[c];
+            for (int k = 0; k < nf; k++) if (view[k].fmt == 1) g.isMoney[nb + k] = 1;
+        }
+    }
+
+    // ---- the row totals (Σ γραμμής): the table's own formula, else the amount columns the list adds up across
+    {   const std::string rk = g.viewKey + "\x1d" + g.rowSum;
+        if (g.rowTotKey != rk) {
+            g.rowTotKey = rk; g.rowTot.assign(g.rows.size(), 0.0); g.rowTotOk.assign(g.rows.size(), 0); g.rowTotAll = 0; g.rowTotMoney = false;
+            if (!g.rowSum.empty()) {
+                std::vector<SheetCol> c2 = view; SheetCol sc; sc.name = "Σ"; sc.expr = g.rowSum; c2.push_back(sc);
+                SheetCalc calc2(refs, c2, g.rows); const int last = (int)c2.size() - 1;
+                for (size_t i = 0; i < g.rows.size(); i++) { const SheetVal& v = calc2.Get(i, last); if (v.isNum) { g.rowTot[i] = v.num; g.rowTotOk[i] = 1; g.rowTotAll += v.num; } }
+                for (int c = 0; c < (int)g.isMoney.size(); c++) if (g.isMoney[c]) g.rowTotMoney = true;
+            } else {
+                for (size_t i = 0; i < g.rows.size(); i++)
+                    for (auto& nc : nums_) { if (!nc.row || nc.col >= (int)g.rows[i].size()) continue;
+                        double d; if (SheetNumber(g.rows[i][nc.col], d)) { const double x = (nc.row < 0 ? -1.0 : 1.0) * d; g.rowTot[i] += x; g.rowTotOk[i] = 1; g.rowTotAll += x; }
+                        if (nc.kind == LN_MONEY) g.rowTotMoney = true; }
+            }
+        }
+    }
+    // ---- the free cells' values (worked out over the whole list)
+    {   std::string ck = g.viewKey + "\x1d" + std::to_string(g.cellsGen);
+        if (g.cellKey != ck) { g.cellKey = ck; g.cellVals.clear(); for (auto& [at, w] : g.cells) g.cellVals[at] = SheetCellValue(w, refs, view, g.rows); }
+    }
+
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGuiWindowFlags wf = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+    if (g.full) { ImGui::SetNextWindowPos(vp->WorkPos); ImGui::SetNextWindowSize(vp->WorkSize); wf |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize; }
+    else if (g.appear) { ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.75f, vp->WorkSize.y * 0.75f));
+                         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), 0, ImVec2(0.5f, 0.5f)); }
+    if (g.appear) ImGui::SetNextWindowFocus();
+    g.appear = false;
+    bool open = true, wantClose = false, closeNow = false, dropSel = false; int deleteCol = -1;   // done after the frame is drawn
+    const std::string wt = "Φύλλο: " + title + "###listsheet";
+    if (ImGui::Begin(wt.c_str(), &open, wf)) {
+        if (!open) { wantClose = true; open = true; }
+        // ---- the toolbar
+        if (ImGui::Button("+ Νέα στήλη με τύπο")) selectCol((int)work.size());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ή κλικ στην κενή στήλη δεξιά. Γράψτε τον τύπο πάνω, στο «fx», και Enter.");
+        ImGui::SameLine();
+        if (ImGui::Button("Συναρτήσεις")) g.helpOpen = !g.helpOpen;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Τι μπορείτε να γράψετε: οι στήλες, οι πράξεις και όλες οι συναρτήσεις με παραδείγματα");
+        ImGui::SameLine();
+        if (ExcelButton("##sheetxl", "Εξαγωγή σε Excel: οι στήλες της λίστας και οι στήλες με τύπους (όπως φαίνονται εδώ)")) tb.exportReq = true;
+        ImGui::SameLine(); ImGui::TextDisabled("%d γραμμές · %d στήλες + %d με τύπους%s", (int)g.rows.size(), nb, (int)work.size(), g.dirty ? " · αλλαγές που δεν αποθηκεύτηκαν" : "");
+        if (Filtered()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1), "· με τα φίλτρα της λίστας"); }
+
+        // ---- the formula bar: always here and always the same size, so nothing moves while typing
+        ImGui::Separator();
+        bool enterName = false, enterExpr = false;
+        ImGui::AlignTextToFramePadding();
+        if (editing) ImGui::TextColored(ImVec4(0.35f, 0.80f, 1.0f, 1.0f), "%-3s", SheetLetter(nb + g.sel).c_str()); else ImGui::TextDisabled("   ");
+        ImGui::SameLine(); ImGui::BeginDisabled(!editing);
+        ImGui::TextUnformatted("Όνομα"); ImGui::SameLine();
+        ImGui::SetNextItemWidth(210);
+        enterName = UiInputText("##sname", g.name, sizeof g.name, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine(); ImGui::TextUnformatted("fx ="); ImGui::SameLine();
+        if (g.focusExpr && editing) { ImGui::SetKeyboardFocusHere(); g.focusExpr = false; }
+        ImGui::SetNextItemWidth(std::max(220.0f, ImGui::GetContentRegionAvail().x - 190.0f));
+        enterExpr = UiInputTextWithHint("##sexpr", editing ? "π.χ.  E * C     [Τιμή] - [Κόστος]     C / SUM(C:C)" : "", g.expr, sizeof g.expr,
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_CallbackHistory | ImGuiInputTextFlags_CallbackCompletion, SheetExprCallback);
+        const bool exprActive = ImGui::IsItemActive(); if (exprActive) g.exprFrame = frame;
+        const ImVec2 exprMin = ImGui::GetItemRectMin(), exprMax = ImGui::GetItemRectMax();
+        ImGui::SameLine(); ImGui::BeginDisabled(!barOk || !barDirty);
+        if (ImGui::Button("Εφαρμογή")) applyBar();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Άκυρο##bar")) { if (g.sel < (int)work.size()) selectCol(g.sel); else dropSel = true; g.focusExpr = false; }
+        ImGui::EndDisabled();
+        const bool typing = editing && frame - g.exprFrame < 30;      // a click on a column while writing puts its letter in
+
+        // the suggestions for the word at the cursor
+        if (editing && exprActive) {
+            int st; bool br, instr; SheetToken(g.expr, g.cursor, st, br, instr);
+            const std::string word = std::string(g.expr).substr(st, std::max(0, g.cursor - st));
+            if (word != g.tokWas || st != g.tokStart) { g.suggSel = 0; g.suggNav = false; }
+            g.tokStart = st; g.tokWas = word;
+            g.sugg = instr ? std::vector<SheetSugg>() : SheetSuggest(word, br, refs, tmp, g.sel);
+        } else if (!editing || frame - g.exprFrame > 10) g.sugg.clear();
+        if (enterName || enterExpr) {
+            if (enterExpr && g.suggNav && !g.sugg.empty()) { const SheetSugg s = g.sugg[std::min(g.suggSel, (int)g.sugg.size() - 1)]; insertText(s.insert, g.tokStart); }
+            else if (!applyBar()) { g.focusExpr = true; g.cursorTo = g.cursor; }       // not right yet: stay in the formula
+        }
+
+        // second line: what is wrong, or how to go on; the column's colour, format and delete on the right
+        ImGui::AlignTextToFramePadding();
+        if (!editing) ImGui::TextDisabled("Κλικ σε μια στήλη με τύπο για να την αλλάξετε, ή στην κενή στήλη δεξιά (ή «+ Νέα στήλη με τύπο») για νέα.");
+        else if (!nameErr.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "Όνομα: %s", nameErr.c_str());
+        else if (!exprErr.empty() && g.expr[0]) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "Τύπος: %s", exprErr.c_str());
+        else if (!g.expr[0]) ImGui::TextDisabled("Γράψτε τον τύπο: γράμματα στηλών (κλικ σε μια στήλη το βάζει), [ για όνομα στήλης, ή το όνομα μιας συνάρτησης.");
+        else if (barDirty) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.50f, 1), "Σωστό. Enter: εφαρμογή · Tab: συμπλήρωση · Esc: πίσω");
+        else ImGui::TextDisabled("Στήλη %s = %s", SheetLetter(nb + g.sel).c_str(), g.expr);
+        if (editing && g.sel < (int)work.size()) {
+            SheetCol& c = work[g.sel];
+            const float right = ImGui::GetWindowContentRegionMax().x - 470.0f;
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 10.0f, right));
+            float col[4] = { 0, 0, 0, 1 };
+            { const ImVec4 v = ImGui::ColorConvertU32ToFloat4(c.color ? c.color : IM_COL32(70, 130, 200, 255)); col[0] = v.x; col[1] = v.y; col[2] = v.z; }
+            if (ImGui::ColorEdit3("##scol", col, ImGuiColorEditFlags_NoInputs)) { c.color = ImGui::ColorConvertFloat4ToU32(ImVec4(col[0], col[1], col[2], 1)); g.dirty = true; g.workGen++; }
+            ImGui::SameLine(); if (ImGui::SmallButton("Χωρίς χρώμα")) { c.color = 0; g.dirty = true; g.workGen++; }
+            ImGui::SameLine(); ImGui::SetNextItemWidth(120);
+            if (ImGui::Combo("##sfmt", &c.fmt, kSheetFmtNames, 4)) { g.dirty = true; g.workGen++; }
+            ImGui::SameLine();
+            if (g.confirmDel == g.sel) {
+                const auto users = SheetUsersOf(work, c.name);
+                if (ImGui::SmallButton("Σίγουρα διαγραφή;")) deleteCol = g.sel;
+                if (!users.empty() && ImGui::IsItemHovered()) { std::string u; for (auto& n : users) u += (u.empty() ? "" : ", ") + n; ImGui::SetTooltip("Τη χρησιμοποιούν: %s (θα δείξουν σφάλμα)", u.c_str()); }
+                ImGui::SameLine(); if (ImGui::SmallButton("Όχι")) g.confirmDel = -1;
+            } else if (ImGui::SmallButton("Διαγραφή στήλης")) g.confirmDel = g.sel;
+        } else ImGui::NewLine();
+
+        // the table's row total: a formula of the row (like a formula column), or empty for the list's own (its amounts)
+        {   std::vector<SheetCol> c2 = view; SheetCol sc; sc.name = "Σ"; c2.push_back(sc);
+            const std::string rsNames = g.rsBuf[0] ? SheetToNames(g.rsBuf, refs, c2) : std::string();
+            const std::string rsErr = g.rsBuf[0] ? SheetCheck(rsNames, refs, c2, (int)c2.size() - 1) : std::string();
+            const bool rsDirty = rsNames != g.rowSum;
+            ImGui::AlignTextToFramePadding(); ImGui::TextColored(kSumCol, "Σ γραμμής ="); ImGui::SameLine();
+            ImGui::SetNextItemWidth(std::max(220.0f, ImGui::GetContentRegionAvail().x - 520.0f));
+            const bool enter = UiInputTextWithHint("##srowsum", "κενό: τα ποσά που προσθέτει η λίστα  ·  π.χ.  [Τρέχον αποθεματικό] + [Οφειλές]", g.rsBuf, sizeof g.rsBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το σύνολο κάθε γραμμής (η στήλη Σ δεξιά, και στη λίστα όταν ανοίγετε τα αθροίσματα).\nΓράφεται όπως ένας τύπος στήλης: γράμματα ή [ονόματα], και οι στήλες με τύπους.");
+            ImGui::SameLine(); ImGui::BeginDisabled(!rsErr.empty() || !rsDirty);
+            if (ImGui::Button("Εφαρμογή##rs") || (enter && rsErr.empty() && rsDirty)) { g.rowSum = rsNames; g.dirty = true; }
+            ImGui::EndDisabled();
+            ImGui::SameLine(); if (ImGui::Button("Προεπιλογή##rs")) { g.rsBuf[0] = 0; if (!g.rowSum.empty()) { g.rowSum.clear(); g.dirty = true; } }
+            ImGui::SameLine();
+            if (!rsErr.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "%s", rsErr.c_str());
+            else if (rsDirty) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.50f, 1), "Σωστό · Enter: εφαρμογή");
+            else ImGui::TextDisabled("%s", g.rowSum.empty() ? (std::any_of(nums_.begin(), nums_.end(), [](const ListNumCol& n) { return n.row != 0; }) ? "τα ποσά της λίστας" : "η λίστα δεν έχει σύνολο γραμμής: γράψτε ένα") : "ο δικός σας τύπος");
+        }
+
+        // the dropdown under the formula: the columns and functions that fit what is being typed
+        if (!g.sugg.empty() && editing && frame - g.exprFrame < 10) {
+            const float x = exprMin.x + ImGui::GetStyle().FramePadding.x + ImGui::CalcTextSize(std::string(g.expr).substr(0, std::min<size_t>(g.tokStart, std::strlen(g.expr))).c_str()).x;
+            ImGui::SetNextWindowPos(ImVec2(std::min(x, exprMax.x - 200.0f), exprMax.y + 2.0f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(260, 0), ImVec2(720, 420));
+            if (ImGui::Begin("##sheetsugg", nullptr, ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+                for (int i = 0; i < (int)g.sugg.size(); i++) {
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(g.sugg[i].label.c_str(), i == g.suggSel, 0, ImVec2(220, 0))) { const SheetSugg s = g.sugg[i]; insertText(s.insert, g.tokStart); ImGui::PopID(); break; }
+                    ImGui::SameLine(232); ImGui::TextDisabled("%s", g.sugg[i].hint.c_str());
+                    ImGui::PopID();
+                }
+                ImGui::Separator(); ImGui::TextDisabled("↑ ↓ διαλέγει · Tab βάζει · ή κλικ");
+            }
+            ImGui::End();
+        }
+
+        // ---- the sheet
+        const int nc = nb + nf;
+        const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                                      ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit;
+        const bool newCol = editing && g.sel == (int)work.size();
+        const int newShown = newCol && !(barDirty && barOk) ? 1 : 0;   // a new column not right yet: its own place, before the empty one
+        const int sumIdx = nc + newShown + 2;                          // the row totals: the last column
+        auto totText = [&](double v) { return g.rowTotMoney ? Eur(v) : SheetFormat(v, 0); };
+        ImGui::PushID(g.layoutGen);
+        if (ImGui::BeginTable("##sheet", nc + newShown + 3, flags, ImVec2(0, 0))) {
+            ImGui::TableSetupScrollFreeze(1, 2);
+            ImGui::TableSetupColumn("##rowid", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("00000").x);
+            for (int c = 0; c < nc; c++) {
+                const std::string nm = c < nb ? refs.names[c] : view[c - nb].name;
+                const float w = std::max({ 70.0f, ImGui::CalcTextSize(nm.c_str()).x + 12.0f, (c < (int)g.width.size() ? g.width[c] : 0.0f) + 12.0f });
+                ImGui::TableSetupColumn(("##c" + std::to_string(c)).c_str(), ImGuiTableColumnFlags_WidthFixed, w);
+            }
+            if (newShown) ImGui::TableSetupColumn("##cdraft", ImGuiTableColumnFlags_WidthFixed, std::max(150.0f, ImGui::CalcTextSize(g.name).x + 16.0f));
+            ImGui::TableSetupColumn("##cnew", ImGuiTableColumnFlags_WidthFixed, 150.0f);       // the empty column: a click makes a new one
+            ImGui::TableSetupColumn("##csum", ImGuiTableColumnFlags_WidthFixed, std::max(110.0f, ImGui::CalcTextSize(totText(g.rowTotAll).c_str()).x + 16.0f));
+            const ImU32 hdrBg = IM_COL32(48, 56, 78, 255), selBg = IM_COL32(40, 90, 140, 255);
+            auto isSel = [&](int i) { return editing && i >= nb && i - nb == g.sel; };
+            // row 1: the letters
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            for (int c = 0; c <= nc + newShown + 1; c++) {
+                ImGui::TableSetColumnIndex(c); ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, c > 0 && isSel(c - 1) ? selBg : hdrBg);
+                if (c == 0) continue;
+                const int i = c - 1; const std::string L = SheetLetter(i);
+                const float x = (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(L.c_str()).x) * 0.5f;
+                if (x > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + x);
+                if (i >= nb && i < nc) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4((view[i - nb].color ? view[i - nb].color : IM_COL32(90, 200, 255, 255)) | 0xFF000000u), "%s", L.c_str());
+                else ImGui::TextDisabled("%s", L.c_str());
+            }
+            ImGui::TableSetColumnIndex(sumIdx); ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hdrBg); ImGui::TextColored(kSumCol, "Σ");
+            // row 2: the names. A formula column's: click to change it. While writing a formula a click puts the column's letter in.
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            for (int c = 0; c <= nc + newShown + 1; c++) {
+                ImGui::TableSetColumnIndex(c); ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, c > 0 && isSel(c - 1) ? selBg : hdrBg);
+                if (c == 0) { ImGui::TextDisabled("#"); continue; }
+                const int i = c - 1; ImGui::PushID(i);
+                if (i >= nc) {                                         // the new column being written, then the empty one
+                    if (i == nc && newShown) ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", g.name);
+                    else if (ImGui::Selectable("+ νέα στήλη")) selectCol((int)work.size());
+                    if (ImGui::IsItemHovered() && !(i == nc && newShown)) ImGui::SetTooltip("Νέα στήλη με τύπο");
+                    ImGui::PopID(); continue;
+                }
+                const std::string nm = i < nb ? refs.names[i] : view[i - nb].name;
+                if (i >= nb && view[i - nb].color && !isSel(i)) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, (view[i - nb].color & 0x00FFFFFFu) | 0x80000000u);
+                if (ImGui::Selectable(nm.c_str(), isSel(i))) {
+                    if (typing && !isSel(i)) insertText(SheetLetter(i), -1);
+                    else if (i >= nb) selectCol(i - nb);
+                }
+                if (i < nb && !typing) {                              // the list's own columns: drag a name onto another to move it (kept as the list's column order)
+                    if (ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("SHEETCOL", &i, sizeof i); ImGui::Text("Μετακίνηση: %s", nm.c_str()); ImGui::EndDragDropSource(); }
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("SHEETCOL")) {
+                            const int from = *(const int*)pl->Data;
+                            if (from != i && from >= 0 && from < nb) {
+                                const int lf = refs.logical[from], lt = refs.logical[i];
+                                auto itf = std::find(order.begin(), order.end(), lf);
+                                if (itf != order.end()) { order.erase(itf);
+                                    auto itt = std::find(order.begin(), order.end(), lt);
+                                    order.insert(from < i ? itt + 1 : itt, lf);
+                                    Remember(); g.layoutGen++; g.dataKey.clear(); g.viewKey.clear(); g.rowTotKey.clear(); g.cellKey.clear(); }
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+                }
+                if (ImGui::IsItemHovered()) {
+                    if (i >= nb) ImGui::SetTooltip("Στήλη %s = %s\nΚλικ: αλλαγή (όνομα, τύπος, χρώμα, μορφή)", SheetLetter(i).c_str(), SheetToLetters(view[i - nb].expr, refs, view).c_str());
+                    else ImGui::SetTooltip("Στήλη %s: στους τύπους %s ή [%s]%s", SheetLetter(i).c_str(), SheetLetter(i).c_str(), nm.c_str(), typing ? "\nΚλικ: μπαίνει στον τύπο" : "\nΣύρετε το όνομα πάνω σε άλλη στήλη για να τη μετακινήσετε");
+                }
+                ImGui::PopID();
+            }
+            ImGui::TableSetColumnIndex(sumIdx); ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, hdrBg);
+            ImGui::TextColored(kSumCol, "Σ γραμμής");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το σύνολο κάθε γραμμής: %s\nΑλλάζει στο «Σ γραμμής =» πάνω.", g.rowSum.empty() ? "τα ποσά που προσθέτει η λίστα" : SheetToLetters(g.rowSum, refs, view).c_str());
+            // the rows
+            ImGuiListClipper clip; clip.Begin((int)g.rows.size());
+            while (clip.Step()) for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); ImGui::TextDisabled("%d", r + 1);
+                const auto& cells = g.rows[r];
+                for (int c = 0; c < nb; c++) {
+                    if (!ImGui::TableSetColumnIndex(c + 1)) continue;
+                    const int l = refs.logical[c];
+                    ImGui::TextUnformatted(l < (int)cells.size() ? ShowDate(cells[l]).c_str() : "");
+                    if (typing && ImGui::IsItemClicked()) insertText(SheetLetter(c), -1);
+                }
+                for (int k = 0; k < nf && r < (int)g.fx.size() && k < (int)g.fx[r].size(); k++) {
+                    if (!ImGui::TableSetColumnIndex(nb + k + 1)) continue;
+                    if (isSel(nb + k)) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(40, 90, 140, 110));
+                    else if (view[k].color) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, (view[k].color & 0x00FFFFFFu) | 0x45000000u);
+                    const SheetVal& v = g.fx[r][k];
+                    ImGui::PushID(r * 4096 + k);
+                    if (!v.err.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.40f, 1));
+                    if (ImGui::Selectable((v.text + "##fx").c_str())) { if (typing && !isSel(nb + k)) insertText(SheetLetter(nb + k), -1); else selectCol(k); }
+                    if (!v.err.empty()) ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s = %s%s%s", SheetLetter(nb + k).c_str(), SheetToLetters(view[k].expr, refs, view).c_str(), v.err.empty() ? "" : "\n", v.err.c_str());
+                    ImGui::PopID();
+                }
+                for (int c = nc + 1; c <= nc + newShown + 1; c++) if (ImGui::TableSetColumnIndex(c)) {
+                    ImGui::PushID(r * 4096 + 4000 + c);
+                    if (c == nc + 1 && newShown) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(40, 90, 140, 70));
+                    else if (ImGui::Selectable("##newcell", false, 0, ImVec2(0, ImGui::GetTextLineHeight()))) selectCol((int)work.size());
+                    ImGui::PopID();
+                }
+                if (ImGui::TableSetColumnIndex(sumIdx) && r < (int)g.rowTotOk.size() && g.rowTotOk[r]) {
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(52, 60, 84, 120)); ImGui::TextColored(kSumCol, "%s", totText(g.rowTot[r]).c_str()); }
+            }
+            // the last row under the list: Σ of each column (or what was written over it)
+            ImGui::TableNextRow();
+            for (int c = 0; c <= nc + newShown + 1; c++) {
+                ImGui::TableSetColumnIndex(c); ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(52, 60, 84, 255));
+                if (c == 0) { ImGui::TextColored(kSumCol, "Σ"); continue; }
+                const int i = c - 1;
+                if (i >= nc) continue;
+                // the column's Σ can be overwritten: a click, then a number, a text or a formula (=AVERAGE(C:C)); empty = back to the sum
+                const std::string at = "s," + std::to_string(i);
+                ImGui::PushID(("sum" + at).c_str());
+                if (g.cellAt == at) {
+                    if (g.cellFocus) { ImGui::SetKeyboardFocusHere(); g.cellFocus = false; }
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    auto commit = [&] { std::string w = g.cellBuf; const size_t a0 = w.find_first_not_of(" \t");
+                        if (a0 != std::string::npos && w[a0] == '=') w = "=" + SheetToNames(w.substr(a0 + 1), refs, view);
+                        if (a0 == std::string::npos) g.cells.erase(at); else g.cells[at] = w;
+                        g.cellsGen++; g.dirty = true; g.cellAt.clear(); };
+                    if (UiInputTextWithHint("##sumw", "=SUM(...) ή κενό", g.cellBuf, sizeof g.cellBuf, ImGuiInputTextFlags_EnterReturnsTrue)) commit();
+                    else if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) g.cellAt.clear();
+                    else if (ImGui::IsItemDeactivated()) commit();
+                } else {
+                    auto own = g.cells.find(at); auto vt = g.cellVals.find(at);
+                    std::string shown;
+                    if (own != g.cells.end() && vt != g.cellVals.end()) shown = "* " + vt->second.text;
+                    else if (i < (int)g.isNum.size() && g.isNum[i]) { const int fmt = i >= nb ? view[i - nb].fmt : (g.isMoney[i] ? 1 : 0);
+                        shown = fmt == 1 || (fmt == 0 && g.isMoney[i]) ? Eur(g.sum[i]) : SheetFormat(g.sum[i], fmt); }
+                    ImGui::PushStyleColor(ImGuiCol_Text, own != g.cells.end() ? ImVec4(1.0f, 0.80f, 0.40f, 1) : kSumCol);
+                    if (ImGui::Selectable((shown + "##sums").c_str(), false, 0, ImVec2(0, ImGui::GetTextLineHeight()))) {
+                        std::string w = own != g.cells.end() ? own->second : "=SUM(" + SheetLetter(i) + ":" + SheetLetter(i) + ")";
+                        if (!w.empty() && w[0] == '=') w = "=" + SheetToLetters(w.substr(1), refs, view);
+                        std::snprintf(g.cellBuf, sizeof g.cellBuf, "%s", w.c_str()); g.cellAt = at; g.cellFocus = true; }
+                    ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) {
+                        if (own != g.cells.end()) ImGui::SetTooltip("Δικό σας: %s\nΚλικ: αλλαγή · σβήστε το για να γυρίσει στο άθροισμα", own->second[0] == '=' ? ("=" + SheetToLetters(own->second.substr(1), refs, view)).c_str() : own->second.c_str());
+                        else if (i < (int)g.isNum.size() && g.isNum[i]) ImGui::SetTooltip("Άθροισμα %s · μέσος όρος %s · %d τιμές\nΚλικ: γράψτε δικό σας (π.χ. =AVERAGE(%s:%s))", SheetFormat(g.sum[i], 3).c_str(),
+                                                                  SheetFormat(g.count[i] ? g.sum[i] / g.count[i] : 0.0, 3).c_str(), g.count[i], SheetLetter(i).c_str(), SheetLetter(i).c_str());
+                        else ImGui::SetTooltip("Κλικ: γράψτε εδώ ένα σύνολο ή τύπο (π.χ. =COUNT(%s:%s))", SheetLetter(i).c_str(), SheetLetter(i).c_str());
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::TableSetColumnIndex(sumIdx); ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(52, 60, 84, 255));
+            if (std::any_of(g.rowTotOk.begin(), g.rowTotOk.end(), [](char c) { return c != 0; })) ImGui::TextColored(kSumCol, "%s", totText(g.rowTotAll).c_str());
+            // ---- free cells under the list (like Excel's empty cells): a text, a number or a formula (=SUM(C:C), =MAX(D:D) - MIN(D:D))
+            {   int used = -1; for (auto& [at, w] : g.cells) used = std::max(used, std::atoi(at.c_str()));
+                const int freeRows = used + 2;          // the rows written in, and one empty row more (writing in it adds the next)
+                auto commitCell = [&](const std::string& at) {
+                    std::string w = g.cellBuf; const size_t a0 = w.find_first_not_of(" \t");
+                    if (a0 != std::string::npos && w[a0] == '=') w = "=" + SheetToNames(w.substr(a0 + 1), refs, view);
+                    if (a0 == std::string::npos) g.cells.erase(at); else g.cells[at] = w;
+                    g.cellsGen++; g.dirty = true; g.cellAt.clear(); };
+                for (int fr = 0; fr < freeRows; fr++) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::TextDisabled(fr == 0 ? "κελιά" : "");
+                    if (fr == 0 && ImGui::IsItemHovered()) ImGui::SetTooltip("Ελεύθερα κελιά: κλικ και γράψτε κείμενο, αριθμό ή τύπο με = , π.χ.\n=E2*G4 (κελιά: στήλη και αριθμός γραμμής) · =E2*SUM(G) · =AVERAGE(D) · =COUNTIF(B; \"Ιδιώτης\")\nΜια στήλη χωρίς αριθμό γραμμής είναι ολόκληρη η στήλη.");
+                    for (int c = 0; c < nc; c++) {
+                        if (!ImGui::TableSetColumnIndex(c + 1)) continue;
+                        const std::string at = std::to_string(fr) + "," + std::to_string(c);
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(36, 40, 52, 255));
+                        ImGui::PushID(("fc" + at).c_str());
+                        if (g.cellAt == at) {
+                            if (g.cellFocus) { ImGui::SetKeyboardFocusHere(); g.cellFocus = false; }
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                            const bool enter = UiInputText("##fcw", g.cellBuf, sizeof g.cellBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+                            if (enter) commitCell(at);
+                            else if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) g.cellAt.clear();
+                            else if (ImGui::IsItemDeactivated()) commitCell(at);
+                        } else {
+                            auto it = g.cells.find(at); auto vt = g.cellVals.find(at);
+                            const SheetVal* v = vt != g.cellVals.end() ? &vt->second : nullptr;
+                            if (v && !v->err.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.40f, 1));
+                            if (ImGui::Selectable(((v ? v->text : std::string()) + "##fcs").c_str(), false, 0, ImVec2(0, ImGui::GetTextLineHeight()))) {
+                                std::string w = it != g.cells.end() ? it->second : std::string();
+                                if (!w.empty() && w[0] == '=') w = "=" + SheetToLetters(w.substr(1), refs, view);
+                                std::snprintf(g.cellBuf, sizeof g.cellBuf, "%s", w.c_str()); g.cellAt = at; g.cellFocus = true; }
+                            if (v && !v->err.empty()) ImGui::PopStyleColor();
+                            if (ImGui::IsItemHovered() && it != g.cells.end())
+                                ImGui::SetTooltip("%s%s%s", it->second[0] == '=' ? ("=" + SheetToLetters(it->second.substr(1), refs, view)).c_str() : it->second.c_str(), v && !v->err.empty() ? "\n" : "", v ? v->err.c_str() : "");
+                        }
+                        ImGui::PopID();
+                    }
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopID();
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive() && frame - g.exprFrame > 2 && g.closeStep == 0 &&
+            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { if (editing) dropSel = true; else wantClose = true; }
+
+        // ---- closing: «save or not?», then «sure?»
+        if (wantClose) {
+            if (g.dirty || barDirty) { g.closeStep = 1; ImGui::OpenPopup("Κλείσιμο φύλλου"); }
+            else closeNow = true;
+        }
+        if (BeginModalFit("Κλείσιμο φύλλου", nullptr, ImGuiWindowFlags_None)) {
+            if (g.closeStep == 1) {
+                ImGui::TextUnformatted("Να αποθηκευτούν οι αλλαγές στις στήλες με τύπους;");
+                if (barDirty && !barOk) ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.35f, 1), "Ο τύπος που γράφετε τώρα έχει λάθος και δεν θα κρατηθεί.");
+                else if (barDirty) ImGui::TextDisabled("Μαζί και ο τύπος που γράφετε τώρα.");
+                ImGui::Spacing();
+                if (ImGui::Button("Αποθήκευση", ImVec2(150, 0))) { g.closeSave = true; g.closeStep = 2; }
+                ImGui::SameLine(); if (ImGui::Button("Χωρίς αποθήκευση", ImVec2(170, 0))) { g.closeSave = false; g.closeStep = 2; }
+                ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(110, 0))) { g.closeStep = 0; ImGui::CloseCurrentPopup(); }
+            } else if (g.closeStep == 2) {
+                if (g.closeSave) ImGui::TextUnformatted("Σίγουρα; Οι στήλες με τύπους της λίστας θα γίνουν όπως στο φύλλο.");
+                else ImGui::TextUnformatted("Σίγουρα; Ό,τι αλλάξατε στο φύλλο θα χαθεί.");
+                ImGui::Spacing();
+                if (ImGui::Button("Ναι", ImVec2(120, 0))) {
+                    if (g.closeSave) { if (barDirty && barOk) applyBar(); SheetColsOf(id_) = work; SheetRowSumOf(id_) = g.rowSum; SheetCellsOf(id_) = g.cells; SheetTouch(); }
+                    closeNow = true; g.closeStep = 0; ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(); if (ImGui::Button("Πίσω", ImVec2(120, 0))) g.closeStep = 1;
+            } else ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::End();
+
+    // ---- the functions: what can be written, with examples; a click puts it into the formula
+    if (g.helpOpen && !closeNow) {
+        ImGui::SetNextWindowSize(ImVec2(760, 560), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 790, vp->WorkPos.y + 120), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Συναρτήσεις τύπων###sheethelp", &g.helpOpen, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ImGui::TextWrapped("%s", SheetHelp());
+            ImGui::SetNextItemWidth(300); UiInputTextWithHint("##hq", "Αναζήτηση: π.χ. μήκος, άθροισμα, πρόσημο, ημέρες", g.helpQ, sizeof g.helpQ);
+            if (editing) { ImGui::SameLine(); ImGui::TextDisabled("Κλικ σε μια συνάρτηση: μπαίνει στον τύπο"); }
+            const std::string q = SheetFold(g.helpQ);
+            if (ImGui::CollapsingHeader("Οι στήλες αυτής της λίστας")) {
+                for (int i = 0; i < nb + (int)work.size(); i++) {
+                    const std::string n = i < nb ? refs.names[i] : work[i - nb].name;
+                    if (!q.empty() && SheetFold(n).find(q) == std::string::npos) continue;
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable((SheetLetter(i) + "   [" + n + "]").c_str()) && editing) insertText(SheetLetter(i), -1);
+                    ImGui::PopID();
+                }
+            }
+            if (ImGui::BeginTable("##fns", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("Συνάρτηση", 0, 1.3f); ImGui::TableSetupColumn("Τι κάνει", 0, 2.2f); ImGui::TableSetupColumn("Παράδειγμα", 0, 1.4f);
+                ImGui::TableHeadersRow();
+                const char* lastCat = "";
+                for (auto& f : SheetFunctions()) {
+                    if (!q.empty() && SheetFold(std::string(f.name) + " " + f.desc + " " + f.words + " " + f.cat).find(q) == std::string::npos) continue;
+                    if (std::strcmp(lastCat, f.cat) != 0) { lastCat = f.cat; ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextColored(kSumCol, "%s", f.cat); }
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
+                    ImGui::PushID(f.name);
+                    if (ImGui::Selectable((std::string(f.name) + f.args).c_str(), false, ImGuiSelectableFlags_SpanAllColumns) && editing) {
+                        int st; bool br, instr; SheetToken(g.expr, g.cursor, st, br, instr);
+                        insertText(std::string(f.name) + "(", (!br && !instr && st < g.cursor) ? st : -1);
+                    }
+                    ImGui::PopID();
+                    ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", f.desc);
+                    ImGui::TableSetColumnIndex(2); ImGui::TextDisabled("%s", f.example);
+                }
+                ImGui::EndTable();
+            }
+        }
+        ImGui::End();
+    }
+    if (deleteCol >= 0 && deleteCol < (int)work.size()) { work.erase(work.begin() + deleteCol); g.dirty = true; g.workGen++; dropSel = true; g.confirmDel = -1; }
+    if (dropSel) { g.sel = -1; g.sugg.clear(); }
+    if (pendingSel >= 0 && !closeNow) selectNow(std::min(pendingSel, (int)work.size()));
+    if (closeNow) { g.open = false; g.sel = -1; g.helpOpen = false; g.closeStep = 0; }
 }

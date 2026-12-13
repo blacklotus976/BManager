@@ -1,3 +1,4 @@
+#include <cmath>
 // Packages keep their history: retiring hides a package, taking a service out keeps the row as removed,
 // adding it back restores it. Also: the joint / own-charges payment filter.
 #include "SqliteConn.h"
@@ -23,6 +24,24 @@ int main() {
         CHECK(c.getMasterServiceComponents(pkg).size() == 1);           // hidden, not deleted
         CHECK(c.addMasterServiceComponent(pkg, b));
         CHECK(c.getMasterServiceComponents(pkg).size() == 2);           // back again
+        {   // a line twice at its own price, the other at the service's; then a fixed final price spread over the lines
+            int p2 = c.addMasterService("ΔΥΟ ΑΠΟΛΥΜΑΝΣΕΙΣ");
+            CHECK(c.addMasterServiceComponent(p2, a) && c.addMasterServiceComponent(p2, b));
+            CHECK(c.setPackageLine(p2, a, 2, 30.0));
+            auto v = c.getMasterServiceComponents(p2);
+            double sum = 0; for (auto& x : v) sum += x.suggested_price;
+            const Service sa = c.getServiceById(a), sb = c.getServiceById(b);
+            CHECK(std::fabs(sum - (60.0 + sb.suggested_price)) < 0.005);
+            for (auto& x : v) if (x.id == a) CHECK(x.qty == 2 && std::fabs(x.suggested_price - 60.0) < 0.005 && std::fabs(x.own_price - 30.0) < 0.005);
+            CHECK(c.getPackageFixedPrice(p2) < 0);
+            CHECK(c.setPackageFixedPrice(p2, 100.0) && std::fabs(c.getPackageFixedPrice(p2) - 100.0) < 0.005);
+            sum = 0; for (auto& x : c.getMasterServiceComponents(p2)) sum += x.suggested_price;
+            CHECK(std::fabs(sum - 100.0) < 0.005);                                     // the lines add up to the final price
+            CHECK(c.countPackages("ΑΠΟΛΥΜ") == 1);
+            CHECK(c.setPackageFixedPrice(p2, -1) && c.getPackageFixedPrice(p2) < 0);
+            CHECK(c.removeMasterService(p2));
+            (void)sa;
+        }
         CHECK(c.renameMasterService(pkg, "ΝΕΟ ΟΝΟΜΑ") && c.getPackageLabel(pkg) == "ΝΕΟ ΟΝΟΜΑ");
         CHECK(c.countPackages("") == 1);
         CHECK(c.removeMasterService(pkg));

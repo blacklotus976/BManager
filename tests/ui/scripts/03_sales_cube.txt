@@ -24,14 +24,22 @@ check SELECT COUNT(*) FROM services WHERE label IN ('Καθαρισμός','Ηλ
 log ---- C2. a package of two of them
 click + Νέα Υπηρεσία
 click Πακέτο (πολλαπλές υπηρεσίες)
-field Ετικέτα πακέτου = Πακέτο Φθινοπώρου
-click Καθαρισμός | win=Στοιχεία Υπηρεσίας
-scrollto Ηλεκτρολογικός έλεγχος | win=Στοιχεία Υπηρεσίας
-click Ηλεκτρολογικός έλεγχος | win=Στοιχεία Υπηρεσίας
+field ##pkname | win=Στοιχεία Υπηρεσίας = Πακέτο Φθινοπώρου
+field ##pkfind | win=Στοιχεία Υπηρεσίας = Καθαρισμός
+wait 2
+click ##on | win=Στοιχεία Υπηρεσίας | n=1
+wait 1
+field ##n | win=Στοιχεία Υπηρεσίας = 2
+field ##pkfind | win=Στοιχεία Υπηρεσίας = ηλεκτρ
+wait 2
+click ##on | win=Στοιχεία Υπηρεσίας | n=1
+wait 2
+shot C2_package_two_times
 click Δημιουργία Πακέτου
 click Επιβεβαίωση
 wait 5
 check SELECT COUNT(*) FROM master_services WHERE label = 'Πακέτο Φθινοπώρου' => 1
+check SELECT MAX(qty) FROM master_service_components => 2
 check SELECT COUNT(*) FROM master_service_components => 2
 
 log ---- C3. a person and a business
@@ -49,7 +57,7 @@ click Επιχείρηση | win=Στοιχεία Πελάτη
 field ##uname | win=Στοιχεία Πελάτη = Αφοί Λαμπράκη ΟΕ
 field ##uaddr | win=Στοιχεία Πελάτη = Σόλωνος 40
 field ##uarea | win=Στοιχεία Πελάτη = Κολωνάκι
-field ##uafm | win=Στοιχεία Πελάτη = 123456783
+field ##uafm | win=Στοιχεία Πελάτη = 094014201
 log the extra details: name and value, as many as wanted
 click + Προσθήκη στοιχείου | win=Στοιχεία Πελάτη
 field ##xk | win=Στοιχεία Πελάτη = ΔΟΥ
@@ -70,8 +78,10 @@ drag ##name | n=4 => -330,0
 wait 5
 shot C3_column_dragged
 
-log ---- C4. charges: a service, a package (through «Συντόμευση Χρέωσης»: who, what, «Χρέωση ►»)
-click Συντόμευση Χρέωσης | win=##nav
+log ---- C4. charges: a service, a package (through «Χρέωση»: who, what, «Χρέωση ►»)
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
 wait 3
 field ##qcwhoq = Αλεξίου
 wait 3
@@ -124,24 +134,40 @@ check SELECT COUNT(*) FROM charges WHERE contract_id IS NOT NULL AND direction =
 shot C5_contract_window
 click Κλείσιμο | win=contract_1
 
-log ---- C6. the cube: three tabs
+log ---- C6. the cube: what we look at (services / packages) and where it came from
+click Περισσότερα | win=##nav
+wait 2
 click Ιστορικό & Ανάλυση | win=##nav
 wait 30
 vtx 60001
 shot C6_cube_services
 check SELECT COUNT(*) FROM charges c WHERE c.direction = 'in' AND c.status != 'future' AND c.service_id IS NOT NULL AND COALESCE(c.batch_id, -1) NOT IN (SELECT batch_id FROM joint_ops) => 4
-click Πακέτα υπηρεσιών
+log only the contracts' installments: each on its own date
+click μεμονωμένες | win=pagecontent
+click μέσα σε πακέτα | win=pagecontent
 wait 30
+shot C6_only_contracts
+click μεμονωμένες | win=pagecontent
+click μέσα σε πακέτα | win=pagecontent
+wait 20
+click ##timestrip | win=pagecontent
+wait 20
+shot C6_time_step_picked
+click ##timestrip | win=pagecontent
+wait 10
+click Πακέτα | win=pagecontent
+wait 30
+expect ~ως σύμβαση
 shot C6_cube_packages
-log the cube has no contracts tab (only services and packages)
-expectno Συμβάσεις | win=pagecontent
+log the table enlarges like every other list
+click ##big | win=pagecontent | n=1
+wait 10
+shot C6_table_as_sheet
+key Escape
+wait 5
 log ---- C7. the reversed view: what does not sell lights up (Απολύμανση sold nothing)
 click Υπηρεσίες | win=pagecontent
 wait 10
-click ##inverse
-wait 40
-vtx 60001
-shot C7_inverse
 log turn square onto the front and flatten (the face goes down into the tables)
 drag ##cubes => 81,-50
 wait 40
@@ -153,7 +179,4 @@ wait 90
 shot C7_flatten_into_tables
 wait 260
 shot C7_flattened_back
-click ##inverse
-wait 30
-shot C7_normal_again
 quit
