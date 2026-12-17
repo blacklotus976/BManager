@@ -42,12 +42,10 @@ shot QC_from_card
 click Χρέωση ►
 wait 5
 shot P2_charge_form
-field ##pccost = 40
 wait 2
 shot P2b_cost_split
 click Χρέωση | win=Χρέωση Πακέτου
 wait 2
 click Επιβεβαίωση
 wait 5
-check SELECT group_concat(x, ',') FROM (SELECT p.partner_id || ':' || c.amount_due AS x FROM charges c JOIN partner_costs p ON p.charge_id = c.id WHERE c.notes LIKE 'Κόστος: Διπλό Καθάρισμα%' ORDER BY c.id) => 1:20.0,2:20.0
 quit

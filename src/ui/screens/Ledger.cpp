@@ -686,19 +686,13 @@ void DrawReceiptViewWindow() {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.13f, 0.14f, 0.17f, 1));
         ImGui::BeginChild("rcdoc", ImVec2(0, std::max(180.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 4.5f)), ImGuiChildFlags_Borders);
         ImGui::TextDisabled("Για");
-        if (ImGui::BeginTable("rclines", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Ημ/νία", ImGuiTableColumnFlags_WidthFixed, 95);
-            ImGui::TableSetupColumn("Περιγραφή", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-            ImGui::TableSetupColumn("Ποσό", ImGuiTableColumnFlags_WidthFixed, 100);
-            ImGui::TableHeadersRow();
-            for (size_t li = 0; li < lines.size(); li++) {
-                const auto& l = lines[li];
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn(); CellText(DateGr(l.charge.year, l.charge.month, l.charge.day).c_str());
-                ImGui::TableNextColumn(); CellText(whatFor[li].c_str());
-                ImGui::TableNextColumn(); CellText(Eur(l.amount).c_str());
-            }
-            ImGui::EndTable();
+        {   // the receipt's lines, on the list module
+            struct RL { std::string date, what; double amount; };
+            std::vector<RL> rl; for (size_t li = 0; li < lines.size(); li++) rl.push_back({ DateGr(lines[li].charge.year, lines[li].charge.month, lines[li].charge.day), whatFor[li], lines[li].amount });
+            static const ListColDef cols[] = { LC("Ημ/νία"), LC("Περιγραφή"), LC("Ποσό") };
+            static ListView g;
+            auto text = [](const RL& r, int c) -> std::string { return c == 0 ? r.date : c == 1 ? r.what : Eur(r.amount); };
+            DrawMiniList("receipt_lines", g, cols, 3, rl, text, [&](const RL& r, int c) { CellText(text(r, c).c_str()); }, [](const RL&) {});
         }
         double unallocated = 0;
         for (auto& m : money) unallocated += m.amount - m.allocated;
@@ -1025,6 +1019,9 @@ void DrawBillsPartners() {
 
 static void DrawBillsManaged() {
     ImGui::TextDisabled("Κοινόχρηστα που έχουμε χρεώσει στις πολυκατοικίες που διαχειριζόμαστε. «Άνοιγμα» δείχνει την κατανομή στους ενοίκους, τις πληρωμές και τα έξοδα κάθε ενέργειας.");
+    ImGui::TextColored(kColOwed, "«Χρωστούν ένοικοι»:");
+    ImGui::SameLine(); ImGui::TextDisabled("ό,τι δεν έχουν πληρώσει ακόμα οι ένοικοι από το μερίδιό τους. Μετράει ακόμα κι αν το κόστος το πλήρωσε ήδη το αποθεματικό:\n"
+                                           "τότε το χρωστούν στο αποθεματικό, και ό,τι εισπραχθεί γυρίζει σε αυτό. Ο συνεργάτης έχει πληρωθεί.");
     DrawJointOpsTable(-1, "bills_managed");
 }
 
@@ -1035,7 +1032,7 @@ void DrawBillsScreen() {
         if (ImGui::BeginTabItem("Πελάτες", nullptr, LedgerJump() == 1 ? ImGuiTabItemFlags_SetSelected : 0)) { DrawBillsClients<4>(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Συμβάσεις")) { DrawBillsClients<7>(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Διαχείριση")) { DrawBillsManaged(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Συνεργάτες (κόστη μας)", nullptr, LedgerJump() == 2 ? ImGuiTabItemFlags_SetSelected : 0)) { DrawBillsPartners(); ImGui::EndTabItem(); }
+        if (kWeOwePartners && ImGui::BeginTabItem("Συνεργάτες (κόστη μας)", nullptr, LedgerJump() == 2 ? ImGuiTabItemFlags_SetSelected : 0)) { DrawBillsPartners(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Συνεργάτες πολυκατοικιών")) { DrawBuildingPartnersLedger("bplc", 0); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }

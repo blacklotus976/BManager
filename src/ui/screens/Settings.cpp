@@ -703,24 +703,21 @@ static void DrawDataConnectionSettings() {
     if (ImGui::TreeNode("Λογαριασμοί (μόνο admin)")) {
         static std::vector<HttpConn::Account> accs; static bool loaded = false; static std::string amsg;
         if (!loaded || ImGui::SmallButton("Ανανέωση")) { accs = srv.accounts(); loaded = true; }
-        if (ImGui::BeginTable("accounts", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn("Όνομα"); ImGui::TableSetupColumn("Ρόλος"); ImGui::TableSetupColumn("Ενεργός");
-            ImGui::TableSetupColumn("Τελευταία σύνδεση (UTC)"); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
-            for (auto& a : accs) {
-                ImGui::PushID(a.id); ImGui::TableNextRow();
-                ImGui::TableNextColumn(); CellText(a.username.c_str());
-                ImGui::TableNextColumn(); CellText(RoleGreek(a.role));
-                ImGui::TableNextColumn(); CellText(a.active ? "ναι" : "όχι");
-                ImGui::TableNextColumn(); CellText(a.last_login_at.c_str());
-                ImGui::TableNextColumn();
+        {   // the server's logins, on the list module
+            static const ListColDef cols[] = { LC("Όνομα"), LC("Ρόλος"), LC("Ενεργός"), LC("Τελευταία σύνδεση (UTC)"), LCA };
+            static ListView g;
+            auto text = [](const HttpConn::Account& a, int c) -> std::string {
+                switch (c) { case 0: return a.username; case 1: return RoleGreek(a.role); case 2: return a.active ? "ναι" : "όχι"; case 3: return a.last_login_at; }
+                return std::string(); };
+            const auto shown = accs;     // (the list keeps pointers into its rows while drawing; the buttons may reload accs)
+            DrawMiniList("server_accounts", g, cols, 5, shown, text, [&](const HttpConn::Account& a, int c) {
+                if (c < 4) { CellText(text(a, c).c_str()); return; }
+                ImGui::PushID(a.id);
                 if (a.username != srv.username() && ImGui::SmallButton(a.active ? "Απενεργοποίηση" : "Ενεργοποίηση")) {
                     amsg = srv.setAccountActive(a.id, !a.active) ? "" : srv.takeLastError();
                     accs = srv.accounts();
                 }
-                ImGui::PopID();
-            }
-            ImGui::EndTable();
+                ImGui::PopID(); }, [](const HttpConn::Account&) {});
         }
         static char nu[64] = "", np[128] = ""; static int nr = 1;
         ImGui::SetNextItemWidth(160); UiInputTextWithHint("##nu", "Νέο όνομα", nu, sizeof(nu)); ImGui::SameLine();
@@ -738,7 +735,11 @@ static void DrawDataConnectionSettings() {
 }
 
 void DrawSettingsScreen() {
-    DrawArchiveWindow();    ImGui::Text("Βάση Δεδομένων: %s", g_app.dbPath.c_str());
+    DrawArchiveWindow();
+    {   bool w = WinterDecor();      // the winter decorations: Santa hat on «Αρχική», lights along the menu
+        if (ImGui::Checkbox("Χειμερινός στολισμός (σκούφος και λαμπάκια στο μενού)", &w)) SetWinterDecor(w);
+        ImGui::Separator(); }
+    ImGui::Text("Βάση Δεδομένων: %s", g_app.dbPath.c_str());
     if (!g_dbPathEditInit) {
         // Pre-fill with the currently-active path (relative, if it already is one)
         // so editing starts from something meaningful rather than an empty box.

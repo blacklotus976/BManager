@@ -81,6 +81,8 @@ click Πληρωμή εξόδων… | n=1
 wait 4
 shot B4_pay_cost
 click Πληρωμή όλων | win=Πληρωμή εξόδων
+wait 3
+click Κλείσιμο | win=Πληρωμή εξόδων
 wait 5
 check SELECT status FROM monthly_bills WHERE id = 1 => resolved
 check SELECT printf('%.2f', covered) FROM monthly_bills WHERE id = 1 => 90.60
@@ -109,7 +111,9 @@ click Συνεργάτες πολυκατοικίας | win=mgwindow
 wait 3
 shot B5_partners
 log removing a partner still owed money is refused; one with nothing owed goes
-click Επεξεργασία | win=mgwindow | n=2
+click ΔΕΗ | win=mgwindow
+wait 3
+click Επεξεργασία στοιχείων | win=bpcard
 wait 3
 click Διαγραφή συνεργάτη | win=Συνεργάτης πολυκατοικίας
 wait 3
@@ -121,7 +125,11 @@ check SELECT active FROM building_partners WHERE name = 'ΔΕΗ' => 1
 shot B5_remove_refused
 click OK | win=Ειδοποίηση
 wait 3
-click Επεξεργασία | win=mgwindow | n=1
+closewin Καρτέλα συνεργάτη πολυκατοικίας
+wait 2
+click ~Ανελκυστήρες | win=mgwindow
+wait 3
+click Επεξεργασία στοιχείων | win=bpcard
 wait 3
 click Διαγραφή συνεργάτη | win=Συνεργάτης πολυκατοικίας
 wait 3
@@ -131,20 +139,22 @@ click Επιβεβαίωση
 wait 3
 
 check SELECT active FROM building_partners WHERE name LIKE 'Ανελκυστήρες%' => 0
+closewin Καρτέλα συνεργάτη πολυκατοικίας
+wait 2
 click ΔΕΗ | win=mgwindow
 wait 5
 shot B5_partner_card
-click Κλείσιμο | win=bpcard
+closewin Καρτέλα συνεργάτη πολυκατοικίας
 
 log ---- B6. the shortcuts tab: edit a price, delete one
 click Συντομεύσεις εξόδων | win=mgwindow
 wait 3
-click Επεξεργασία | win=mgwindow | n=3
+click Επεξεργασία | win=mgwindow | n=4
 field Προτεινόμενη τιμή (€) = 19,00
 click Αποθήκευση | win=Συντόμευση εξόδου
 wait 3
 check SELECT printf('%.2f', amount) FROM building_expense_shortcuts WHERE label = 'Νερό κοινοχρήστων' => 19.00
-click Επεξεργασία | win=mgwindow | n=3
+click Επεξεργασία | win=mgwindow | n=4
 wait 3
 click Διαγραφή συντόμευσης | win=Συντόμευση εξόδου
 wait 3
@@ -186,6 +196,8 @@ log the second month is paid first
 click Πληρωμή εξόδων… | n=1
 wait 3
 click Πληρωμή όλων | win=Πληρωμή εξόδων
+wait 3
+click Κλείσιμο | win=Πληρωμή εξόδων
 wait 4
 click + Καταχώριση εξόδων μήνα
 wait 3
@@ -226,6 +238,8 @@ click ~ΔΕΗ κοινοχρήστων | win=Πληρωμή εξόδων
 wait 2
 shot B10_pay_one_line
 click Πληρωμή επιλεγμένων | win=Πληρωμή εξόδων
+wait 3
+click Κλείσιμο | win=Πληρωμή εξόδων
 wait 4
 check SELECT status FROM monthly_bills WHERE whole = 1 => open
 check SELECT printf('%.2f', SUM(lp.amount)) FROM bill_line_pays lp JOIN monthly_bills b ON b.id = lp.bill_id WHERE b.whole = 1 => 30.00
@@ -234,6 +248,8 @@ log then the rest: the month is paid
 click Πληρωμή εξόδων… | n=1
 wait 3
 click Πληρωμή όλων | win=Πληρωμή εξόδων
+wait 3
+click Κλείσιμο | win=Πληρωμή εξόδων
 wait 4
 check SELECT status FROM monthly_bills WHERE whole = 1 => resolved
 check SELECT printf('%.2f', covered) FROM monthly_bills WHERE whole = 1 => 280.00

@@ -19,6 +19,7 @@ private:
     double priceOf(int serviceId);
     std::string codeOf(int serviceId);
     double costOf(int serviceId);
+    void tagOf(Service& s);        // its suggested partner and «εκκαθαρισμένη»
     std::string toJson(const std::vector<std::string>& cols, const std::vector<std::string>& vals);
     std::vector<std::string> getColumnNames(const std::string& table);
     int insertPayment(const Payment& p, int batchId);
@@ -95,8 +96,6 @@ public:
                                       const std::vector<int>& serviceIds = {}, const std::string& fromDate = "", const std::string& toDate = "") override;
     int countJointOps(int buildingId, const std::string& text, double* total = nullptr, double* paid = nullptr, bool onlyOpen = false,
                       const std::vector<int>& serviceIds = {}, const std::string& fromDate = "", const std::string& toDate = "") override;
-    std::vector<PackageBuyer> pagePackageBuyers(int pkgId, const std::string& text, int show, const SortSpec& sort, int offset, int limit) override;
-    int countPackageBuyers(int pkgId, const std::string& text, int show) override;
     std::vector<User> getBuildingResidents(int buildingId) override;
     std::vector<int> getManagedBuildings() override;
     bool isBuildingManaged(int buildingId) override;
@@ -143,8 +142,6 @@ public:
     bool cancelOffer(int id, const std::string& reason) override;
     std::vector<Offer> getClientOffers(int userId, const std::string& date) override;
     std::vector<Offer> findOffers(int userId, int serviceId, int packageId, const std::string& date) override;
-    std::vector<MethodTotal> moneyByMethod(const std::string& fromDate, const std::string& toDate) override;
-    std::vector<DebtRow> debtAging(const std::string& asOf) override;
     std::vector<JointService> getJointCatalog(bool includeInactive = false) override;
     int addJointService(const Service& s, const std::string& kind) override;
     bool editJointService(int id, const Service& s, const std::string& kind, bool active) override;
@@ -158,6 +155,14 @@ public:
     double getJointOpCost(int opId) override;
     double getServiceCost(int serviceId) override;
     bool setServiceCost(int serviceId, double cost) override;
+    int getServicePartner(int serviceId) override;
+    bool setServiceSettled(int serviceId, bool settled) override;
+    int getChargePartner(int chargeId) override;
+    std::vector<ClientChargeRow> partnerTaggedCharges(int partnerId, const std::string& fromDate, const std::string& toDate) override;
+    int tagChargesFromServices();     // tools only: every charge with no partner named takes its service's suggested one
+    bool setChargePartner(int chargeId, int partnerId) override;
+    std::vector<std::pair<int, std::string>> findPartners(const std::string& text, int limit) override;
+    bool setServicePartner(int serviceId, int partnerId) override;
     HomeFigures homeFigures(int scope, const std::string& fromDate, const std::string& toDate) override;
     CashNow cashNow() override;
     std::vector<ClientOwing> pageClientOwings(const std::string& text, const SortSpec& sort, int offset, int limit, bool joint = false) override;
@@ -167,7 +172,6 @@ public:
     int countClientCharges(int userId, const std::string& fromDate, const std::string& toDate, const std::vector<int>& serviceIds = {}) override;
     std::vector<ClientChargeRow> entityCharges(int serviceId, int packageId, const std::string& fromDate, const std::string& toDate, bool withContracts) override;
     std::vector<std::pair<int, std::string>> recentChargedClients(int limit) override;
-    std::vector<ClientChargeRow> periodCharges(const std::string& fromDate, const std::string& toDate) override;
     std::vector<ClientChargeRow> chargeRowsWhere(const std::string& cond, int userId, const std::string& fromDate, const std::string& toDate, const SortSpec& sort, int offset, int limit);
     std::vector<EntityClientRow> entityClients(const std::vector<int>& serviceIds, const std::string& fromDate, const std::string& toDate, const SortSpec& sort, int offset, int limit) override;
     int countEntityClients(const std::vector<int>& serviceIds, const std::string& fromDate, const std::string& toDate) override;
@@ -189,6 +193,8 @@ public:
     std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) override;
     int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override;
     std::vector<Settlement> getSettlements(int partnerId) override;
+    std::vector<SettlementLine> getSettlementLines(int settlementId) override;
+    std::map<int, std::pair<int, std::string>> settledCostLines(int partnerId) override;
     SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) override;
     std::map<int, std::pair<int, int>> settleOpenCounts() override;
     bool closeSettlement(int id) override;
@@ -201,7 +207,6 @@ public:
     JointOp getJointOpById(int id) override;
     std::vector<JointShare> getJointShares(int opId) override;
     std::vector<int> getJointOpCharges(int opId) override;
-    std::vector<JointShare> getJointSharesFor(int userId, int apartmentId) override;
     // Once a day: copy the database to <db folder>/backups/ (keeps the newest `keep`).
     void autoBackup(int keep = 14);
     int addApartment(int buildingId, const std::string& label) override;
@@ -235,6 +240,8 @@ public:
     std::vector<CommonUse> getCommonShortcutUses(int id) override;
     std::vector<CommonCandidate> getCommonCandidates() override;
     bool setPackagePartners(int masterServiceId, int serviceId, const std::vector<int>& perCopy) override;
+    std::map<int, PackagePayout> getPackagePayouts(int masterServiceId) override;
+    bool setPackagePayout(int masterServiceId, const PackagePayout& p) override;
     bool setPackageCodes(int masterServiceId, const std::string& code, const std::string& specialCode) override;
     double getPackageFixedPrice(int masterServiceId) override;
     bool removeMasterService(int id) override;
@@ -267,8 +274,6 @@ public:
                                                  const std::string& category = "", bool friendly = false) override;
     void logAction(const std::string& table, int recordId, const std::string& action, const std::string& oldData, const std::string& newData, const std::string& category = "db") override;
 
-    double getTotalPaid(int year, int month, int userId = -1, int serviceId = -1) override;
-    double getTotalPending(int year, int month, int userId = -1, int serviceId = -1) override;
 
     std::vector<Note> getAllNotes() override;
     bool addNote(const Note& note) override;
@@ -298,6 +303,7 @@ public:
     std::vector<BillShare> getBillShares(int billId) override;
     bool resolveMonthlyBill(int billId, const std::string& date) override;
     bool payBillLines(int billId, const std::vector<int>& reasonIds, const std::string& date) override;
+    bool payBillAmounts(int billId, const std::vector<std::pair<int, double>>& amounts, const std::string& date) override;
     double billCollectedUnspent(int billId) override;
     bool cancelMonthlyBill(int billId) override;
     bool editMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares, double* returned = nullptr) override;
@@ -305,6 +311,10 @@ public:
     bool checkBillReasons(int buildingId, const std::vector<BillReason>& reasons, long long& total);
     bool insertBillReasons(int billId, const std::vector<BillReason>& reasons);
     std::vector<ResidentOwing> residentOwingsByMonth() override;
+    std::vector<AptCharge> apartmentCharges(const std::vector<int>& userIds) override;
+    std::vector<PartnerHit> pagePartnerHits(const std::string& text, int offset, int limit) override;
+    int countPartnerHits(const std::string& text) override;
+    std::vector<AptMove> apartmentMoves(const std::vector<int>& userIds) override;
     double getDepositMin(int buildingId) override;
     bool setDepositMin(int buildingId, double amount) override;
     std::vector<BillSuggestion> billSuggestions(int buildingId) override;
@@ -336,6 +346,9 @@ public:
     ContractTotals contractTotals(int userId, int state, const std::string& text) override;
     int ensureFeeService() override;
     bool cancelContract(int id, const std::string& reason) override;
+    int ensureContractSumService() override;
+    std::vector<ContractItem> getContractSplit(int contractId) override;
+    bool assignContractServices(int contractId, const std::vector<std::pair<int, double>>& weights, int packageId, const std::string& newPackageName) override;
     IncomeSplit incomeSplit(const std::string& fromDate, const std::string& toDate) override;
     std::vector<ContractOwing> contractOwings() override;
     std::vector<Contract> contractTemplates(int limit) override;

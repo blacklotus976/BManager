@@ -718,7 +718,7 @@ void DrawSearchScreen() {
             break;
         case 13:
             field("Όνομα / ειδικότητα", sq_bp_name, 220); ImGui::SameLine(); field("Πολυκατοικία", sq_bp_building, 220); ImGui::SameLine();
-            ImGui::Checkbox("Μόνο όσοι τους χρωστάμε##sqbpowed", &sq_bp_owed);
+            if (kWeOwePartners) ImGui::Checkbox("Μόνο όσοι τους χρωστάμε##sqbpowed", &sq_bp_owed);
             break;
         case 3:
             field("Πολυκατοικία", sq_a_building, 200); ImGui::SameLine(); field("Διαμέρισμα", sq_a_label, 120); ImGui::SameLine();

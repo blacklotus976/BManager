@@ -33,29 +33,19 @@ static void QcTable(const char* id, const std::vector<std::pair<const char*, flo
                     Cell&& cell, Pick&& pick, const std::function<void()>& tail) {
     const float rowH = ImGui::GetFrameHeight();
     ImGui::BeginChild(id, ImVec2(0, std::max(rowH * 5, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_Border, ImGuiWindowFlags_HorizontalScrollbar);
-    float tw = 0; for (auto& c : cols) tw += c.second + ImGui::GetStyle().CellPadding.x * 2;
-    if (ImGui::BeginTable("##t", (int)cols.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit,
-                          ImVec2(std::max(tw, ImGui::GetContentRegionAvail().x), 0))) {
-        for (auto& c : cols) ImGui::TableSetupColumn(c.first, ImGuiTableColumnFlags_WidthFixed, c.second);
-        ImGui::TableHeadersRow();
-        int i = 0;
-        for (auto& r : rows) {
-            ImGui::PushID(i++);
-            ImGui::TableNextRow(0, rowH);
-            ImGui::TableSetColumnIndex(0);
-            const float y = ImGui::GetCursorPosY();
-            if (ImGui::Selectable("##pick", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, rowH))) pick(r);
-            { const ImVec2 mn = ImGui::GetItemRectMin(); UI_NOTE(cell(r, 0).c_str(), mn, ImVec2(mn.x + cols[0].second, ImGui::GetItemRectMax().y)); }   // (the first cell: where a click lands)
-            for (int c = 0; c < (int)cols.size(); c++) {
-                ImGui::TableSetColumnIndex(c);
-                if (c == 0) ImGui::SetCursorPosY(y);
-                const std::string t = cell(r, c);
-                if (t.empty()) ImGui::TextDisabled("—"); else SqText(TruncToWidth(t, ImGui::GetContentRegionAvail().x), nd);
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
-    }
+    // the results on the list module (sort, filters, Excel); the words searched stay lit; a click on a row picks it
+    static std::map<std::string, std::vector<ListColDef>> defs; static std::map<std::string, ListView> views;
+    auto& cd = defs[id]; if ((int)cd.size() != (int)cols.size()) { cd.clear(); for (auto& c : cols) cd.push_back({ c.first, ImGuiTableColumnFlags_WidthFixed, c.second, true }); }
+    ListView& g = views[id];
+    // one long page that scrolls: more results are read as the end comes into view (tail), as before
+    if (g.order.empty()) for (int c = 0; c < (int)cols.size(); c++) g.order.push_back(c);
+    g.autoPage = false; g.pager.pageSize = 100000;
+    DrawMiniList((std::string(id) + "_list").c_str(), g, cd.data(), (int)cd.size(), rows,
+        [&](const T& r, int c) -> std::string { return cell(r, c); },
+        [&](const T& r, int c) { const std::string t = cell(r, c); if (t.empty()) { ImGui::TextDisabled("—"); return; }
+            SqText(TruncToWidth(t, ImGui::GetContentRegionAvail().x), nd);
+            UI_NOTE(t.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); },      // (for the screen tests: where this text is)
+        [&](const T& r) { pick(r); });
     if (tail) tail();
     ImGui::EndChild();
 }

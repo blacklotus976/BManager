@@ -92,8 +92,8 @@ wait 3
 click Καθαρισμός | win=pagecontent
 shot C4_quick_charge
 click Χρέωση ►
-field Οφειλόμενο ποσό | win=Στοιχεία Πληρωμής = 50
-field Πληρωμένο ποσό | win=Στοιχεία Πληρωμής = 0
+field ##qdue | win=Στοιχεία Πληρωμής = 50
+field ##qpaid | win=Στοιχεία Πληρωμής = 0
 click Αποθήκευση | win=Στοιχεία Πληρωμής
 click Επιβεβαίωση
 wait 5

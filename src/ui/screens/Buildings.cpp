@@ -106,6 +106,12 @@ const std::string& AptSaveError() { return g_aptSaveErr; }
 void ClearAptSaveError() { g_aptSaveErr.clear(); }
 
 
+// the building's details from its management page (address, area, ΤΚ, ΑΦΜ; never its type). The end of managing is in there.
+void OpenBuildingEdit(int bid) {
+    const Building b = g_app.conn->getBuildingById(bid); if (b.id <= 0) return;
+    g_showBldgDialog = true; g_bldgDialogIsEdit = true; g_bldgDialogId = bid;
+    bd_addr.set(b.address); bd_area.set(b.area); bd_postal.set(b.postal_code); bd_afm.set(b.afm);
+}
 void DrawBuildingDialogs() {
     if (g_showBldgDialog && !g_bldgDialogWasOpen) ImGui::OpenPopup("Στοιχεία Πολυκατοικίας");
     g_bldgDialogWasOpen = g_showBldgDialog;
@@ -150,6 +156,13 @@ void DrawBuildingDialogs() {
             }
             ImGui::SameLine();
             if (FormCancel("Ακύρωση", ImVec2(150, 0))) { g_showBldgDialog = false; ImGui::CloseCurrentPopup(); }
+            if (g_bldgDialogIsEdit && g_bldgDialogId > 0 && g_app.conn->isBuildingManaged(g_bldgDialogId)) {      // under management: its end is here
+                ImGui::Spacing(); ImGui::Separator();
+                const int id = g_bldgDialogId; const std::string name = bd_addr.str();
+                if (ImGui::Button("Τέλος διαχείρισης", ImVec2(170, 0)))
+                    RequestConfirm("Τέλος διαχείρισης πολυκατοικίας", { {"Πολυκατοικία", name, "εκτός διαχείρισης"} }, [id]() { g_app.conn->setBuildingManaged(id, false); });
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Βγαίνει από τη Διαχείριση. Το αποθεματικό και οι πληρωμές μένουν στα βιβλία.");
+            }
             if (g_bldgDialogIsEdit && g_bldgDialogId > 0) {
                 const int id = g_bldgDialogId;
                 DeleteButtonBottomRight("Διαγραφή πολυκατοικίας", "Πολυκατοικία", bd_addr.str(), [id]() -> std::string {

@@ -46,7 +46,8 @@ static std::string PrefsSerialize() {
     kv("payments_sort", PrefSortStr(PaymentsList().sort));
     kv("report_period", std::to_string(g_repPeriod));
     kv("apt_period", std::to_string(AptPeriodPref()));      kv("apt_group", AptGroupPref() ? "1" : "0");
-    kv("nav_compact", NavCompact() ? "1" : "0");          // the menu: icons only, or with their names
+    kv("nav_compact", NavCompact() ? "1" : "0");
+    kv("winter_decor", WinterDecor() ? "1" : "0");        // Santa hat + lights on the bar          // the menu: icons only, or with their names
     kv("text_scale", std::to_string((int)std::lround(TextScale() * 100.0f)));      // the size of the letters, %
     return s;
 }
@@ -71,6 +72,7 @@ static void PrefsLoad(const std::string& path) {
         else if (k == "apt_period") { int pr = AptPeriodPref(); num(pr, 0, 4); SetAptPrefs(pr, AptGroupPref()); }
         else if (k == "apt_group") { bool b = AptGroupPref(); flag(b); SetAptPrefs(AptPeriodPref(), b); }
         else if (k == "nav_compact") { bool b = false; flag(b); SetNavCompact(b); }
+        else if (k == "winter_decor") { bool b = false; flag(b); SetWinterDecor(b); }
         else if (k == "text_scale") { int pc = 100; num(pc, 60, 200); PresetTextScale(pc / 100.0f); }
     }
     g_prefsLast = PrefsSerialize();

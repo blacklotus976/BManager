@@ -133,20 +133,15 @@ static bool DrawPlanForm(const char* id, PlanForm& f, double total, const std::s
         }
         auto parts = PlanAmounts(total, f.count);
         if (ToCents(total) < f.count) { ImGui::TextColored(kInvalidMoneyCol, "Το ποσό είναι πολύ μικρό για τόσες δόσεις."); ok = false; }
-        float h = std::min(24.0f * (float)f.count + 30.0f, 170.0f);
-        if (ImGui::BeginTable("plan", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, h))) {
-            ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Δόση", ImGuiTableColumnFlags_WidthFixed, 60);
-            ImGui::TableSetupColumn("Ημερομηνία", ImGuiTableColumnFlags_WidthFixed, 110);
-            ImGui::TableSetupColumn("Ποσό", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
-            for (int k = 0; k < f.count; k++) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn(); ImGui::Text("%d/%d", k + 1, f.count);
-                ImGui::TableNextColumn(); CellText(AddPeriodIso(start, k, f.every).c_str());
-                ImGui::TableNextColumn(); ImGui::Text("%s%s", Eur(FromCents(parts[k])).c_str(), k == 0 && f.firstNow ? "  (πληρώνεται τώρα)" : "");
-            }
-            ImGui::EndTable();
+        {   // the installments, on the list module
+            std::vector<int> idx; for (int k = 0; k < f.count; k++) idx.push_back(k);
+            static const ListColDef cols[] = { LC("Δόση"), LC("Ημερομηνία"), LC("Ποσό") };
+            static ListView g;
+            auto text = [&](const int& k, int c) -> std::string {
+                if (c == 0) return std::to_string(k + 1) + "/" + std::to_string(f.count);
+                if (c == 1) return AddPeriodIso(start, k, f.every);
+                return Eur(FromCents(parts[k])) + (k == 0 && f.firstNow ? "  (πληρώνεται τώρα)" : ""); };
+            DrawMiniList("installment_plan", g, cols, 3, idx, text, [&](const int& k, int c) { CellText(text(k, c).c_str()); }, [](const int&) {});
         }
         ImGui::Unindent();
     }
@@ -223,6 +218,69 @@ static std::string pb_resolutionDate;
 static PlanForm pb_plan;
 static int pb_docType = 0, pb_docMethod = 0; static TextBuf pb_docNo; static std::string pb_docDate;      // the partner's document for the cost paid now: 0 none, 1 Τιμολόγιο, 2 Απόδειξη
 static TextBuf pb_costPaid; static bool pb_costPaidManual = false;                             // how much of our cost we already paid (the rest we owe)
+static std::string PartnerName(int id) { return id > 0 ? g_app.conn->getPartner(id).name : std::string("-"); }
+static bool pb_full = false, g_openProducts = false;           // the quick row (default) or every step (the ⚙ button)
+static int pb_dueFor = -2;             // the service the quick row filled its amounts for
+// A partner: a button; its list has a search box (every attribute counts), the 5 used last when empty, and «— κανένας».
+#if 0   // (the first version: 5 recent / 30 results, no pages)
+static bool PartnerSearchComboOld(const char* id, int& pid, float width) {
+    bool ch = false;
+    ImGui::PushID(id);
+    const std::string cur = pid > 0 ? PartnerName(pid) : std::string("— κανένας");
+    if (ImGui::Button((cur + "  …").c_str(), ImVec2(width, 0))) { ImGui::OpenPopup("##pscp"); }
+    if (ImGui::BeginPopup("##pscp")) {
+        static char q[96] = "";
+        if (ImGui::IsWindowAppearing()) { q[0] = 0; ImGui::SetKeyboardFocusHere(); }
+        ImGui::SetNextItemWidth(std::max(width, 280.0f)); UiInputTextWithHint("##psq", "αναζήτηση: όνομα, ειδικότητα, τηλέφωνο, ΑΦΜ, email…", q, sizeof q);
+        if (ImGui::Selectable("— κανένας", pid <= 0)) { pid = -1; ch = true; ImGui::CloseCurrentPopup(); }
+        static Cached<std::vector<std::pair<int, std::string>>> rc;
+        const std::string qs = q;
+        const auto& res = rc.get(qs, [&] { return g_app.conn->findPartners(qs, qs.empty() ? 5 : 30); });
+        ImGui::TextDisabled(qs.empty() ? "Πρόσφατοι" : res.empty() ? "Κανένας δεν ταιριάζει" : "Αποτελέσματα");
+        for (auto& [i, n] : res) { ImGui::PushID(i); if (ImGui::Selectable(n.c_str(), i == pid)) { pid = i; ch = true; ImGui::CloseCurrentPopup(); } ImGui::PopID(); }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return ch;
+}
+#endif
+// the partner of a charge: a button; its list is searched (every attribute of the partners) and paged, never all of them at once
+static bool PartnerSearchCombo(const char* id, int& pid, float width) {
+    bool ch = false;
+    ImGui::PushID(id);
+    const std::string cur = pid > 0 ? PartnerName(pid) : std::string("— κανένας");
+    if (ImGui::Button((cur + "  …").c_str(), ImVec2(width, 0))) { ImGui::OpenPopup("##pscp"); }
+    if (ImGui::BeginPopup("##pscp")) {
+        static char q[96] = ""; static int page = 0; static std::string lastQ;
+        constexpr int kPer = 8;
+        if (ImGui::IsWindowAppearing()) { q[0] = 0; page = 0; ImGui::SetKeyboardFocusHere(); }
+        ImGui::SetNextItemWidth(380); UiInputTextWithHint("##psq", "αναζήτηση συνεργάτη: όνομα, ειδικότητα, τηλέφωνο, ΑΦΜ, email, IBAN…", q, sizeof q);
+        const std::string qs = q; if (qs != lastQ) { page = 0; lastQ = qs; }
+        static Cached<int> cc; const int total = cc.get(qs, [&] { return g_app.conn->countPartnerHits(qs); });
+        const int pages = std::max(1, (total + kPer - 1) / kPer); if (page >= pages) page = pages - 1;
+        static Cached<std::vector<DataConn::PartnerHit>> rc;
+        const auto& res = rc.get(qs + "|" + std::to_string(page), [&] { return g_app.conn->pagePartnerHits(qs, page * kPer, kPer); });
+        if (ImGui::Selectable("— κανένας (χωρίς συνεργάτη)", pid <= 0)) { pid = -1; ch = true; ImGui::CloseCurrentPopup(); }
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", qs.empty() ? "Οι πιο πρόσφατοι πρώτα" : total == 0 ? "Κανένας δεν ταιριάζει" : (std::to_string(total) + " ταιριάζουν").c_str());
+        ImGui::BeginChild("##psl", ImVec2(380, ImGui::GetTextLineHeightWithSpacing() * 2.1f * kPer));
+        for (auto& h : res) {
+            ImGui::PushID(h.id);
+            std::string sub; for (const std::string* x : { &h.trade, &h.phone, &h.afm, &h.email }) if (!x->empty()) sub += (sub.empty() ? "" : " · ") + *x;
+            if (ImGui::Selectable(("##h" + std::to_string(h.id)).c_str(), h.id == pid, 0, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 2.0f))) { pid = h.id; ch = true; ImGui::CloseCurrentPopup(); }
+            ImGui::SameLine(8); ImGui::BeginGroup(); CellText(h.name.c_str()); if (!sub.empty()) ImGui::TextDisabled("%s", sub.c_str()); ImGui::EndGroup();
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::BeginDisabled(page <= 0); if (ImGui::ArrowButton("##pprev", ImGuiDir_Left)) page--; ImGui::EndDisabled();
+        ImGui::SameLine(); ImGui::Text("Σελίδα %d / %d", page + 1, pages);
+        ImGui::SameLine(); ImGui::BeginDisabled(page + 1 >= pages); if (ImGui::ArrowButton("##pnext", ImGuiDir_Right)) page++; ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return ch;
+}
+static int pb_chargePartner = -1, pb_chargePartnerFor = -2;    // the partner the charge names (a tag only), and for which service it was filled
 static TextBuf pb_cost; static int pb_costSvc = -2; static int pb_partner = -1;           // what this charge costs us (a paid-out line, settled at once)
 std::string FormatPct(double v) {        // 60 -> "60", 12.5 -> "12,5"
     char b[32]; std::snprintf(b, sizeof b, "%.2f", v);
@@ -230,7 +288,6 @@ std::string FormatPct(double v) {        // 60 -> "60", 12.5 -> "12,5"
     for (auto& c : t) if (c == '.') c = ',';
     return t;
 }
-static std::string PartnerName(int id) { return id > 0 ? g_app.conn->getPartner(id).name : std::string("-"); }
 // «Χωρίς κόστος τώρα → Εκκαθάριση»: the job is tied to a partner with a split; nothing is owed to him until an Εκκαθάριση
 // (partner card → Εκκαθάριση δουλειών). 0 = the cost as before, 1 = tied for a later Εκκαθάριση
 static int pb_costMode = 0, pb_setPartner = -1; static TextBuf pb_setPct, pb_setVat;
@@ -252,6 +309,7 @@ void OpenAddPayment() {
     pb_direction = 0; pb_isFuture = false; pb_lockUser = false; pb_lockService = false;
     pb_aptId = -1; pb_aptUser = -1;
     pb_receipt = ReceiptForm{};
+    pb_chargePartner = -1; pb_chargePartnerFor = -2;
     pb_cost.set(""); pb_costSvc = -2; pb_partner = -1; pb_costPaid.set(""); pb_costPaidManual = false; pb_docType = 0; pb_docMethod = 0; pb_docNo.set(""); pb_docDate = CurrentDateString();
     pb_costMode = 0; pb_setPartner = -1; pb_setPct.set(""); pb_setVat.set("24"); pb_setCosts.clear();
     pb_step = 0; pb_autoOpened = 0; for (auto& o : pb_okSec) o = true; pb_paidManual = false;
@@ -390,14 +448,14 @@ void DrawPaymentDialog() {
         if (!isNew) pb_step = 99;
         else pb_direction = 0;      // we do not pay on behalf of clients any more: our payments are costs to partners
         if (!isNew && pb_direction == 1) ImGui::TextColored(kColOut, "Πληρωμή προς συνεργάτη (κόστος)");
-        const bool costAllowed = isNew && pb_direction == 0;
+        const bool costAllowed = false && isNew && pb_direction == 0;     // (our cost: out of the screen for now; services have no cost, the partner is settled later)
         std::vector<int> secs;
         if (!pb_lockUser) secs.push_back(1);
         if (!pb_lockService) secs.push_back(2);
-        const bool offerStep = isNew && pb_direction == 0;     // 4. the offer: its own step, faded and passed by when none fits
+        const bool offerStep = false && isNew && pb_direction == 0;     // (offers: out of the screen for now; kept in the code and the database)
         secs.push_back(3); if (offerStep) secs.push_back(7); secs.push_back(4);
         if (costAllowed) secs.push_back(5);
-        if (isNew) secs.push_back(6);
+        // (6. products: no step any more; a settings button below the steps)
         auto posOf = [&](int k) { for (int i = 0; i < (int)secs.size(); i++) if (secs[i] == k) return i; return 99; };
         auto next = [&](int k) { if (posOf(k) == pb_step) pb_step++; };
         auto section = [&](int k, const char* title, const std::string& summary) -> bool {
@@ -422,6 +480,56 @@ void DrawPaymentDialog() {
         double pbPaidNow = 0.0; ParseMoney(pb_paid.str(), pbPaidNow);
         const bool askReceipt = isNew && !pb_isFuture && pb_direction == 0 && !pb_plan.on && ToCents(pbPaidNow) > 0;
 
+        // The quick row: once who and what are known, one line (who, what, how much, how much now, partner, products); ⚙ for the rest
+        if (ImGui::IsWindowAppearing()) { pb_full = false; pb_dueFor = -2; }
+        const bool quick = isNew && !pb_full && pb_userId > 0 && pb_serviceId > 0 && !pb_isFuture && !pb_plan.on;
+        if (quick) {
+            const Service sv = g_app.conn->getServiceById(pb_serviceId);
+            if (pb_dueFor != pb_serviceId) { pb_dueFor = pb_serviceId; if (pb_due.str().empty()) { pb_due.set(SuggestedMoney(sv.suggested_price)); pb_paid.set(pb_due.str()); } }
+            if (pb_itemsFor != pb_serviceId) { pb_items = g_app.conn->getServiceItems(pb_serviceId); pb_itemsFor = pb_serviceId; }
+            if (pb_chargePartnerFor != pb_serviceId) { pb_chargePartnerFor = pb_serviceId; pb_chargePartner = g_app.conn->getServicePartner(pb_serviceId); }
+            ImGui::SetWindowSize(ImVec2(std::max(ImGui::GetWindowWidth(), 1080.0f), 0));
+            ImGui::TextDisabled("Γρήγορη χρέωση · %s", ShowDate(pb_dateStr).c_str());
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 150);
+            if (ImGui::Button("Ρυθμίσεις…", ImVec2(150, 0))) ImGui::OpenPopup("##pbset");
+            if (ImGui::BeginPopup("##pbset")) {
+                char pl[64]; std::snprintf(pl, sizeof pl, "Προϊόντα αποθήκης (%d)…", (int)pb_items.size());
+                if (ImGui::MenuItem(pl)) g_openProducts = true;
+                if (ImGui::MenuItem("Χωρίς προϊόντα αυτή τη φορά", nullptr, false, !pb_items.empty())) pb_items.clear();
+                ImGui::Separator();
+                if (ImGui::MenuItem("Πλήρης φόρμα (ημερομηνία, δόσεις, σημειώσεις)")) { pb_full = true; pb_step = 99; }
+                ImGui::EndPopup();
+            }
+            const double sug = sv.suggested_price;
+            if (ImGui::BeginTable("pbquick", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Ποιος", 0, 1.3f); ImGui::TableSetupColumn("Τι", 0, 1.2f); ImGui::TableSetupColumn("Χρεώνουμε", 0, 0.9f);
+                ImGui::TableSetupColumn("Πληρώνει τώρα", 0, 0.9f); ImGui::TableSetupColumn("Συνεργάτης", 0, 1.3f); ImGui::TableSetupColumn("Προϊόντα", 0, 1.0f);
+                ImGui::TableHeadersRow(); ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); CellText(g_app.userName(pb_userId).c_str());
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); CellText(g_app.serviceLabel(pb_serviceId).c_str());
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
+                if (UiInputNumberWithHint("##qdue", "ποσό", pb_due.data, sizeof pb_due.data) && !pb_paidManual) pb_paid.set(pb_due.str());
+                if (sug > 0.005) ImGui::TextDisabled("προτ. %s", Eur(sug).c_str());
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
+                if (UiInputNumberWithHint("##qpaid", "ποσό", pb_paid.data, sizeof pb_paid.data)) pb_paidManual = true;
+                { double d = 0, pd = 0; ParseMoney(pb_due.str(), d); ParseMoney(pb_paid.str(), pd);
+                  if (ToCents(pd) < ToCents(d)) ImGui::TextColored(kColOwed, "χρωστά %s", Eur(MoneySub(d, pd)).c_str()); else ImGui::TextDisabled("εξοφλεί"); }
+                ImGui::TableNextColumn();
+                PartnerSearchCombo("qpart", pb_chargePartner, ImGui::GetContentRegionAvail().x);
+                { const int sp = g_app.conn->getServicePartner(pb_serviceId);
+                  if (sp > 0 && sp == pb_chargePartner) ImGui::TextDisabled("ο προτεινόμενος"); else if (sp > 0) ImGui::TextDisabled("προτ. %s", PartnerName(sp).c_str()); }
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+                if (pb_items.empty()) ImGui::TextDisabled("—");
+                else for (auto& it : pb_items) ImGui::Text("−%g %s", it.qty, it.name.c_str());
+                ImGui::EndTable();
+            }
+            double d = 0, pd = 0;
+            const bool okD = ParseMoney(pb_due.str(), d) && ToCents(d) >= 0, okP = ParseMoney(pb_paid.str(), pd) && ToCents(pd) >= 0 && ToCents(pd) <= ToCents(d);
+            if (okD && !okP) ImGui::TextColored(kColOut, "Το «Πληρώνει τώρα» δεν μπορεί να ξεπερνά το «Χρεώνουμε».");
+            pb_okSec[3] = okD; pb_okSec[4] = okP; pb_step = 99;
+            if (askReceipt) pb_okSec[4] = DrawReceiptForm("pbrecq", pb_receipt, pbPaidNow, 1) && pb_okSec[4];
+        }
+        if (!quick) {
         // 1. who
         if (!pb_lockUser && section(1, "1. Ποιον χρεώνουμε", pb_userId > 0 ? g_app.userName(pb_userId) : std::string())) {
             if (PickClient("pbcli", pb_userId, 330) && pb_userId > 0) next(1);
@@ -523,6 +631,7 @@ void DrawPaymentDialog() {
                 nextButton(4, ok4);
             }
         }
+        }   // (the steps: when the quick row is not shown)
         // 5. our cost: to which partner, paid now or at an Εκκαθάριση
         if (costAllowed) {
             if (pb_costSvc != pb_serviceId) {
@@ -578,8 +687,8 @@ void DrawPaymentDialog() {
                 nextButton(5, ok5);
             }
         }
-        // 6. the store products this job used
-        if (isNew && section(6, offerStep ? "7. Προϊόντα (αν χρησιμοποιήθηκαν)" : "6. Προϊόντα (αν χρησιμοποιήθηκαν)", posOf(6) <= pb_step && !pb_items.empty() ? std::to_string(pb_items.size()) + " προϊόντα" : std::string())) {
+        // 6. the store products this job used (old step, unused: the button below)
+        if (false && isNew && section(6, offerStep ? "7. Προϊόντα (αν χρησιμοποιήθηκαν)" : "6. Προϊόντα (αν χρησιμοποιήθηκαν)", posOf(6) <= pb_step && !pb_items.empty() ? std::to_string(pb_items.size()) + " προϊόντα" : std::string())) {
             if (pb_serviceId > 0) {
                 if (pb_itemsFor != pb_serviceId) { pb_items = g_app.conn->getServiceItems(pb_serviceId); pb_itemsFor = pb_serviceId; }
                 DrawItemQtyList(pb_items, true);
@@ -589,7 +698,32 @@ void DrawPaymentDialog() {
         }
         if (isNew && pb_serviceId > 0 && pb_itemsFor != pb_serviceId) { pb_items = g_app.conn->getServiceItems(pb_serviceId); pb_itemsFor = pb_serviceId; }
         bool amountsOk = pb_userId > 0 && pb_serviceId > 0 && pb_okSec[3] && pb_okSec[4] && (!costAllowed || pb_okSec[5]);
-        const int lastNeeded = (int)secs.size() - 1 - (isNew ? 1 : 0);                    // the products (6) are optional
+        const int lastNeeded = (int)secs.size() - 1;
+        if (isNew && pb_serviceId > 0) {      // the service's partner, and its products: what will come out of the store by default
+            if (pb_chargePartnerFor != pb_serviceId) { pb_chargePartnerFor = pb_serviceId; pb_chargePartner = g_app.conn->getServicePartner(pb_serviceId); }   // starts from the service's suggested one
+            if (!quick) {
+            ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Συνεργάτης"); ImGui::SameLine();
+            PartnerSearchCombo("pbchargepartner", pb_chargePartner, 280);
+            // (the old picker)  { bool none = false; PickPartner("pbchargepartner", pb_chargePartner, 280, &none); if (none) pb_chargePartner = -1; }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ποιος έκανε τη δουλειά. Μόνο σημείωση: δεν του χρωστάμε τίποτα από τη χρέωση.");
+            ImGui::Spacing();
+            char pl[64]; std::snprintf(pl, sizeof pl, "Ρυθμίσεις προϊόντων (%d)…", (int)pb_items.size());
+            ImGui::BeginDisabled(pb_items.empty());
+            if (ImGui::Button(pl)) ImGui::OpenPopup("Προϊόντα χρέωσης");
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(pb_items.empty() ? "Η υπηρεσία δεν χρησιμοποιεί προϊόντα αποθήκης." : "Προϊόντα που θα αφαιρεθούν από την αποθήκη με αυτή τη χρέωση (αλλάζουν).");
+            if (!pb_items.empty()) { ImGui::SameLine(); ImGui::TextDisabled("· θα αφαιρεθούν %d προϊόντα από την αποθήκη", (int)pb_items.size()); }
+            }
+            if (g_openProducts) { g_openProducts = false; ImGui::OpenPopup("Προϊόντα χρέωσης"); }
+            if (BeginModalFit("Προϊόντα χρέωσης", nullptr, ImGuiWindowFlags_None)) {
+                ImGui::TextDisabled("Από προεπιλογή αφαιρούνται αυτά από την αποθήκη. Αλλάξτε ποσότητες ή προσθέστε άλλα· δεν αλλάζουν την τιμή.");
+                DrawItemQtyList(pb_items, true);
+                if (!pb_items.empty() && ImGui::SmallButton("Χωρίς προϊόντα")) pb_items.clear();
+                { DataConn::ServiceItem add; if (PickStoreItem("chargeitem2", add)) { bool has = false; for (auto& x : pb_items) has |= x.item_id == add.item_id; if (!has) pb_items.push_back(add); } }
+                if (ImGui::Button("OK", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
         const bool allReached = pb_step >= lastNeeded;
         if (isNew && !allReached) { ImGui::Spacing(); ImGui::TextDisabled("Συμπληρώστε τα βήματα με τη σειρά: το επόμενο ανοίγει όταν ολοκληρωθεί το προηγούμενο."); }
         amountsOk = amountsOk && allReached;
@@ -615,6 +749,7 @@ void DrawPaymentDialog() {
                 np.direction = pb_direction == 1 ? "out" : "in";
             }
             np.notes = pb_notes.str();
+            if (!g_paymentDialogIsEdit) np.partner_id = pb_chargePartner;          // the partner it names (a tag)
             if (pb_offerId > 0 && !g_paymentDialogIsEdit) { np.offer_id = pb_offerId; np.list_price = pb_offerList; }
             np.resolution_date = np.status == "future" ? pb_resolutionDate : "";
             np.apartment_id = g_paymentDialogIsEdit ? -1 : 0;      // a charge to a client has nothing to do with an apartment (0 = none); only joint shares carry one
@@ -709,6 +844,7 @@ static int pc_partner = -1;           // the business partner all this package's
 static std::vector<TextBuf> pc_cost;   // what each component costs us (starts at the service's own cost)
 static std::vector<TextBuf> pc_price;  // what each component is charged for (starts at the service's price)
 static std::vector<std::vector<int>> pc_units;   // per service: the package's partner of each copy
+static std::vector<char> pc_settle; static std::vector<double> pc_spct, pc_svat;   // per service: «Εκκαθάριση αργότερα» (from the package) with his % and the ΦΠΑ
 static std::vector<int> pc_cpart; static std::vector<TextBuf> pc_cpaid; static std::vector<char> pc_cpaidManual;   // per service: the partner we pay its cost to, and how much of it is paid now
 static TextBuf pc_paidNow, pc_costPaid; static bool pc_paidManual = false, pc_costPaidManual = false;   // what the client already paid / what we already paid of our cost
 static bool pc_lockUser = false, pc_lockPkg = true;
@@ -780,11 +916,20 @@ void DrawPackageChargeDialog() {
                 for (size_t i = 0; i < comps.size(); i++) { auto it = pp.find(comps[i].id); if (it == pp.end()) continue;
                     pc_units[i] = it->second; pc_units[i].resize(std::max(1, comps[i].qty), -1);
                     for (int x : pc_units[i]) if (x > 0) { pc_cpart[i] = x; break; } }
+                for (size_t i = 0; i < comps.size(); i++) if (pc_cpart[i] <= 0) pc_cpart[i] = g_app.conn->getServicePartner(comps[i].id);   // the service's suggested partner
             }
             for (size_t i = 0; i < comps.size(); i++) pc_price[i].set(comps[i].suggested_price > 0.005 ? FormatMoney(comps[i].suggested_price) : std::string());
             for (size_t i = 0; i < comps.size(); i++) {
                 double c = g_app.conn->getServiceCost(comps[i].id) * comps[i].qty;
                 pc_cost[i].set(c > 0.005 ? FormatMoney(c) : "");
+            }
+            {   // the package remembers how each partner gets paid: its cost and whether it is paid now, or an Εκκαθάριση later
+                auto po = g_app.conn->getPackagePayouts(pc_pkgId);
+                pc_settle.assign(comps.size(), 0); pc_spct.assign(comps.size(), 0.0); pc_svat.assign(comps.size(), 24.0);
+                for (size_t i = 0; i < comps.size(); i++) { auto it = po.find(comps[i].id); if (it == po.end()) continue;
+                    if (it->second.mode == "settle") { pc_settle[i] = 1; pc_spct[i] = std::max(0.0, it->second.pct); pc_svat[i] = it->second.vat; pc_cost[i].set(""); }
+                    else { if (it->second.cost >= 0) pc_cost[i].set(it->second.cost > 0.005 ? FormatMoney(it->second.cost) : std::string());
+                           if (!it->second.payNow) { pc_cpaid[i].set("0"); pc_cpaidManual[i] = 1; } } }
             }
             pc_checkedFor = pc_pkgId;
         }
@@ -792,7 +937,7 @@ void DrawPackageChargeDialog() {
         SectionTitle("1. Τι χρεώνουμε (μία πληρωμή για κάθε υπηρεσία του πακέτου)");
         ImGui::TextDisabled("Επιλέξτε ποιες υπηρεσίες χρεώνονται, με τιμή και κόστος για εμάς (προτεινόμενα· αλλάζουν):");
         std::vector<Service> charge;
-        std::vector<double> chargeCost, chargePrice, chargeCostPaid; std::vector<int> chargePartner; std::vector<std::vector<int>> chargeUnits;
+        std::vector<double> chargeCost, chargePrice, chargeCostPaid; std::vector<int> chargePartner; std::vector<std::vector<int>> chargeUnits; std::vector<DataConn::SettleTerms> chargeSettle;
         double total = 0.0, costTotal = 0.0;
         bool costsOk = true, pricesOk = true, costPaidOk = true; double costPaidTotal = 0.0;
         for (size_t i = 0; i < comps.size(); i++) {
@@ -807,10 +952,21 @@ void DrawPackageChargeDialog() {
                 UiInputNumberWithHint("##pcprice", "τιμή", pc_price[i].data, sizeof(pc_price[i].data));
                 if (!ParseMoney(pc_price[i].str(), prc) || prc < 0) { pricesOk = false; prc = 0.0; }
             }
-            if (pc_checked[i] && pc_direction == 0) {
+            const bool settleRow = pc_checked[i] && i < pc_settle.size() && pc_settle[i] && !pc_plan.on;
+            if (settleRow) {
+                ImGui::SameLine(0, 10);
+                ImGui::TextColored(ImVec4(0.75f, 0.65f, 1.0f, 1), "Εκκαθάριση αργότερα με %s · %.1f%% · ΦΠΑ %.0f%%", pc_cpart[i] > 0 ? PartnerName(pc_cpart[i]).c_str() : "—", pc_spct[i], pc_svat[i]);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Από το πακέτο: χωρίς κόστος τώρα· του χρωστάμε όταν πληρώσει ο πελάτης, με την εκκαθάριση.");
+                ImGui::SameLine(); if (ImGui::SmallButton("κόστος τώρα")) { pc_settle[i] = 0; double c = g_app.conn->getServiceCost(s.id) * s.qty; pc_cost[i].set(c > 0.005 ? FormatMoney(c) : ""); }
+            } else if (false && pc_checked[i] && pc_direction == 0) {      // (our cost: out of the screen for now)
                 ImGui::SameLine(0, 10); ImGui::SetNextItemWidth(90);
                 UiInputNumberWithHint("##pccost", "κόστος", pc_cost[i].data, sizeof(pc_cost[i].data));
                 if (pc_cost[i].str().find_first_not_of(" ") != std::string::npos && !ParseMoney(pc_cost[i].str(), cst)) { costsOk = false; cst = 0.0; }
+            }
+            if (!kWeOwePartners && pc_checked[i]) {     // the partner this line names (a tag only: we owe him nothing from the charge)
+                ImGui::Indent(24); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Συνεργάτης"); ImGui::SameLine();
+                { bool none = false; PickPartner("pcrowtag", pc_cpart[i], 260, &none); if (none) pc_cpart[i] = -1; }
+                ImGui::Unindent(24);
             }
             double cpd = 0.0;
             if (pc_checked[i] && cst > 0.005) {       // our cost of this service: which partner, how much paid now (the rest we owe)
@@ -829,6 +985,7 @@ void DrawPackageChargeDialog() {
                 ImGui::Unindent(24);
             }
             ImGui::PopID();
+            if (pc_checked[i]) chargeSettle.push_back(settleRow && pc_cpart[i] > 0 ? DataConn::SettleTerms{ -1, pc_cpart[i], pc_spct[i], pc_svat[i], {} } : DataConn::SettleTerms{});
             if (pc_checked[i]) { charge.push_back(s); chargeCost.push_back(cst); chargePrice.push_back(prc); chargeCostPaid.push_back(cpd); chargePartner.push_back(pc_cpart[i]); chargeUnits.push_back(i < pc_units.size() ? pc_units[i] : std::vector<int>{}); total += prc; costTotal += cst; costPaidTotal += cpd; }
         }
         if (ImGui::SmallButton("Όλες")) std::fill(pc_checked.begin(), pc_checked.end(), 1);
@@ -843,7 +1000,7 @@ void DrawPackageChargeDialog() {
         ImGui::Spacing();
         bool ok = costPaidOk && costsOk && pricesOk && pc_userId > 0 && pc_pkgId > 0 && !charge.empty() && (!pc_isFuture || !pc_resolutionDate.empty());
         // offers for this package (or all services): the discount is spread over the ticked services by price
-        if (pc_direction == 0) {
+        if (false && pc_direction == 0) {      // (offers: out of the screen for now)
             double listTotal = total;
             DrawOfferClaim("pcoffer", pc_userId, -1, pc_pkgId, pc_dateStr, listTotal, pc_offerId,
                            [&](double d) { pc_offerDisc = d; }, [&]() { pc_offerDisc = 0.0; });
@@ -950,11 +1107,18 @@ void DrawPackageChargeDialog() {
                         p.direction = dir;
                         p.resolution_date = fut ? res : "";
                         p.notes = note;
+                        if (k < chargePartner.size()) p.partner_id = chargePartner[k];      // the partner it names (a tag)
                         batch.push_back(p);
                     }
                     // one batch, and (if asked) its single receipt, in one transaction -- our cost lines included
                     for (auto& c : costLines) batch.push_back(c);
-                    g_app.conn->addPaymentsWithReceipt(batch, note, withReceipt ? &rc : nullptr, true);      // a receipt for each service's payment
+                    const int first = g_app.conn->addPaymentsWithReceipt(batch, note, withReceipt ? &rc : nullptr, true);      // a receipt for each service's payment
+                    if (first > 0) for (size_t k = 0; k < charge.size() && k < chargeSettle.size(); k++) {    // «Εκκαθάριση αργότερα» lines: their partner and split
+                        if (chargeSettle[k].partner_id <= 0) continue;
+                        const Payment made = g_app.conn->getPaymentById(first + (int)k);
+                        if (made.id <= 0 || made.service_id != charge[k].id) continue;
+                        DataConn::SettleTerms t = chargeSettle[k]; t.charge_id = made.id; g_app.conn->setSettleTerms(t);
+                    }
                     g_app.reloadAll();
                 });
             g_showPkgChargeDialog = false;
@@ -1122,11 +1286,33 @@ static std::set<int> g_rpSel;                // the bills this payment is for (t
 static bool g_rpSelInit = false;             // the ticks are set when the bills are known (all of them when opened for some bills)
 static bool g_rpAmtTyped = false;            // the user typed the amount (else it is the sum of the ticked bills)
 static bool g_rpNoTick = false;              // opened for some bills, but none ticked yet (the home page: each is its own reason)
+// «Είσπραξη» of an apartment (or of the whole building as one): the apartment pays back, not a person. No client to pick; the
+// bills are the apartment's shares, whoever was living there when they were charged (each payment goes on its charge's record).
+static std::string g_rpFixed;                // the payer shown instead of the client picker ("" = the normal dialog)
+static std::vector<int> g_rpUsers;           // the records whose bills are offered
+static int g_rpApt = -1;                     // only bills of this apartment (-1: any)
 
 void OpenRecordPayment(int userId) {
     g_showRecordPay = true; g_rpUser = userId; g_rpDate = CurrentDateString();
     g_rpAmount.set(""); g_rpNotes.set(""); g_rpAlloc.clear(); g_rpReceipt = ReceiptForm{}; g_rpExtra.clear(); g_rpOnly.clear();
     g_rpManual = false; g_rpFill = false; g_rpFuture = false; g_rpSel.clear(); g_rpSelInit = true; g_rpAmtTyped = false; g_rpNoTick = false;
+    g_rpFixed.clear(); g_rpUsers.clear(); g_rpApt = -1;
+}
+// the dialog just opened for some bills: show the payer as this label (an apartment) instead of the client picker
+void RecordPaymentPayerLabel(const std::string& label) { if (g_rpUser > 0) { g_rpFixed = label; g_rpUsers = { g_rpUser }; g_rpApt = -1; } }
+void OpenRecordPaymentApartment(int buildingId, int apartmentId) {
+    std::vector<int> users; std::string label;
+    if (apartmentId > 0) {
+        for (auto& s : g_app.conn->pageShares(-1, apartmentId, "", "", true, {{0, false}}, 0, 100000))
+            if (s.user_id > 0 && std::find(users.begin(), users.end(), s.user_id) == users.end()) users.push_back(s.user_id);
+        for (auto& a : g_app.conn->getApartmentsForBuilding(buildingId)) if (a.id == apartmentId) label = "Διαμέρισμα " + a.label;
+    } else { const int u = g_app.conn->buildingClientId(buildingId); if (u > 0) users.push_back(u); label = "Όλη η πολυκατοικία"; }
+    OpenRecordPayment(users.empty() ? -1 : users.front());
+    g_rpFixed = label.empty() ? std::string("Διαμέρισμα") : label; g_rpUsers = users; g_rpApt = apartmentId;
+    g_rpSelInit = false; long long sum = 0;                       // everything it owes, ticked, oldest first
+    for (int u : users) for (auto& c : g_app.conn->getOpenCharges(u))
+        if (c.direction == "in" && c.status != "future" && ToCents(c.balance) > 0 && (apartmentId <= 0 || c.apartment_id == apartmentId)) { g_rpSel.insert(c.id); sum += ToCents(c.balance); }
+    (void)sum;
 }
 
 void DrawRecordPaymentDialog() {
@@ -1144,8 +1330,13 @@ void DrawRecordPaymentDialog() {
     ImGui::SetNextWindowSize(ImVec2(760, 0), ImGuiCond_Appearing);
     if (!BeginGuardedModal("Νέα είσπραξη", g_showRecordPay, ImGuiWindowFlags_None)) return;
 
+    if (!g_rpFixed.empty()) {
+        CellText("Πληρώνει:"); ImGui::SameLine(); ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", g_rpFixed.c_str());
+        ImGui::SameLine(); ImGui::TextDisabled(g_rpApt > 0 ? "· οι οφειλές του διαμερίσματος, όποιος κι αν έμενε τότε" : "· ό,τι χρεώθηκε στην πολυκατοικία ως σύνολο");
+    } else {
     DrawUserFilterPicker("Πελάτης:", g_rpUser, 260);
     if (g_rpUser <= 0) { ImGui::SameLine(); ImGui::TextDisabled("επιλέξτε πελάτη"); }
+    }
     static int lastUser = -2;
     if (ImGui::IsWindowAppearing()) lastUser = g_rpUser;
     if (lastUser != g_rpUser) {                          // another client picked in the dialog: his bills, what he owes
@@ -1156,7 +1347,13 @@ void DrawRecordPaymentDialog() {
     CellText("Ημερομηνία:"); ImGui::SameLine(); DatePicker("rpdate", g_rpDate, ImVec2(0, 1));
 
     static Cached<std::vector<Payment>> openCache;
-    const auto& openOnly = openCache.get(std::to_string(g_rpUser), [] { return g_rpUser > 0 ? g_app.conn->getOpenCharges(g_rpUser) : std::vector<Payment>{}; });
+    std::string ock = std::to_string(g_rpUser) + "|" + std::to_string(g_rpApt) + "|" + g_rpFixed; for (int u : g_rpUsers) ock += "," + std::to_string(u);
+    const auto& openOnly = openCache.get(ock, [] {
+        if (g_rpFixed.empty()) return g_rpUser > 0 ? g_app.conn->getOpenCharges(g_rpUser) : std::vector<Payment>{};
+        std::vector<Payment> v;
+        for (int u : g_rpUsers) for (auto& c : g_app.conn->getOpenCharges(u)) if (g_rpApt <= 0 || c.apartment_id == g_rpApt) v.push_back(c);
+        std::stable_sort(v.begin(), v.end(), [](const Payment& a, const Payment& b) { return std::tie(a.year, a.month, a.day) < std::tie(b.year, b.month, b.day); });
+        return v; });
     std::vector<Payment> open;                           // what he owes us (never our own cost lines); not-yet-due installments only when asked
     int nFuture = 0;
     for (auto& c : openOnly) {
@@ -1209,38 +1406,45 @@ void DrawRecordPaymentDialog() {
     ImGui::SameLine(); ImGui::TextDisabled(g_rpSel.empty() ? "· τσεκάρετε τι πληρώνει αυτή η είσπραξη" : g_rpManual ? "· τα ποσά τα ορίσατε εσείς" : "· το ποσό μοιράζεται στις τσεκαρισμένες, από τις παλαιότερες");
     long long allocCents = 0;
     if (open.empty()) ImGui::TextDisabled(g_rpUser <= 0 ? "Επιλέξτε πελάτη." : !g_rpOnly.empty() ? "Τίποτα ανοιχτό από αυτά." : "Ο πελάτης δεν χρωστάει τίποτα.");
-    else if (ImGui::BeginTable("rpopen", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0, 220))) {
-        ImGui::TableSetupColumn("##sel", ImGuiTableColumnFlags_WidthFixed, 26);
-        ImGui::TableSetupColumn("Ημ/νία", ImGuiTableColumnFlags_WidthFixed, 95);
-        ImGui::TableSetupColumn("Υπηρεσία", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-        ImGui::TableSetupColumn("Χρέωση", ImGuiTableColumnFlags_WidthFixed, 80);
-        ImGui::TableSetupColumn("Υπόλοιπο", ImGuiTableColumnFlags_WidthFixed, 80);
-        ImGui::TableSetupColumn("Εξοφλείται τώρα", ImGuiTableColumnFlags_WidthFixed, 140);
-        ImGui::TableHeadersRow();
-        for (auto& c : open) {
-            ImGui::PushID(c.id); ImGui::TableNextRow();
+    else {
+        // the open charges, on the list module; the check of what is written goes over every charge, not only the page
+        static const ListColDef cols[] = { { "", ImGuiTableColumnFlags_WidthFixed, 26.0f, false }, LC("Ημ/νία"), LC("Υπηρεσία"), LC("Χρέωση"), LC("Υπόλοιπο"), LC("Εξοφλείται τώρα") };
+        static ListView g;
+        auto text = [](const Payment& c, int k) -> std::string {
+            switch (k) { case 0: return g_rpSel.count(c.id) ? "1" : "0"; case 1: return DateGr(c.year, c.month, c.day);
+                         case 2: return ChargeLabel(c) + (c.status == "future" ? "  (μελλοντική δόση)" : ""); case 3: return FormatMoney(c.amount_due);
+                         case 4: return FormatMoney(c.balance); case 5: { auto it = g_rpAlloc.find(c.id); return it != g_rpAlloc.end() ? it->second.str() : std::string(); } }
+            return std::string(); };
+        auto cell = [&](const Payment& c, int k) {
+            ImGui::PushID(c.id);
             bool sel = g_rpSel.count(c.id) > 0;
-            ImGui::TableSetColumnIndex(0);
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.30f, 0.36f, 0.48f, 1)); const bool tick = ImGui::Checkbox("##sel", &sel); ImGui::PopStyleColor();
-            if (tick) { if (sel) g_rpSel.insert(c.id); else { g_rpSel.erase(c.id); g_rpAlloc.erase(c.id); } g_rpManual = false; g_rpAmtTyped = false; }
-            ImGui::TableSetColumnIndex(1); CellText(DateGr(c.year, c.month, c.day).c_str());
-            ImGui::TableSetColumnIndex(2); CellText((ChargeLabel(c) + (c.status == "future" ? "  (μελλοντική δόση)" : "")).c_str());
-            ImGui::TableSetColumnIndex(3); ImGui::Text("%s", FormatMoney(c.amount_due).c_str());
-            ImGui::TableSetColumnIndex(4); ImGui::Text("%s", FormatMoney(c.balance).c_str());
-            ImGui::TableSetColumnIndex(5);
-            if (!sel) { ImGui::TextDisabled("—"); ImGui::PopID(); continue; }
-            auto& buf = g_rpAlloc[c.id];
-            ImGui::SetNextItemWidth(-1);
-            if (UiInputTextWithHint("##a", "0,00", buf.data, sizeof(buf.data))) g_rpManual = true;
+            if (k == 0) {
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.30f, 0.36f, 0.48f, 1)); const bool tick = ImGui::Checkbox("##sel", &sel); ImGui::PopStyleColor();
+                if (tick) { if (sel) g_rpSel.insert(c.id); else { g_rpSel.erase(c.id); g_rpAlloc.erase(c.id); } g_rpManual = false; g_rpAmtTyped = false; }
+            } else if (k == 5) {
+                if (!sel) ImGui::TextDisabled("—");
+                else {
+                    auto& buf = g_rpAlloc[c.id];
+                    ImGui::SetNextItemWidth(130);
+                    if (UiInputTextWithHint("##a", "0,00", buf.data, sizeof(buf.data))) g_rpManual = true;
+                    double v = 0;
+                    if (!buf.str().empty()) {
+                        if (!ParseMoney(buf.str(), v)) { ImGui::SameLine(); ImGui::TextColored(kInvalidMoneyCol, "!"); }
+                        else if (ToCents(v) > ToCents(c.balance)) ImGui::TextColored(kInvalidMoneyCol, "πάνω από το υπόλοιπο");
+                    }
+                }
+            } else CellText(text(c, k).c_str());
+            ImGui::PopID(); };
+        g.pager.pageSize = std::max(g.pager.pageSize, 25);
+        DrawMiniList("payment_open_charges", g, cols, 6, open, text, cell, [](const Payment&) {});
+        for (auto& c : open) {
+            if (!g_rpSel.count(c.id)) continue;
+            auto it = g_rpAlloc.find(c.id); if (it == g_rpAlloc.end() || it->second.str().empty()) continue;
             double v = 0;
-            if (!buf.str().empty()) {
-                if (!ParseMoney(buf.str(), v)) { ok = false; ImGui::SameLine(); ImGui::TextColored(kInvalidMoneyCol, "!"); }
-                else if (ToCents(v) > ToCents(c.balance)) { ok = false; ImGui::TextColored(kInvalidMoneyCol, "πάνω από το υπόλοιπο"); }
-                else allocCents += ToCents(v);
-            }
-            ImGui::PopID();
+            if (!ParseMoney(it->second.str(), v)) ok = false;
+            else if (ToCents(v) > ToCents(c.balance)) ok = false;
+            else allocCents += ToCents(v);
         }
-        ImGui::EndTable();
     }
     long long rest = ToCents(amount) - allocCents;
     if (rest < 0) { ImGui::TextColored(kInvalidMoneyCol, "Κατανέμετε %s περισσότερα από όσα εισπράχθηκαν.", Eur(FromCents(-rest)).c_str()); ok = false; }
@@ -1282,6 +1486,20 @@ void DrawRecordPaymentDialog() {
         for (auto& [cid, buf] : g_rpAlloc) { double v = 0; if (ParseMoney(buf.str(), v) && ToCents(v) > 0) allocs.push_back({-1, cid, v}); }
         bool withReceipt = g_rpReceipt.issue;
         Receipt rc = ReceiptFromForm(g_rpReceipt, g_rpUser);
+        if (!g_rpFixed.empty()) {        // an apartment: one payment per record its bills are on (usually one)
+            std::map<int, std::vector<Allocation>> by; std::map<int, int> userOf; for (auto& c : open) userOf[c.id] = c.user_id;
+            for (auto& a : allocs) by[userOf.count(a.charge_id) ? userOf[a.charge_id] : g_rpUser].push_back(a);
+            std::vector<FieldDiff> d = { {"Πληρώνει", "-", g_rpFixed}, {"Ποσό", "-", Eur(amount)}, {"Οφειλές που εξοφλούνται", "-", std::to_string(allocs.size())},
+                                         {"Μένει να χρωστάει", "-", Eur(FromCents(stillOwed))}, {"Απόδειξη", "-", ReceiptSummary(g_rpReceipt)} };
+            RequestConfirm("Νέα είσπραξη", d, [m, by, withReceipt, rc]() {
+                for (auto& [uid, al] : by) {
+                    MoneyPayment x = m; x.user_id = uid; long long t = 0; for (auto& a : al) t += ToCents(a.amount); x.amount = FromCents(t);
+                    Receipt r = rc; r.user_id = uid;
+                    if (g_app.conn->recordPayment(x, al, withReceipt ? &r : nullptr) <= 0) { g_rpError = g_app.conn->takeLastError(); if (g_rpError.empty()) g_rpError = "Άγνωστο σφάλμα της βάσης."; return; }
+                }
+            });
+            g_showRecordPay = false; ImGui::CloseCurrentPopup();
+        } else {
         std::vector<FieldDiff> d = { {"Πελάτης", "-", g_app.userName(g_rpUser)}, {"Ποσό", "-", Eur(amount)},
                                      {"Χρεώσεις που εξοφλούνται", "-", std::to_string(allocs.size())},
                                      {"Μένει να χρωστάει", "-", Eur(FromCents(stillOwed))}, {"Απόδειξη", "-", ReceiptSummary(g_rpReceipt)} };
@@ -1292,6 +1510,7 @@ void DrawRecordPaymentDialog() {
         });
         g_showRecordPay = false;
         ImGui::CloseCurrentPopup();
+        }
     }
     ImGui::EndDisabled();
     ImGui::SameLine();

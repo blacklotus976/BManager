@@ -16,7 +16,7 @@ expect Επεξεργασία
 expect Επισκόπηση
 shot A1_apartment_overview
 log ---- A2. owings: untick all, then tick one and collect just that
-click ~Οφειλές
+click ~Χρέη
 wait 3
 click Κανένα
 wait 2

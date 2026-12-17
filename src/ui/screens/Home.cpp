@@ -3,6 +3,7 @@
 // Everything we owe, as one list: which partner, for which service / joint charge, how much is left. Opened by the purple tiles.
 static bool g_showOwed = false;
 void DrawOwedWindow() {
+    if (!kWeOwePartners) g_showOwed = false;
     if (!g_showOwed) return;
     static ListModel<DataConn::PartnerJob> m;
     ImGui::SetNextWindowSize(ImVec2(1180, 560), ImGuiCond_FirstUseEver);
@@ -23,7 +24,8 @@ void DrawOwedWindow() {
     ImGui::End();
 }
 static void HomeFiguresRow(const char* id, const DataConn::HomeFigures& f) {
-    if (!ImGui::BeginTable(id, 4, ImGuiTableFlags_SizingStretchSame)) return;
+    const int nT = kWeOwePartners ? 4 : 2;      // (we pay / owe partners: out of the screen for now)
+    if (!ImGui::BeginTable(id, nT, ImGuiTableFlags_SizingStretchSame)) return;
     ImGui::TableNextRow();
     struct T { const char* l; std::string v; ImVec4 c; std::string s; };
     const double weOwe = MoneySub(f.cost, f.costPaid);
@@ -31,7 +33,7 @@ static void HomeFiguresRow(const char* id, const DataConn::HomeFigures& f) {
                    { "Οφειλές", Eur(f.owed), kColOwed, std::to_string(f.charges) + " χρεώσεις" },
                    { "Πληρωμές", Eur(f.costPaid), kColOut, "από κόστος " + Eur(f.cost) },
                    { "Οφειλόμενα", Eur(weOwe), kColWeOwe, "κόστος απλήρωτο · κλικ" } };
-    for (int i = 0; i < 4; i++) { ImGui::TableNextColumn(); ImGui::PushID(i);
+    for (int i = 0; i < nT; i++) { ImGui::TableNextColumn(); ImGui::PushID(i);
         StatTile(tiles[i].l, tiles[i].v, tiles[i].c, tiles[i].s.c_str(), ImVec2(ImGui::GetContentRegionAvail().x, 104));
         if (i == 3) { if (ImGui::IsItemHovered()) { ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); ImGui::SetTooltip("Λίστα με όλα όσα οφείλουμε"); } if (ImGui::IsItemClicked(0)) g_showOwed = true; }
         ImGui::PopID(); }
@@ -317,7 +319,8 @@ static void DrawHomeScoringPreview() {
         if (ImGui::BeginTabItem("Πελάτες με υπηρεσίες")) { mainTab = 0; ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Πελάτες με συμβάσεις")) { mainTab = 1; ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Ένοικοι πολυκατοικιών")) { mainTab = 2; ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Οφειλές μας")) { mainTab = 3; ImGui::EndTabItem(); }
+        if (kWeOwePartners && ImGui::BeginTabItem("Οφειλές μας")) { mainTab = 3; ImGui::EndTabItem(); }
+        if (!kWeOwePartners && mainTab == 3) mainTab = 0;
         {   const auto& low = lowC.get("", [] { std::vector<DataConn::ManageScore> v; for (auto& m : g_app.conn->manageScores("", "")) if (ToCents(m.deposit) < 0 || (ToCents(m.depositMin) > 0 && ToCents(m.deposit) < ToCents(m.depositMin))) v.push_back(m); return v; });
             lowP = &low;
             const std::string lbl = "Χαμηλά αποθεματικά (" + std::to_string(low.size()) + ")###lowdep";
@@ -655,18 +658,22 @@ void DrawHomeScreen() {
             ImGui::EndPopup();
         }
     }
-    if (ImGui::BeginTable("homemoney", 4, ImGuiTableFlags_SizingStretchSame)) {
+    if (ImGui::BeginTable("homemoney", kWeOwePartners ? 4 : 2, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); HomeTile("Πληρωθήκαμε (περίοδος)", Eur(gotPaidP), kColIn, "υπηρεσίες " + Eur(gotServices) + " · συμβάσεις " + Eur(sp.contracts),
                                            "Ό,τι μπήκε μέσα στην περίοδο για υπηρεσίες (και την αμοιβή διαχείρισης) και συμβάσεις, για όποια χρέωση κι αν ήταν, με τον ΦΠΑ μέσα. Χωρίς τα αποθεματικά των πολυκατοικιών.");
+        if (kWeOwePartners) {
         ImGui::TableNextColumn(); HomeTile("Πληρώσαμε (περίοδος)", Eur(paidOutP), kColOut, "σε συνεργάτες για τις δουλειές μας",
                                            "Ό,τι πληρώσαμε σε συνεργάτες για δουλειές της περιόδου (και όσα τους δώσαμε από εκκαθαρίσεις).");
+        }
         
         ImGui::TableNextColumn(); if (HomeTile("Μας χρωστάνε (όλα τα ανοιχτά)", Eur(owedToUs), kColOwed, "υπηρεσίες " + Eur(servicesOwed) + " · συμβάσεις " + Eur(sp.contractsOwed),
                                                "Όλα τα ανοιχτά τιμολόγια που δεν έχουν εξοφληθεί ακόμα — ανεξάρτητα από την περίοδο. Όταν πληρωθούν, εμφανίζονται στα έσοδα της περιόδου πληρωμής.")) GoToPage(PAGE_SCORING);
                                                
+        if (kWeOwePartners) {
         ImGui::TableNextColumn(); if (HomeTile("Χρωστάμε (όλα τα ανοιχτά)", Eur(weOwe), kColWeOwe, "όλες οι ημερομηνίες · ανοιχτές οφειλές",
                                                "Όλα τα ανοιχτά κόστη προς συνεργάτες (και όσα τους αναλογούν από εκκαθαρίσεις) — ανεξάρτητα από την περίοδο. Κλικ: η λίστα.")) g_showOwed = true;
+        }
         ImGui::EndTable();
     }
     {   // what really stays with us from the money that moved: in − out − the ΦΠΑ of the settled jobs (never ours)

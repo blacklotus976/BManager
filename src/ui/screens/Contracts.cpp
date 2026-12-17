@@ -20,6 +20,58 @@ void CollectInstallments(int userId, const std::vector<DataConn::ContractInstall
     OpenRecordPaymentFor(userId, left, future);
 }
 
+static int SumServiceId() { static int id = 0; if (id == 0) id = g_app.conn->ensureContractSumService(); return id; }
+
+// A final-sum contract: tell it what it was for. One service, a package, or several services (a package is made of them). The money
+// never changes: its total and what was collected are shared by price to each service, and each service's card counts its share.
+static void DrawAssignServices(int cid, const DataConn::Contract& c, const std::vector<DataConn::ContractItem>& split) {
+    struct St { int mode = 0, svc = -1, pkg = -1, add = -1; std::vector<std::pair<int, double>> many; TextBuf name; std::string err; };
+    static std::map<int, St> sts; St& st = sts[cid];
+    if (ImGui::IsWindowAppearing()) { st = St{}; st.name.set("Σύμβαση: " + c.label); for (auto& x : split) st.many.push_back({x.service_id, x.amount}); if (!split.empty()) st.mode = 2; }
+    ImGui::TextWrapped("Τα χρήματα δεν αλλάζουν: το σύνολο %s και όσα πληρώθηκαν (%s) μοιράζονται στις υπηρεσίες ανάλογα με την τιμή τους, και φαίνονται στην καρτέλα της καθεμίας.",
+                       Eur(c.total).c_str(), Eur(c.collected).c_str());
+    ImGui::RadioButton("Μία υπηρεσία", &st.mode, 0); ImGui::SameLine(); ImGui::RadioButton("Πακέτο", &st.mode, 1); ImGui::SameLine(); ImGui::RadioButton("Πολλές υπηρεσίες (γίνεται πακέτο)", &st.mode, 2);
+    std::vector<std::pair<int, double>> w;
+    auto priceOf = [](int sid) { for (auto& x : g_app.services) if (x.id == sid) return x.suggested_price; return 0.0; };
+    if (st.mode == 0) { PickService("asvc", st.svc, 340); if (st.svc > 0) w.push_back({st.svc, 1.0}); }
+    else if (st.mode == 1) { PickPackage("apkg", st.pkg, 340); if (st.pkg > 0) for (auto& x : g_app.conn->getMasterServiceComponents(st.pkg)) w.push_back({x.id, x.suggested_price * std::max(1, x.qty)}); }
+    else {
+        PickService("aadd", st.add, 300); ImGui::SameLine();
+        ImGui::BeginDisabled(st.add <= 0);
+        if (ImGui::Button("+ Προσθήκη")) { bool have = false; for (auto& m : st.many) if (m.first == st.add) have = true; if (!have) st.many.push_back({st.add, priceOf(st.add)}); st.add = -1; }
+        ImGui::EndDisabled();
+        int drop = -1;
+        for (size_t k = 0; k < st.many.size(); k++) {
+            ImGui::PushID((int)k); std::string lbl; for (auto& x : g_app.services) if (x.id == st.many[k].first) lbl = x.label;
+            if (lbl.empty()) lbl = g_app.conn->getServiceById(st.many[k].first).label;
+            ImGui::AlignTextToFramePadding(); CellText(lbl.c_str()); ImGui::SameLine(320); ImGui::SetNextItemWidth(110); InputMoney("βάρος (τιμή)##w", &st.many[k].second);
+            st.many[k].second = std::max(0.0, st.many[k].second);
+            ImGui::SameLine(); if (ImGui::SmallButton("×")) drop = (int)k;
+            ImGui::PopID();
+        }
+        if (drop >= 0) st.many.erase(st.many.begin() + drop);
+        w = st.many;
+        if (w.size() > 1) { ImGui::SetNextItemWidth(340); UiInputText("Όνομα νέου πακέτου", st.name.data, sizeof(st.name.data)); }
+    }
+    if (!w.empty()) {   // the preview: each one's share of the total and of what came in
+        double ws = 0; for (auto& [sid, x] : w) ws += x;
+        SectionTitle("Κατανομή");
+        for (auto& [sid, x] : w) {
+            const double f = ws > 0 ? x / ws : 1.0 / w.size();
+            std::string lbl = g_app.conn->getServiceById(sid).label;
+            ImGui::Text("%s: %s του συνόλου · πληρώθηκαν %s", lbl.c_str(), Eur(FromCents((long long)std::llround(ToCents(c.total) * f))).c_str(), Eur(FromCents((long long)std::llround(ToCents(c.collected) * f))).c_str());
+        }
+    }
+    if (!st.err.empty()) ImGui::TextColored(kColOut, "%s", st.err.c_str());
+    ImGui::BeginDisabled(w.empty());
+    if (FormButton("Αποθήκευση", ImVec2(150, 0))) {
+        if (g_app.conn->assignContractServices(cid, w, st.mode == 1 ? st.pkg : -1, VTrim(st.name.str()))) { g_app.reloadAll(); ImGui::CloseCurrentPopup(); }
+        else st.err = g_app.conn->takeLastError();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine(); if (FormCancel("Άκυρο", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+}
+
 void DrawContractViewWindows() {
     std::vector<int> ids = g_contractViewIds;
     for (size_t w = 0; w < ids.size(); w++) {
@@ -60,8 +112,22 @@ void DrawContractViewWindows() {
             ImGui::EndTable();
         }
         if (ToCents(v.c.cost) > 0) ImGui::TextDisabled("Κόστος για εμάς %s · κέρδος %s", Eur(v.c.cost).c_str(), Eur(MoneySub(v.c.total, v.c.cost)).c_str());
+        bool sumOnly = false; for (auto& i : v.items) if (i.service_id == SumServiceId()) sumOnly = true;
+        if (sumOnly) {
+            static std::map<int, Cached<std::vector<DataConn::ContractItem>>> spc;
+            const auto& split = spc[id].get(std::to_string((int)(ImGui::GetTime() / 2.0)), [&] { return g_app.conn->getContractSplit(id); });
+            if (split.empty()) ImGui::TextColored(kColOwed, "Για: — (τελικό ποσό, χωρίς υπηρεσία ή πακέτο ακόμα)");
+            else {
+                std::string svc; for (auto& i : split) svc += (svc.empty() ? "" : ", ") + i.label + " " + Eur(i.amount);
+                ImGui::TextWrapped("Τελικό ποσό, μοιρασμένο σε: %s%s", svc.c_str(), v.c.source_type == "package" ? (" (πακέτο: " + g_app.conn->getPackageLabel(v.c.source_id) + ")").c_str() : "");
+            }
+            ImGui::SameLine(); if (ImGui::SmallButton(split.empty() ? "Ορισμός υπηρεσιών…" : "Αλλαγή υπηρεσιών…")) ImGui::OpenPopup("Υπηρεσίες σύμβασης");
+            ImGui::SetNextWindowSize(ImVec2(720, 0), ImGuiCond_Appearing);
+            if (BeginModalFit("Υπηρεσίες σύμβασης", nullptr, ImGuiWindowFlags_None)) { DrawAssignServices(id, v.c, split); ImGui::EndPopup(); }
+        } else {
         std::string svc; for (auto& i : v.items) svc += (svc.empty() ? "" : ", ") + i.label + " " + Eur(i.amount);
         ImGui::TextWrapped("Περιλαμβάνει: %s", svc.c_str());
+        }
         ImGui::Separator();
         std::vector<DataConn::ContractInstallment> due;
         for (auto& in : v.inst) if (!in.future && ToCents(in.balance) > 0) due.push_back(in);
@@ -142,8 +208,13 @@ static void DrawContractsList() {
             ImGui::TableSetColumnIndex(0); if (RowClick("##row")) OpenContractView(r.id);
             ImGui::TableSetColumnIndex(P(CT_WHO)); if (LinkCell(r.user_name)) OpenUserProfile(r.user_id);
             ImGui::TableSetColumnIndex(P(CT_LABEL));
+            if (r.source_type == "service" && r.source_id == SumServiceId()) {      // a final sum: no service or package (yet)
+                ImGui::TextDisabled("—"); ImGui::SameLine(); if (LinkCell(r.label)) OpenContractView(r.id);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Τελικό ποσό, χωρίς υπηρεσία ή πακέτο. Ανοίξτε τη σύμβαση για να ορίσετε τι περιλαμβάνει.");
+            } else {
             if (LinkCell(r.label)) { if (r.source_type == "service") OpenServiceDetail(r.source_id); else OpenPackageView(r.source_id); }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(r.source_type == "service" ? "Η υπηρεσία" : "Το πακέτο");
+            }
             if (r.cancelled) { ImGui::SameLine(); ImGui::TextDisabled(ToCents(r.owedNow) > 0 ? "(ακυρωμένη, οφείλει)" : "(ακυρωμένη, ολοκληρώθηκε)"); }
             ImGui::TableSetColumnIndex(P(CT_CREATED)); ImGui::TextDisabled("%s", ShowDate(r.created_at).c_str());
             ImGui::TableSetColumnIndex(P(CT_START)); CellText(DateGr(r.start_date).c_str());
@@ -179,6 +250,7 @@ static void DrawNewContract() {
                 ImGui::PushID(x.id);
                 if (ImGui::SmallButton(lbl.c_str())) {
                     kind = x.source_type == "service" ? 1 : 0; (kind == 0 ? pkg : svc) = x.source_id; lastKind = kind; lastSrc = x.source_id;
+                    for (auto& it : g_app.conn->getContractItems(x.id)) if (it.service_id == SumServiceId()) { kind = 2; lastKind = 2; lastSrc = SumServiceId(); }
                     partner = x.partner_id; months = x.months; nPay = x.installments; ownDates = false;
                     rows.clear();
                     for (auto& it : g_app.conn->getContractItems(x.id)) { Row r; r.id = it.service_id; r.label = it.label; r.price.set(FormatMoney(it.amount)); r.cost.set(FormatMoney(it.cost)); rows.push_back(r); }
@@ -190,8 +262,11 @@ static void DrawNewContract() {
     }
     ImGui::AlignTextToFramePadding(); CellText("Πελάτης:"); ImGui::SameLine(110); PickClient("ctcli", client, 360);
     ImGui::AlignTextToFramePadding(); CellText("Για:"); ImGui::SameLine(110);
-    ImGui::RadioButton("Πακέτο", &kind, 0); ImGui::SameLine(); ImGui::RadioButton("Υπηρεσία", &kind, 1); ImGui::SameLine();
-    if (kind == 0) PickPackage("ctpkg", pkg, 320); else PickService("ctsvc", svc, 320);
+    ImGui::RadioButton("Πακέτο", &kind, 0); ImGui::SameLine(); ImGui::RadioButton("Υπηρεσία", &kind, 1); ImGui::SameLine(); ImGui::RadioButton("Τελικό ποσό", &kind, 2); ImGui::SameLine();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Μόνο ένα συνολικό ποσό, σε δόσεις. Τι περιλαμβάνει ορίζεται αργότερα από την καρτέλα της σύμβασης.");
+    static TextBuf sumLabel;
+    if (kind == 0) PickPackage("ctpkg", pkg, 320); else if (kind == 1) PickService("ctsvc", svc, 320);
+    else { ImGui::SetNextItemWidth(320); UiInputTextWithHint("##ctsumlabel", "περιγραφή, π.χ. Ετήσια συντήρηση", sumLabel.data, sizeof(sumLabel.data)); }
     if (kind == 0) {   // a contract starts from a package: one that does not exist yet is made right here
         static PkgDraft pd;
         ImGui::SameLine();
@@ -218,9 +293,10 @@ static void DrawNewContract() {
         const auto& t = top.get("", [] { return g_app.conn->topContractPackages(6); });
         if (!t.empty()) { ImGui::TextDisabled("Συχνά πακέτα:"); for (auto& [id, label] : t) { ImGui::SameLine(); ImGui::PushID(id); if (ImGui::SmallButton(label.c_str())) pkg = id; ImGui::PopID(); } }
     }
-    const int src = kind == 0 ? pkg : svc;
+    const int src = kind == 0 ? pkg : kind == 1 ? svc : SumServiceId();
     if (kind != lastKind || src != lastSrc) {                  // the services are copied here; prices can be changed for this contract
         lastKind = kind; lastSrc = src; rows.clear();
+        if (kind == 2) { Row r; r.id = SumServiceId(); r.label = "— (τελικό ποσό)"; rows.push_back(r); }
         std::vector<Service> list;
         if (kind == 0 && pkg > 0) list = g_app.conn->getMasterServiceComponents(pkg);
         if (kind == 1 && svc > 0) list.push_back(g_app.conn->getServiceById(svc));
@@ -243,21 +319,30 @@ static void DrawNewContract() {
     }
     long long total = 0, cost = 0; bool ok = true;
     if (rows.empty()) ImGui::TextDisabled("Διαλέξτε πακέτο ή υπηρεσία.");
-    else if (ImGui::BeginTable("ctnewrows", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("Υπηρεσία", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("Τιμή σύμβασης", ImGuiTableColumnFlags_WidthFixed, 120); ImGui::TableSetupColumn("Κόστος μας", ImGuiTableColumnFlags_WidthFixed, 130);
-        ImGui::TableHeadersRow();
-        for (size_t i = 0; i < rows.size(); i++) {
-            ImGui::PushID((int)i); ImGui::TableNextRow();
-            ImGui::TableNextColumn(); CellText(rows[i].label.c_str());
+    else if (kind == 2) {
+        ImGui::AlignTextToFramePadding(); CellText("Τελικό ποσό:"); ImGui::SameLine(110); ImGui::SetNextItemWidth(140); UiInputNumber("€##ctsum", rows[0].price.data, sizeof(rows[0].price.data));
+        double p = 0; if (!rows[0].price.str().empty() && (!ParseMoney(rows[0].price.str(), p) || ToCents(p) < 0)) ok = false; total += ToCents(p);
+    }
+    else {
+        // the contract's lines, on the list module; the check and the sums go over every line, not only the page
+        std::vector<int> idx; for (int i = 0; i < (int)rows.size(); i++) idx.push_back(i);
+        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Τιμή σύμβασης"), LC("Κόστος μας") };
+        static ListView g;
+        auto text = [&](const int& i, int c) -> std::string { // an input column is never empty (the list hides columns nobody filled in)
+            const std::string v = c == 0 ? rows[i].label : c == 1 ? rows[i].price.str() : rows[i].cost.str(); return v.empty() ? std::string("–") : v; };
+        auto cell = [&](const int& i, int c) {
+            ImGui::PushID(i);
+            if (c == 0) CellText(rows[i].label.c_str());
+            else if (c == 1) { ImGui::SetNextItemWidth(115); UiInputNumber("##p", rows[i].price.data, sizeof(rows[i].price.data)); }
+            else { ImGui::SetNextItemWidth(115); UiInputNumber("##c", rows[i].cost.data, sizeof(rows[i].cost.data)); }
+            ImGui::PopID(); };
+        DrawMiniList("contract_new_lines", g, cols, 3, idx, text, cell, [](const int&) {});
+        for (auto& r : rows) {
             double p = 0, q = 0;
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); UiInputNumber("##p", rows[i].price.data, sizeof(rows[i].price.data));
-            if (!ParseMoney(rows[i].price.str(), p) || ToCents(p) < 0) ok = false;
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); UiInputNumber("##c", rows[i].cost.data, sizeof(rows[i].cost.data));
-            if (!rows[i].cost.str().empty() && (!ParseMoney(rows[i].cost.str(), q) || ToCents(q) < 0)) ok = false;
+            if (!ParseMoney(r.price.str(), p) || ToCents(p) < 0) ok = false;
+            if (!r.cost.str().empty() && (!ParseMoney(r.cost.str(), q) || ToCents(q) < 0)) ok = false;
             total += ToCents(p); cost += ToCents(q);
-            ImGui::PopID();
         }
-        ImGui::EndTable();
     }
     if (cost > 0) { ImGui::AlignTextToFramePadding(); CellText("Συνεργάτης:"); ImGui::SameLine(110); { bool none = false; PickPartner("ctpart", partner, 300, &none); if (none) for (auto& r : rows) r.cost.set(""); } }
     const int n = nPay;
@@ -268,7 +353,8 @@ static void DrawNewContract() {
     if (!msg.empty()) ImGui::TextColored(kColOut, "%s", msg.c_str());
     ImGui::BeginDisabled(!ok || client <= 0 || total <= 0 || start.empty());
     if (FormButton("Δημιουργία σύμβασης", ImVec2(200, 0))) {
-        DataConn::Contract c; c.user_id = client; c.source_type = kind == 0 ? "package" : "service"; c.source_id = src; c.start_date = start; c.installments = n; c.months = months; if (ownDates) c.dates = dates; c.notes = notes.str(); c.partner_id = partner;
+        DataConn::Contract c; c.user_id = client; c.source_type = kind == 0 ? "package" : "service"; c.source_id = src;
+        if (kind == 2) c.label = VTrim(sumLabel.str()).empty() ? std::string("Σύμβαση") : VTrim(sumLabel.str()); c.start_date = start; c.installments = n; c.months = months; if (ownDates) c.dates = dates; c.notes = notes.str(); c.partner_id = partner;
         std::vector<DataConn::ContractItem> items;
         for (auto& r : rows) { DataConn::ContractItem it; it.service_id = r.id; it.label = r.label; ParseMoney(r.price.str(), it.amount); if (!r.cost.str().empty()) ParseMoney(r.cost.str(), it.cost); items.push_back(it); }
         if (kind == 0) for (auto& mp : g_app.conn->getMasterServices()) if (mp.id == pkg) c.label = mp.label;
@@ -276,7 +362,7 @@ static void DrawNewContract() {
                                      {"Τιμή σύμβασης", "-", Eur(FromCents(total))}, {"Διάρκεια", "-", std::to_string(months) + " μήνες"}, {"Δόσεις", "-", std::to_string(n)} };
         RequestConfirm("Νέα σύμβαση", d, [c, items]() {
             int id = g_app.conn->addContract(c, items);
-            if (id > 0) { OpenContractView(id); msg.clear(); rows.clear(); lastSrc = -2; pkg = svc = -1; notes.set(""); g_app.reloadAll(); }
+            if (id > 0) { OpenContractView(id); msg.clear(); rows.clear(); lastSrc = -2; pkg = svc = -1; notes.set(""); sumLabel.set(""); g_app.reloadAll(); }
             else msg = g_app.conn->takeLastError();
         });
     }

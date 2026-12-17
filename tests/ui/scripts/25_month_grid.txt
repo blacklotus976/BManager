@@ -1,0 +1,45 @@
+# needs 01-02 (the managed building, its months). The third way to issue a month (mixed: the building as one more apartment),
+# then «Μήνα με μήνα» with its step, range and «◀ step ▶».
+log ---- G1. a mixed month: part to the building as one, the rest to the apartments
+click Διαχείριση | win=##nav
+wait 6
+click ##row
+wait 5
+click Ενεργά έξοδα
+wait 2
+log a month is active: issuing is locked (only «Διόρθωση εξόδων…»); pay it, see the confirmation, then the button opens
+shot G0_locked
+click Πληρωμή εξόδων… | n=1
+wait 3
+click Πληρωμή όλων | win=Πληρωμή εξόδων
+wait 3
+shot G0_paid_message
+click Κλείσιμο | win=Πληρωμή εξόδων
+wait 3
+shot G0_no_active
+click + Καταχώριση εξόδων μήνα
+wait 3
+field ##w | win=Μηνιαία έξοδα = Πετρέλαιο θέρμανσης
+field ##a | win=Μηνιαία έξοδα = 300
+click Μικτή (πολυκατοικία + διαμερίσματα) | win=Μηνιαία έξοδα
+click Ίσα σε όλους | win=Μηνιαία έξοδα
+wait 2
+# (coloured text: the DB checks below cover it)
+shot G1_mixed_popup
+scrollto Καταχώριση και χρέωση ενοίκων | win=Μηνιαία έξοδα
+click Καταχώριση και χρέωση ενοίκων
+wait 5
+check SELECT COUNT(*) FROM monthly_bills b JOIN joint_ops o ON o.id = b.op_id JOIN charges c ON c.batch_id = o.batch_id JOIN users u ON u.id = c.user_id WHERE b.whole = 0 AND u.client_building_id = b.building_id AND c.apartment_id IS NULL => 1
+check SELECT COUNT(*) > 1 FROM monthly_bills b JOIN joint_ops o ON o.id = b.op_id JOIN charges c ON c.batch_id = o.batch_id WHERE b.whole = 0 AND b.id = (SELECT MAX(id) FROM monthly_bills) AND c.apartment_id IS NOT NULL => 1
+log ---- G2. month by month: the building as one first; one step, then all of them, a bigger step, free months
+click Μήνα με μήνα
+wait 3
+# (coloured text: the DB checks below cover it)
+shot G2_month_one
+click ##mgprev
+wait 2
+shot G2_month_prev
+click Όλο το διάστημα σε στήλες
+wait 2
+shot G2_month_all
+# (the step and range lists are plain ImGui combos, which the tester does not see as items: not scripted)

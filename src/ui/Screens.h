@@ -84,7 +84,9 @@ static const ListColDef kClientChargeCols[CC_COUNT] = {
     { "Χρεώθηκε", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },     { "Εισπράξεις", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },
     { "Οφειλές", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },      { "Κόστος", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },
     { "Πληρωμές", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },    { "Κέρδος", ImGuiTableColumnFlags_WidthFixed, 100.0f, true } };
-void OpenRecordPayment(int userId);      // (screens/Charges.cpp)
+void OpenRecordPayment(int userId);
+void OpenRecordPaymentApartment(int buildingId, int apartmentId);
+void RecordPaymentPayerLabel(const std::string& label);   // an apartment pays back (apartmentId <= 0: the building as one)      // (screens/Charges.cpp)
 
 
 // =====================================================================================================
@@ -92,11 +94,13 @@ void OpenRecordPayment(int userId);      // (screens/Charges.cpp)
 // Icons are drawn as shapes (no icon font needed), so they look the same on every machine.
 // =====================================================================================================
 enum Page { PAGE_HOME, PAGE_CLIENTS, PAGE_BUILDINGS, PAGE_APARTMENTS, PAGE_SERVICES, PAGE_JOINT, PAGE_PACKAGES,
-            PAGE_LEDGER, PAGE_OFFERS, PAGE_SEARCH, PAGE_NOTES, PAGE_PARTNERS, PAGE_SETTINGS, PAGE_DASHBOARD, PAGE_CASH, PAGE_SCORING, PAGE_CONTRACTS, PAGE_HISTORY, PAGE_QUICKCHARGE, PAGE_STORAGE, PAGE_STORY };
+            PAGE_LEDGER, PAGE_OFFERS, PAGE_SEARCH, PAGE_NOTES, PAGE_PARTNERS, PAGE_SETTINGS, PAGE_DASHBOARD, PAGE_SCORING, PAGE_CONTRACTS, PAGE_HISTORY, PAGE_QUICKCHARGE, PAGE_STORAGE, PAGE_STORY };
 
 float NavBarH();
 bool NavCompact();                                  // the menu: icons only (true) or icons with their names
 void SetNavCompact(bool on);
+bool WinterDecor();                                 // the winter decorations (Santa hat, lights on the bar); ui_prefs.ini
+void SetWinterDecor(bool on);
 void SetTextScale(float s);
 void TextScaleKeys();                               // Ctrl + / Ctrl - / Ctrl 0                                   // the navigation bar's height (it follows the size of the letters)
 
@@ -153,6 +157,7 @@ struct PkgDraft {
     std::map<int, bool> lineFinal;       // service -> its line is typed as one final amount (not times × price)
     std::map<int, double> lineTotal;     // service -> that final amount
     std::map<int, std::vector<int>> partners;   // service -> a partner per copy (-1 = nobody)
+    std::map<int, DataConn::PackagePayout> payout;   // service -> how its partner gets paid (cost now / later, or an Εκκαθάριση)
     double lineSum(int sid) const;       // the line's money: its final amount, or times × price
     bool fixed = false; double fixedPrice = 0;
     int page = 0;                        // the pick table's page
@@ -238,6 +243,8 @@ std::string OfferTargetText(const Offer& o);
 std::string OfferStateText(const Offer& o, ImVec4& col);
 void DrawOfferDialog();
 void DrawQuality(const char* id, QualityView& v, int onlyUser, float height);
+std::string ClientCategoryText(bool loss, double pay, double owes);
+void ClientCategoryCell(bool loss, double pay, double owes);
 void DrawOffersScreen();
 void DrawClientRanking();
 void PresetOfferClaim(int offerId);     // the next offer box that lists it applies it by itself (picked before, in Χρέωση)
@@ -256,6 +263,7 @@ void DrawQuickChargePage();
 
 // ---- screens/Scoring.cpp -------------------------------------------------------------------------------------
 void ScScore(double v);
+void DrawProfileVerdicts(int userId);      // a client card: category sign + name + why + score (a managed building: also its management)
 ScVerdict FundVerdict(const DataConn::ManageScore& m);
 void DrawScoringScreen();
 

@@ -133,7 +133,7 @@ static const NavItem kNavItems[] = {
     { PAGE_PACKAGES, IC_BOX, "Πακέτα Υπηρεσιών", "Πακέτα" },     { PAGE_CONTRACTS, IC_CONTRACT, "Συμβάσεις", "Συμβάσεις" },
     { PAGE_LEDGER, IC_RECEIPT, kReceipts ? "Χρεώσεις Πληρωμές Αποδείξεις" : "Χρεώσεις Πληρωμές", "Χρεώσεις" },
     { PAGE_SCORING, IC_CHART, "Αξιολόγηση", "Αξιολόγηση" },      { PAGE_PARTNERS, IC_PEOPLE, "Συνεργάτες", "Συνεργάτες" },
-    { PAGE_OFFERS, IC_PERCENT, "Προσφορές", "Προσφορές" },       { PAGE_SEARCH, IC_SEARCH, "Αναζήτηση", "Αναζήτηση" },
+    /* (offers: out of the menu for now)  { PAGE_OFFERS, IC_PERCENT, "Προσφορές", "Προσφορές" }, */  { PAGE_SEARCH, IC_SEARCH, "Αναζήτηση", "Αναζήτηση" },
     { PAGE_NOTES, IC_NOTE, "Σημειώσεις", "Σημειώσεις" },          { PAGE_STORAGE, IC_BOX, "Αποθήκη", "Αποθήκη" },
     { PAGE_STORY, IC_STORY, "Ιστορικό ενεργειών", "Ενέργειες" },
 };
@@ -169,6 +169,65 @@ void TextScaleKeys() {
 static bool g_navCompact = false;
 bool NavCompact() { return g_navCompact; }
 void SetNavCompact(bool on) { g_navCompact = on; }
+// ---- winter decorations (on by default; Settings switches them off) ----
+static bool g_winter = false;   // off until turned on in the settings (then remembered)
+bool WinterDecor() { return g_winter; }
+void SetWinterDecor(bool on) { g_winter = on; }
+// A Santa hat worn on an icon: its fur brim sits across the top at c (s: the hat's width), tilted, the red body curving up and
+// over to the right with a white pompom hanging off the tip. Drawn with a little shading so it reads as cloth, not a flat triangle.
+static void DrawSantaHat(ImDrawList* dl, ImVec2 c, float s) {
+    const float a = -0.32f, ca = std::cos(a), sa = std::sin(a);
+    auto P = [&](float x, float y) { return ImVec2(c.x + x * ca - y * sa, c.y + x * sa + y * ca); };
+    const ImU32 red = IM_COL32(214, 34, 44, 255), redDark = IM_COL32(150, 16, 26, 255), redLight = IM_COL32(240, 80, 80, 255);
+    const ImU32 fur = IM_COL32(250, 250, 252, 255), furShade = IM_COL32(205, 210, 222, 255);
+    const float w = s, h = s * 0.95f;
+    // the body: a curved cone (left edge bows out, the tip bends over to the right and droops)
+    ImVec2 body[12]; int n = 0;
+    body[n++] = P(-w * 0.46f, 0);
+    body[n++] = P(-w * 0.44f, -h * 0.35f); body[n++] = P(-w * 0.30f, -h * 0.70f); body[n++] = P(-w * 0.05f, -h * 0.95f);
+    body[n++] = P(w * 0.25f, -h * 1.02f); body[n++] = P(w * 0.50f, -h * 0.90f); body[n++] = P(w * 0.62f, -h * 0.62f);   // the tip, bent over
+    body[n++] = P(w * 0.48f, -h * 0.66f); body[n++] = P(w * 0.30f, -h * 0.70f);
+    body[n++] = P(w * 0.30f, -h * 0.40f); body[n++] = P(w * 0.46f, 0);
+    dl->AddConcavePolyFilled(body, n, red);
+    // shading: the fold under the bent tip and the right side; a highlight on the left
+    const ImVec2 fold[4] = { P(w * 0.08f, -h * 0.78f), P(w * 0.30f, -h * 0.70f), P(w * 0.30f, -h * 0.40f), P(w * 0.16f, -h * 0.45f) };
+    dl->AddConvexPolyFilled(fold, 4, redDark);
+    dl->AddBezierQuadratic(P(-w * 0.34f, -h * 0.10f), P(-w * 0.32f, -h * 0.55f), P(-w * 0.08f, -h * 0.85f), redLight, std::max(1.5f, s * 0.07f));
+    // the fur brim: a thick rounded band, a soft shadow under it
+    const float bh = s * 0.24f;
+    for (int i = 0; i <= 8; i++) { const float t = (float)i / 8.0f; const ImVec2 q = P(-w * 0.56f + w * 1.12f * t, -bh * 0.15f);
+        dl->AddCircleFilled(ImVec2(q.x, q.y + 1.2f), bh * 0.62f, furShade); }
+    for (int i = 0; i <= 8; i++) { const float t = (float)i / 8.0f; dl->AddCircleFilled(P(-w * 0.56f + w * 1.12f * t, -bh * 0.25f), bh * 0.58f, fur); }
+    // the pompom, hanging off the tip
+    const ImVec2 pp = P(w * 0.64f, -h * 0.52f);
+    dl->AddCircleFilled(ImVec2(pp.x + 0.8f, pp.y + 1.0f), s * 0.17f, furShade);
+    dl->AddCircleFilled(pp, s * 0.16f, fur);
+    dl->AddCircleFilled(ImVec2(pp.x - s * 0.05f, pp.y - s * 0.05f), s * 0.05f, IM_COL32(255, 255, 255, 255));
+}
+// A string of warm lights along the bottom of the bar: a dark green wire sagging between hooks, bulbs that breathe on and off
+// smoothly, each at its own pace, with a soft warm glow (three layers) when lit.
+static void DrawBarLights(ImDrawList* dl, ImVec2 mn, ImVec2 mx) {
+    const float t = (float)ImGui::GetTime(), y0 = mx.y - 6.0f, gap = 36.0f, sag = 5.0f;
+    static const ImU32 kCols[] = { IM_COL32(255, 196, 92, 255), IM_COL32(255, 92, 62, 255), IM_COL32(255, 228, 160, 255), IM_COL32(255, 150, 60, 255),
+                                   IM_COL32(120, 210, 120, 255), IM_COL32(255, 120, 150, 255) };      // amber, warm red, warm white, orange, soft green, rose
+    auto wireY = [&](float x) { const float k = std::fmod(x - mn.x, gap * 2) / (gap * 2); return y0 - sag + sag * 4.0f * k * (1.0f - k); };
+    for (float x = mn.x; x < mx.x; x += 3.0f) dl->AddLine(ImVec2(x, wireY(x)), ImVec2(x + 3.0f, wireY(x + 3.0f)), IM_COL32(34, 70, 40, 255), 1.6f);
+    int i = 0;
+    for (float x = mn.x + gap * 0.5f; x < mx.x; x += gap, i++) {
+        const float yw = wireY(x), ph = (float)(i * 37 % 100) * 0.0628f, sp = 0.55f + (float)(i * 13 % 7) * 0.08f;
+        const float sn = 0.5f + 0.5f * std::sin(t * sp + ph), on = sn * sn * (3.0f - 2.0f * sn);       // smoothstep: lingers lit and dark, glides between
+        const ImU32 c = kCols[i % 6];
+        const int r = (c >> IM_COL32_R_SHIFT) & 255, g = (c >> IM_COL32_G_SHIFT) & 255, b = (c >> IM_COL32_B_SHIFT) & 255;
+        const float k = 0.30f + 0.70f * on;
+        const ImVec2 bc(x, yw + 5.0f);
+        dl->AddCircleFilled(bc, 14.0f, IM_COL32(r, g, b, (int)(22 * on)));          // the glow: wide and faint, then closer and brighter
+        dl->AddCircleFilled(bc, 9.0f, IM_COL32(r, g, b, (int)(45 * on)));
+        dl->AddCircleFilled(bc, 6.0f, IM_COL32(r, g, b, (int)(80 * on)));
+        dl->AddRectFilled(ImVec2(x - 2.0f, yw - 0.5f), ImVec2(x + 2.0f, yw + 2.4f), IM_COL32(50, 62, 50, 255), 1.0f);   // the socket
+        dl->AddEllipseFilled(bc, ImVec2(3.4f, 4.8f), IM_COL32((int)(r * k), (int)(g * k), (int)(b * k), 255), 0.35f * ((i & 1) ? 1 : -1));
+        dl->AddCircleFilled(ImVec2(bc.x - 1.0f, bc.y - 1.6f), 1.1f, IM_COL32(255, 250, 235, (int)(200 * on)));
+    }
+}
 float NavBarH() { return std::floor(g_navCompact ? std::max(50.0f, ImGui::GetFontSize() * 2.8f) : std::max(58.0f, ImGui::GetFontSize() * 3.5f)); }
 
 static const char* PageLabel(int page) {
@@ -232,6 +291,7 @@ void DrawNavBar() {
         const ImU32 col = ImGui::GetColorU32(sel ? ImVec4(0.95f, 0.98f, 1.0f, 1) : hov ? ImVec4(0.88f, 0.92f, 0.98f, 1) : ImVec4(0.74f, 0.79f, 0.86f, 1));
         DrawNavIcon(dl, ImVec2(p.x + w * 0.5f, p.y + barH * (g_navCompact ? 0.5f : 0.37f)), iconS, icon, col);
         if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (w - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, caption);
+        if (g_winter && page == PAGE_HOME) { const float cy = p.y + barH * (g_navCompact ? 0.5f : 0.37f); { const float hs = iconS * 1.05f; float by = cy - iconS * 0.30f; by = std::max(by, p.y + hs * 1.02f + 1.0f); DrawSantaHat(dl, ImVec2(p.x + w * 0.5f + iconS * 0.04f, by), hs); } }
         ImGui::PopID();
     };
     // A group that opens while the mouse is on it: its trigger, and the items it holds beside it (to the left of the trigger).
@@ -268,7 +328,7 @@ void DrawNavBar() {
         const int before = g_page;
         const bool lit = inMore(g_page) || g_page == PAGE_QUICKCHARGE || g_page == PAGE_HISTORY;
         // the dots first, where they always are; the pages open to their right (nothing moves under the mouse)
-        const float tw0 = trigger("Περισσότερα", -1, "Περισσότερα", more, "Προσφορές, Χρεώσεις, Αναζήτηση, Σημειώσεις, Ενέργειες, Χρέωση, Ιστορικό & Ανάλυση");
+        const float tw0 = trigger("Περισσότερα", -1, "Περισσότερα", more, "Χρεώσεις, Αναζήτηση, Σημειώσεις, Ενέργειες, Χρέωση, Ιστορικό & Ανάλυση");
         if (lit && !more.open) dl->AddRectFilled(ImVec2(g0.x, g0.y + barH - 3), ImVec2(g0.x + tw0, g0.y + barH), ImGui::GetColorU32(kColLink));     // the page shown is in here
         float endX = g0.x + tw0;
         if (more.open) {
@@ -350,6 +410,7 @@ void DrawNavBar() {
             ImGui::EndPopup();
         }
     }
+    if (g_winter) { const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize(); DrawBarLights(ImGui::GetWindowDrawList(), wp, ImVec2(wp.x + ws.x, wp.y + ws.y)); }
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);

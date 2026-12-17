@@ -29,23 +29,26 @@ bool DrawPager(Pager& p, const char* id) {
     if (ImGui::ArrowButton("##next", ImGuiDir_Right)) { p.Next(); changed = true; }
     if (!p.HasNext()) ImGui::EndDisabled();
 
-    if (p.autoFit) { ImGui::PopID(); return changed; }
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    CellText("Ανά σελίδα:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(90);
-    static const char* kSizes[] = { "10", "20", "50", "100", "200" };
-    static const int   kSizeVals[] = { 10, 20, 50, 100, 200 };
-    int curIdx = 1;
-    for (int i = 0; i < 5; i++) if (kSizeVals[i] == p.pageSize) curIdx = i;
-    if (ImGui::Combo("##pagesize", &curIdx, kSizes, 5)) {
-        p.pageSize = kSizeVals[curIdx];
-        p.Reset();
-        changed = true;
+    // the page size: «what fits» (the default) or a number the person picks; remembered per list (lists.ini)
+    ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+    CellText("Ανά σελίδα:"); ImGui::SameLine();
+    ImGui::SetNextItemWidth(130);
+    static const int kSizeVals[] = { 0, 5, 10, 20, 50, 100, 200 };
+    const int chosen = p.listId.empty() ? -1 : ListRowsPref(p.listId);
+    const std::string autoLbl = "Όσες χωρούν (" + std::to_string(p.autoRows > 0 ? p.autoRows : p.pageSize) + ")";
+    auto lbl = [&](int v) { return v == 0 ? autoLbl : std::to_string(v); };
+    const int cur = chosen > 0 ? chosen : (chosen == 0 ? 0 : p.pageSize);
+    if (ImGui::BeginCombo("##pagesize", lbl(cur).c_str())) {
+        for (int v : kSizeVals) {
+            if (v == 0 && p.listId.empty()) continue;
+            if (ImGui::Selectable(lbl(v).c_str(), v == cur)) {
+                if (!p.listId.empty()) SetListRowsPref(p.listId, v);
+                if (v > 0) p.pageSize = v; else if (p.autoRows > 0) p.pageSize = p.autoRows;
+                p.Reset(); changed = true;
+            }
+        }
+        ImGui::EndCombo();
     }
-
     ImGui::PopID();
     return changed;
 }
@@ -177,11 +180,13 @@ static void ColApply(const std::string& line, std::vector<int>& order, const Lis
 static std::map<std::string, std::string> g_listPrefs; static std::string g_listPrefsPath; static bool g_listPrefsDirty = false;
 static std::set<std::string> g_addRowLists;                 // lists that have a first row (their menu offers to turn it off)
 bool ListView::AddRowOn(const std::string& listId) { auto it = g_listPrefs.find(listId + ".addrow"); return it == g_listPrefs.end() || it->second != "0"; }
+int ListRowsPref(const std::string& listId) { auto it = g_listPrefs.find(listId + ".rows"); if (it == g_listPrefs.end()) return 0; try { return std::max(0, std::stoi(it->second)); } catch (...) { return 0; } }
+void SetListRowsPref(const std::string& listId, int rows) { if (rows > 0) g_listPrefs[listId + ".rows"] = std::to_string(rows); else g_listPrefs.erase(listId + ".rows"); g_listPrefsDirty = true; }
 static void SetAddRowOn(const std::string& listId, bool on) { g_listPrefs[listId + ".addrow"] = on ? "1" : "0"; g_listPrefsDirty = true; }
 static void ListPrefsSave() {
     if (!g_listPrefsDirty || g_listPrefsPath.empty()) return;
     std::ofstream f(std::filesystem::u8path(g_listPrefsPath), std::ios::trunc); if (!f.is_open()) return;
-    f << "# Ρυθμίσεις κάθε λίστας (από το μενού «...»).  λίστα.addrow = 0: χωρίς την πρώτη γραμμή νέας εγγραφής.\n";
+    f << "# Ρυθμίσεις κάθε λίστας (από το μενού «...»).  λίστα.addrow = 0: χωρίς την πρώτη γραμμή νέας εγγραφής.  λίστα.rows = N: N γραμμές ανά σελίδα (χωρίς: όσες χωρούν).\n";
     for (auto& [k, v] : g_listPrefs) f << k << " = " << v << "\n";
     g_listPrefsDirty = false;
 }
@@ -481,6 +486,7 @@ bool ListView::Begin(const std::string& listId, const char* tableId, const ListC
                       for (auto& c : fc) if (c.legacy) { c.expr = SheetToNames(c.expr, dr, fc); c.legacy = false; }
                       SheetTouch(); } }
     t.nx = (int)SheetColsOf(id_).size();                                 // the list's formula columns, after its own
+    if (!offCols.empty() || !kReceipts) flags |= ImGuiTableFlags_Hideable;     // a column switched off needs a table that can hide columns
     if (!ImGui::BeginTable(tableId, ncols + t.nx + (t.horiz ? 1 : 0), flags, osz)) {
         // not shown: still answer the menu (it lives outside the table)
         if (t.indented) { ImGui::Unindent(t.gutter); t.indented = false; }
@@ -567,6 +573,7 @@ void ListView::SetupColumns(Table& tb) {
     }
     if (!kReceipts)                                          // BM_RECEIPTS off: receipt / document columns are not shown
         for (int pos = 0; pos < n; pos++) if (ListIsDocCol(defs[order[pos]].name)) ImGui::TableSetColumnEnabled(pos, false);
+    for (int pos = 0; pos < n; pos++) if (std::find(offCols.begin(), offCols.end(), order[pos]) != offCols.end()) ImGui::TableSetColumnEnabled(pos, false);
     {   const auto& fcols = SheetColsOf(id_);                             // the formula columns: after the list's own, in their order
         for (int k = 0; k < tb.nx; k++) {
             const std::string lab = (k < (int)fcols.size() ? fcols[k].name : std::string()) + "###lf" + std::to_string(k);
@@ -583,17 +590,26 @@ void ListView::SetupColumns(Table& tb) {
 // Before it: the automatic page size (as many rows as fit), and the measuring of the rows (widths, sums).
 void ListView::HeaderRow(Table& tb) {
     const ListColDef* defs = defs_;
-    if (ImGuiTable* t = ImGui::GetCurrentTable(); autoPage && t && !(t->OuterWindow->Flags & ImGuiWindowFlags_AlwaysAutoResize)) {
+    // The page size. Chosen by the person (lists.ini): that. Else, for a list that sizes itself (autoPage): as many rows as fit
+    // between the table's top and the bottom of the visible window (a list far down a scrolling page: one screen's worth).
+    // Pages and their buttons appear only when there are more rows than that.
+    pager.listId = id_;
+    if (const int chosen = ListRowsPref(id_); chosen > 0) { if (pager.pageSize != chosen) { pager.pageSize = chosen; pager.Reset(); } }
+    else if (ImGuiTable* t = ImGui::GetCurrentTable(); autoPage && t && !(t->OuterWindow->Flags & ImGuiWindowFlags_AlwaysAutoResize)) {
         const float line = ImGui::GetTextLineHeight(), pad = ImGui::GetStyle().CellPadding.y * 2.0f, rowH = line + pad + 1.0f, headH = line * 2.0f + pad + 6.0f;
         const bool scroll = (t->Flags & ImGuiTableFlags_ScrollY) != 0;
         const Sums& ss = SumsOf(id_);
-        const float key = (scroll ? t->OuterRect.GetHeight() : ImGui::GetWindowHeight()) + (float)ss.mode * 0.001f;
-        if (!pager.autoFit || key != pager.autoKey) {
-            const float room = scroll ? t->OuterRect.GetHeight() : ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.4f;
-            const int fit = std::max(5, (int)((room - headH) / rowH) - ((ss.mode == 1 || ss.mode == 2) ? 1 : 0));      // the «Σύνολο» row takes one line
+        ImGuiWindow* w = t->OuterWindow;
+        const float visH = w->InnerClipRect.GetHeight();
+        const float top = t->OuterRect.Min.y - w->InnerClipRect.Min.y + w->Scroll.y;          // the table's top in the window's content (does not move when it scrolls)
+        float room = scroll ? t->OuterRect.GetHeight() : visH - top - ImGui::GetFrameHeightWithSpacing() * 1.6f;
+        if (!scroll && room < visH * 0.45f) room = visH * 0.8f;                                 // far down a long page: a screen's worth
+        const float key = room + (float)ss.mode * 0.001f;
+        if (!pager.autoFit || std::fabs(key - pager.autoKey) > rowH * 0.5f) {
+            pager.autoRows = std::max(5, (int)((room - headH) / rowH) - ((ss.mode == 1 || ss.mode == 2) ? 1 : 0));      // the «Σύνολο» row takes one line
             pager.autoFit = true; pager.autoKey = key;
-            if (fit != pager.pageSize) { pager.offset = pager.offset / fit * fit; pager.pageSize = fit; }
         }
+        if (pager.autoRows != pager.pageSize) { pager.offset = pager.offset / pager.autoRows * pager.autoRows; pager.pageSize = pager.autoRows; }
     }
     tb.enabled.clear();
     for (int d = 0; d < (int)order.size(); d++) tb.enabled.push_back((ImGui::TableGetColumnFlags(d) & ImGuiTableColumnFlags_IsEnabled) ? 1 : 0);
@@ -803,7 +819,7 @@ void ListView::AddRow(const std::vector<int>& writable, const std::function<bool
 // how to fill a cell, when the screen did not say: from its check (the same functions the forms use)
 static std::string AddHowOf(const ListView::AddField& f) {
     if (!f.how.empty()) return f.how;
-    if (!f.choices.empty()) return "Διαλέξτε από τη λίστα.";
+    if (!f.choices.empty() || f.search) return "Διαλέξτε από τη λίστα.";
     using Fn = std::string (*)(const std::string&);
     if (const Fn* p = f.check.target<Fn>()) {
         if (*p == &CheckPhone) return "Τηλέφωνο";
@@ -843,6 +859,7 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
             auto it = v.find(f.col); const std::string t = it == v.end() ? std::string() : it->second;
             std::string why;
             if (!t.empty() && !f.choices.empty() && std::find(f.choices.begin(), f.choices.end(), t) == f.choices.end()) why = "Διαλέξτε από τη λίστα.";
+            else if (!t.empty() && f.search) { const auto m = f.search(t); if (std::find(m.begin(), m.end(), t) == m.end()) why = "Διαλέξτε από τη λίστα."; }
             else if (!t.empty() && f.check) why = f.check(t);
             if (!why.empty()) { if (perCell) (*perCell)[f.col] = why; if (wrong.empty()) wrong = nameOf(f.col) + ": " + why; }
             else if (t.empty() && f.required && f.required(v)) { if (perCell) (*perCell)[f.col] = "Υποχρεωτικό."; missing += (missing.empty() ? "" : ", ") + nameOf(f.col); }
@@ -872,7 +889,7 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
         });
     };
     // the text cells in order, for Tab / Shift+Tab
-    std::vector<int> textCols; for (auto& f : fields) if (f.choices.empty() && !f.extra && Col(f.col)) textCols.push_back(f.col);
+    std::vector<int> textCols; for (auto& f : fields) if (f.choices.empty() && !f.search && !f.extra && Col(f.col)) textCols.push_back(f.col);
     auto step = [&](int from, int dir) {
         for (size_t i = 0; i < textCols.size(); i++) if (textCols[i] == from) return textCols[(i + textCols.size() + dir) % textCols.size()];
         return textCols.empty() ? -1 : textCols[0];
@@ -892,7 +909,7 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
             cur_->idleRect = ImRect(ImVec2(it->WorkRect.Min.x, ImGui::GetItemRectMin().y - ImGui::GetStyle().CellPadding.y), ImVec2(it->WorkRect.Max.x, ImGui::GetItemRectMax().y + ImGui::GetStyle().CellPadding.y));
             if (click || click2) {
                 if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; }
-                else if (!fields.empty() && !fields[0].choices.empty()) { st.choosing = true; st.openChoice = fields[0].col; }
+                else if (!fields.empty() && (!fields[0].choices.empty() || fields[0].search)) { st.choosing = true; st.openChoice = fields[0].col; }
             }
         }
         ImGui::PopID();
@@ -945,14 +962,23 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
                 ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { st.choosing = false; ImGui::CloseCurrentPopup(); }
                 ImGui::EndPopup();
             }
-        } else if (!f.choices.empty()) {                                            // a dropdown: one click opens it
+        } else if (!f.choices.empty() || f.search) {                                // a dropdown: one click opens it
             const std::string shown = (t.empty() ? "+ " + nameOf(c) + (need ? " *" : "") + " (διαλέξτε…)" : t) + "##ch";
             ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? ImVec4(0.95f, 0.75f, 0.35f, 0.9f) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
             if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0)) || st.openChoice == c) { st.editing = -1; st.openChoice = -1; st.choosing = true; ImGui::OpenPopup("##choices"); }
             ImGui::PopStyleColor();
             if (ImGui::BeginPopup("##choices")) {
                 st.choosing = true;
-                for (auto& o : f.choices) if (ImGui::Selectable(o.c_str(), o == t)) { st.vals[c] = o; st.err.clear(); st.choosing = false; if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; } }
+                auto pickIt = [&](const std::string& o) { st.vals[c] = o; st.err.clear(); st.choosing = false; if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; } };
+                if (f.search) {        // a search box: only what matches is asked for (30 at most)
+                    static char q[128] = ""; if (ImGui::IsWindowAppearing()) { q[0] = 0; ImGui::SetKeyboardFocusHere(); }
+                    ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("##chq", "αναζήτηση…", q, sizeof q);
+                    if (!t.empty() && ImGui::Selectable("— κανένας##chnone")) { st.vals[c].clear(); st.err.clear(); st.choosing = false; ImGui::CloseCurrentPopup(); }
+                    const auto m = f.search(q);
+                    if (m.empty()) ImGui::TextDisabled("Κανένα αποτέλεσμα.");
+                    for (auto& o : m) if (ImGui::Selectable(o.c_str(), o == t)) { pickIt(o); ImGui::CloseCurrentPopup(); }
+                } else
+                for (auto& o : f.choices) if (ImGui::Selectable(o.c_str(), o == t)) pickIt(o);
                 ImGui::EndPopup();
             } else if (st.openChoice < 0 && !ImGui::IsPopupOpen("##choices")) st.choosing = false;
         } else if (st.editing == c) {
@@ -1230,7 +1256,10 @@ void ListView::Export(Table& tb, const std::vector<std::vector<std::string>>& ro
                       const std::string& search, int sums, const std::vector<std::vector<double>>* nums) {
     const ListColDef* defs = defs_;
     std::vector<int> cols;                                       // the logical columns, in their place, that are shown and have a name
-    for (size_t d = 0; d < order.size(); d++) { const int l = order[d]; if (d < tb.enabled.size() && !tb.enabled[d]) continue; if (!defs[l].arrows || !defs[l].name[0]) continue; cols.push_back(l); }
+    for (size_t d = 0; d < order.size(); d++) {      // a column hidden only for being empty still goes out (with its empty cells)
+        const int l = order[d];
+        const bool emptyOnly = std::find(emptyOff.begin(), emptyOff.end(), l) != emptyOff.end();
+        if (d < tb.enabled.size() && !tb.enabled[d] && !emptyOnly) continue; if (!defs[l].arrows || !defs[l].name[0]) continue; cols.push_back(l); }
     const bool numbered = IdxOf(id_).on;              // the row numbers go first, as on screen
     xlsx::Sheet sh; sh.filterRow = 1; sh.freezeRows = 1;
     sh.name = title.rfind(" - ") != std::string::npos ? title.substr(title.rfind(" - ") + 3) : title;     // the list's own name (the last part of where it is)

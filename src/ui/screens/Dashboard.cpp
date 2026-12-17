@@ -270,14 +270,14 @@ void DrawDashboardScreen() {
         const double owedToUs = tot.owedIn;
         const double weOwe    = tot.owedOut;
         SectionTitle("Η εικόνα της περιόδου");
-        if (ImGui::BeginTable("dashstats4", 4, ImGuiTableFlags_SizingStretchSame)) {
+        if (ImGui::BeginTable("dashstats4", kWeOwePartners ? 4 : 2, ImGuiTableFlags_SizingStretchSame)) {
             ImGui::TableNextRow();
             struct T { const char* l; double v; ImVec4 c; const char* s; };
             T tl[4] = { { "Εισπράξεις", tot.collected, kColIn, "χρήματα που εισπράχθηκαν από πελάτες" },
                         { "Οφειλές", owedToUs, kColOwed, "χρεώσεις που οφείλουν οι πελάτες" },
                         { "Πληρωμές", tot.paidOut, kColOut, "κόστος που πληρώθηκε σε συνεργάτες" },
                         { "Οφειλόμενα", weOwe, kColWeOwe, "κόστος που οφείλουμε ακόμα" } };
-            for (int k = 0; k < 4; k++) {
+            for (int k = 0; k < (kWeOwePartners ? 4 : 2); k++) {
                 ImGui::TableNextColumn(); ImGui::PushID(k);
                 std::snprintf(buf, sizeof(buf), "%s", Eur(tl[k].v).c_str());
                 StatTile(tl[k].l, buf, tl[k].c, tl[k].s, ImVec2(ImGui::GetContentRegionAvail().x, 96));

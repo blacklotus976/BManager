@@ -1,0 +1,28 @@
+# needs 01-02 (a managed building, a month charged to the building as one, apartments that owe)
+log ---- C1. the building as one: what it owes shows on the Αποθεματικό tab, and it pays back with no client to pick
+click Διαχείριση | win=##nav
+wait 6
+click ##row
+wait 5
+click Αποθεματικό | win=mgwindow
+wait 3
+shot C1_whole_owed
+click Είσπραξη##whole
+wait 3
+shot C1_whole_collect
+click Καταχώριση | win=Νέα είσπραξη
+click Επιβεβαίωση
+wait 5
+check SELECT COUNT(*) FROM charges c JOIN users u ON u.id = c.user_id WHERE u.client_building_id IS NOT NULL AND c.apartment_id IS NULL AND c.direction = 'in' AND c.batch_id IN (SELECT o.batch_id FROM joint_ops o JOIN monthly_bills b ON b.op_id = o.id WHERE b.whole = 1) AND ROUND(c.amount_due - c.amount_paid, 2) > 0 => 0
+log ---- C2. an apartment pays back: the apartment is the payer, its oldest shares are paid, each month shows it
+click Διαμερίσματα & ένοικοι | win=mgwindow
+wait 3
+scrollto Είσπραξη | win=mgwindow | n=1
+click Είσπραξη | win=mgwindow | n=1
+wait 3
+shot C2_apartment_collect
+click Καταχώριση | win=Νέα είσπραξη
+click Επιβεβαίωση
+wait 5
+check SELECT COUNT(*) > 0 FROM allocations a JOIN payments p ON p.id = a.payment_id WHERE p.pay_date = date('now','localtime') AND a.charge_id IN (SELECT id FROM charges WHERE apartment_id IS NOT NULL) => 1
+quit

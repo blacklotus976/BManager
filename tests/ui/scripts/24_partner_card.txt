@@ -1,0 +1,27 @@
+# needs 01 (our partner «Ανελκυστήρες Κρητικός Α.Ε.»). The partner is a tag now: no owings anywhere on his list or card.
+log ---- P1. the partners list: no «Οφειλόμενα», no «Πρόσφατες ενέργειες»
+click Συνεργάτες | win=##nav
+wait 5
+expectno Οφειλόμενα | win=pagecontent
+expectno Πρόσφατες ενέργειες | win=pagecontent
+shot P1_partners_list
+log ---- P2. his card: Επισκόπηση, Κινήσεις, Στατιστικά, the two Εκκαθάριση tabs; no Χρέη
+click Ανελκυστήρες Κρητικός Α.Ε. | win=pagecontent
+wait 6
+expectno Χρέη | win=Καρτέλα συνεργάτη
+expectno Του χρωστάμε | win=Καρτέλα συνεργάτη
+shot P2_partner_overview
+click Κινήσεις | win=Καρτέλα συνεργάτη
+wait 4
+expectno Οφείλουμε | win=Καρτέλα συνεργάτη
+shot P2_partner_moves
+click Στατιστικά | win=Καρτέλα συνεργάτη
+wait 4
+expectno Πληρώσαμε | win=Καρτέλα συνεργάτη
+shot P2_partner_stats
+click Εκκαθάριση δουλειών | win=Καρτέλα συνεργάτη
+wait 4
+shot P2_partner_settle
+click Ιστορικό εκκαθαρίσεων | win=Καρτέλα συνεργάτη
+wait 4
+shot P2_partner_settle_history

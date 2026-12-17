@@ -1,0 +1,70 @@
+# needs 01-04: the charge form as one row once who and what are known; the partner list with a search box; the apartment card
+log ---- Q1. the quick row
+click Περισσότερα | win=##nav
+wait 2
+click Χρέωση | win=##nav
+wait 3
+field ##qcwhoq = Αλεξίου
+wait 3
+click Γιάννης Αλεξίου | win=pagecontent
+click Υπηρεσία | win=pagecontent
+field ##qcwhatq = Απολύμανση
+wait 3
+click Απολύμανση | win=pagecontent
+click Χρέωση ►
+wait 3
+shot Q1_quick_row
+click ~— κανένας | win=Στοιχεία Πληρωμής
+wait 2
+shot Q1_partner_list
+click — κανένας (χωρίς συνεργάτη)
+wait 1
+click Ρυθμίσεις… | win=Στοιχεία Πληρωμής
+wait 2
+shot Q1_settings
+click ~Προϊόντα αποθήκης
+wait 2
+click + Προϊόν αποθήκης
+wait 2
+shot Q1_products_paged
+click OK
+wait 1
+click OK
+wait 1
+click Ρυθμίσεις… | win=Στοιχεία Πληρωμής
+wait 1
+click ~Πλήρης φόρμα
+wait 2
+shot Q1_full_form
+click Ακύρωση | win=Στοιχεία Πληρωμής
+wait 2
+log ---- Q2. an apartment opens its card (Επισκόπηση, Χρέη, Κινήσεις, Στατιστικά)
+click Διαχείριση | win=##nav
+wait 5
+click ##row
+wait 5
+click Διαμερίσματα & ένοικοι
+wait 3
+click ~Α1
+wait 4
+expect Στατιστικά
+click Στατιστικά
+wait 3
+shot Q2_apartment_stats
+click ~Χρέη
+wait 3
+shot Q2_apartment_debts
+click Κινήσεις
+wait 3
+shot Q2_apartment_moves
+closewin Διαμέρισμα Α1
+wait 2
+log ---- Q3. all buildings side by side
+closewin Καρτέλα πολυκατοικίας
+wait 3
+click Όλες οι πολυκατοικίες
+wait 4
+shot Q3_all_buildings
+scrollto Αρχική όψη
+wait 3
+shot Q3_fund_3d

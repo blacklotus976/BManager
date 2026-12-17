@@ -245,3 +245,9 @@ target_link_libraries(make_fruits_db PRIVATE sqlite3_vendored)
 # the fourth database: a small one to explore (3 clients, 1 managed building, 3 services charged to all, 1 contract, 1 partner): make_small_db <folder> -> small.db
 add_executable(make_small_db EXCLUDE_FROM_ALL tools/make_small_db.cpp src/SqliteConn.cpp)
 target_link_libraries(make_small_db PRIVATE sqlite3_vendored)
+# demo databases: a suggested partner for every service and the charges that name none: tag_partners <file.db> ...
+add_executable(tag_partners EXCLUDE_FROM_ALL tools/tag_partners.cpp src/SqliteConn.cpp)
+target_link_libraries(tag_partners PRIVATE sqlite3_vendored)
+# demo database: one managed building lived through 5 months (for «Μήνα με μήνα»): demo_building <file.db>
+add_executable(demo_building EXCLUDE_FROM_ALL tools/demo_building.cpp src/SqliteConn.cpp)
+target_link_libraries(demo_building PRIVATE sqlite3_vendored)

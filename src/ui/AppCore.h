@@ -118,6 +118,9 @@ static const ImVec4 kColLink(0.55f, 0.78f, 1.0f, 1.0f);
 
 static const ImVec4 kColMuted(0.55f, 0.58f, 0.65f, 1.0f);
 
+// We no longer owe partners anything: services are only tagged with the partner who did them (settled later, Εκκαθάριση).
+// Every screen of «what we owe / pay a partner» is behind this switch (the code is kept).
+static const bool kWeOwePartners = false;
 static const ImVec4 kColWeOwe(0.78f, 0.55f, 0.95f, 1.0f);      // what WE still owe (to partners)
 
 // ---------------------------------------------------------------------------

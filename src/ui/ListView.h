@@ -37,6 +37,8 @@ struct Pager {
     int offset   = 0;
     int pageSize = 50;
     bool autoFit = false; float autoKey = -1.0f;      // set by the list header: as many rows as fit, no scrolling
+    int autoRows = 0;                                 // what fits (worked out by the list header)
+    std::string listId;                               // the list's id: its chosen page size is remembered in lists.ini (id.rows = N; none: what fits)
     int total    = 0;
 
     int  CurrentPage() const { return pageSize > 0 ? (offset / pageSize) + 1 : 1; }
@@ -51,6 +53,8 @@ struct Pager {
 };
 // [<]  Σελίδα X / Y  (a–b από N)  [>]: true when the page changed
 bool DrawPager(Pager& p, const char* id);
+int ListRowsPref(const std::string& listId);        // the page size the person chose for a list (0: what fits)
+void SetListRowsPref(const std::string& listId, int rows);
 
 // ---- sorting ------------------------------------------------------------------------------------------------------
 // Several keys at once (first = most important), like a spreadsheet's multi-sort: (logical column, ascending)
@@ -154,6 +158,7 @@ public:
     struct AddField {
         int col = -1;
         std::vector<std::string> choices;                                // not empty: a dropdown of these
+        std::function<std::vector<std::string>(const std::string&)> search; // set: a dropdown with a search box, asking only for what matches (never the whole list)
         std::function<bool(const AddVals&)> required;                    // empty: never
         std::function<std::string(const std::string&)> check;            // empty: anything
         const char* hint = nullptr;                                      // shown in the empty cell («υποχρεωτικό» when needed)
@@ -168,6 +173,8 @@ public:
     void AddRow(const std::vector<int>& writable, const std::function<bool(const AddVals&, std::string& err)>& commit);
     static std::function<bool(const AddVals&)> Always() { return [](const AddVals&) { return true; }; }
     // for lists drawn by DrawMiniListN: set before drawing, the list draws its empty first row (once; cleared when drawn)
+    std::vector<int> offCols;                                            // columns switched off (fields out of the screen for now): never shown, not exported
+    std::vector<int> emptyOff;                                           // columns hidden only because no row has anything in them: the Excel export keeps them
     std::vector<int> offerAddCols; std::vector<AddField> offerAddFields; std::function<bool(const AddVals&, std::string& err)> offerAdd;   // fields: with checks / choices (else just the columns)
     int Pos(int logical) const;                                          // where a column is on screen
     bool Col(int logical) { return ImGui::TableSetColumnIndex(Pos(logical)); }
@@ -384,7 +391,11 @@ struct QualityView { ListView g; char q[128] = ""; std::string from, to; bool bl
 template <class Row, class Text, class Cell, class Click, class Num>
 void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, const std::vector<Row>& all, Text text, Cell cell, Click click, Num num,
                    std::function<std::vector<double>()> dbTotals = {}) {
-    if (g.order.empty()) { for (int i = 0; i < n; i++) g.order.push_back(i); g.pager.pageSize = 10; }
+    if (g.order.empty()) {
+        for (int i = 0; i < n; i++) g.order.push_back(i); g.pager.pageSize = 10;
+        // a list with a date column opens with the most recent first (the person may sort otherwise)
+        if (g.sort.keys.empty()) for (int i = 0; i < n; i++) { const std::string nm = cols[i].name; if (nm.rfind("Ημ", 0) == 0 || nm.rfind("ΗΜ", 0) == 0) { g.sort.keys = { { i, false } }; break; } }
+    }
     ImGui::PushID(id);
     g.DrawClearFilters();
     const std::vector<const Row*> rows = g.Shown(all, text, n);
@@ -397,11 +408,13 @@ void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, c
     const float listH = n > 7 ? ImGui::GetTextLineHeight() * 2.0f + ImGui::GetStyle().CellPadding.y * 2.0f + 8.0f
                               + shownRows * (ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f + 1.0f) + ImGui::GetStyle().ScrollbarSize + 4.0f : 0.0f;
     if (g.Begin(id, "##list", cols, n, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable | (n > 7 ? ImGuiTableFlags_ScrollX : 0), ImVec2(0, listH))) {
+        g.emptyOff.clear();
         if (!all.empty()) for (int c = 0; c < n; c++) {
             if (!cols[c].arrows) continue;
             bool any = false; int seen = 0;
             for (auto& r : all) { if (++seen > 500) { any = true; break; } if (!text(r, c).empty()) { any = true; break; } }
             if (g.offerAdd && (std::find(g.offerAddCols.begin(), g.offerAddCols.end(), c) != g.offerAddCols.end() || std::any_of(g.offerAddFields.begin(), g.offerAddFields.end(), [c](const ListView::AddField& f) { return f.col == c; }))) any = true;   // a column to write in stays
+            if (!any) g.emptyOff.push_back(c);
             ImGui::TableSetColumnEnabled(g.Pos(c), any && (kReceipts || !ListIsDocCol(cols[c].name)));
         }
         if (g.offerAdd) { auto commit = std::move(g.offerAdd); g.offerAdd = {}; if (!g.offerAddFields.empty()) g.AddRow(g.offerAddFields, commit); else g.AddRow(g.offerAddCols, commit); }

@@ -18,6 +18,7 @@ void OpenPayOut(const DataConn::PartnerJob& j);
 void OpenAddUser();
 void OpenEditUser(const User& u);
 void OpenUserProfile(int id);
+void OpenBuildingEdit(int bid);           // a building's details (from its management page; the end of managing is in there)
 
 // ---- screens/Contracts.cpp -----------------------------------------------------------------------------------
 void OpenContractView(int id);

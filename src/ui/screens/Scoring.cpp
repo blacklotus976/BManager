@@ -59,6 +59,13 @@ static ScVerdict ClientVerdict(bool loss, double pay, double owes) {
     if (!loss && v.lv == SC_BAD) v.why = "Κακός πληρωτής"; else if (v.lv == SC_LATE) v.why = "Χρωστάει " + Eur(owes); else if (v.lv == SC_GOOD) v.why = "Καλός πελάτης";
     return v;
 }
+// the client's category in a list cell (the badge and its words), as the Αξιολόγηση page shows it
+std::string ClientCategoryText(bool loss, double pay, double owes) { return ClientVerdict(loss, pay, owes).why; }
+void ClientCategoryCell(bool loss, double pay, double owes) {
+    const ScVerdict v = ClientVerdict(loss, pay, owes);
+    ScBadge(v.lv); ImGui::SameLine(0, 4); ImGui::TextColored(ScColor(v.lv), "%s", v.why.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Κατηγορία: %s", kScName[v.lv]);
+}
 static ScVerdict ResidentVerdict(double pay, double owes) {
     ScVerdict v = ScJudge(false, "", pay, owes);
     if (v.lv == SC_BAD) v.why = "Κακός πληρωτής"; else if (v.lv == SC_LATE) v.why = "Χρωστάει " + Eur(owes); else v.why = "Καλός πληρωτής";
@@ -407,7 +414,7 @@ static void DrawProfitAnalysis(bool services) {
         char m[48]; std::snprintf(m, sizeof(m), "περιθώριο %.0f%%", margin(tot.charged, tot.cost));
         tile("Χρεώσαμε", Eur(tot.charged), ImVec4(0.55f, 0.65f, 1.0f, 1), nullptr); tile("Κόστος", Eur(tot.cost), kColOut, nullptr);
         tile("Κέρδος", Eur(MoneySub(tot.charged, tot.cost)), tot.charged >= tot.cost ? kColIn : kColOut, m);
-        tile("Μας χρωστούν", Eur(tot.owed), tot.owed > 0.005 ? kColOwed : kColMuted, nullptr); tile("Χρωστάμε", Eur(tot.costOwed), tot.costOwed > 0.005 ? kColWeOwe : kColMuted, nullptr);
+        tile("Μας χρωστούν", Eur(tot.owed), tot.owed > 0.005 ? kColOwed : kColMuted, nullptr); if (kWeOwePartners) tile("Χρωστάμε", Eur(tot.costOwed), tot.costOwed > 0.005 ? kColWeOwe : kColMuted, nullptr);
         ImGui::EndTable();
     }
     if (!services) {   struct K { const char* n; Sum* s; } ks[2] = { {"Πακέτα", &byK[1]}, {"Συμβάσεις", &byK[2]} };
@@ -553,4 +560,36 @@ void DrawScoringScreen() {
         ImGui::EndTabBar();
     }
     g_scoringTab = -1; // Reset after use
+}
+
+// On a client's card: the category (its sign and its name), why, and the score. A managed building gets two: as a client of
+// ours, and its management (the fund). All-time, the same rule as the Αξιολόγηση page.
+void DrawProfileVerdicts(int userId) {
+    struct V { bool any = false; ScVerdict v; double score = -1; std::string what; };
+    struct Both { V client, manage; };
+    static std::map<int, Cached<Both>> cache;
+    const User u = g_app.conn->getUserById(userId);
+    const Both& b = cache[userId].get(std::to_string((int)(ImGui::GetTime() / 5.0)), [&] {
+        Both x;
+        for (auto& r : g_app.conn->clientQuality(userId, "", "")) if (r.user_id == userId && r.chargesClient > 0) {
+            const double pay = DataConn::QualityRow::OnTime(r.onTimeClient, r.dueClient);
+            x.client.any = true; x.client.v = ClientVerdict(MoneySub(r.income, r.cost) < -0.005, pay, r.openClient);
+            x.client.score = pay; x.client.what = "Ως πελάτης";
+        }
+        if (u.kind == "building" && u.client_building_id > 0 && g_app.conn->isBuildingManaged(u.client_building_id))
+            for (auto& m : g_app.conn->manageScores("", "")) if (m.building_id == u.client_building_id) {
+                x.manage.any = true; x.manage.v = FundVerdict(m); x.manage.what = "Διαχείριση (αποθεματικό)";
+                double on = 0, due = 0; for (auto& q : g_app.conn->residentQuality("", "")) if (q.building_id == m.building_id) { on += q.onTime; due += q.due; }
+                x.manage.score = DataConn::QualityRow::OnTime(on, due);
+            }
+        return x; });
+    auto one = [](const V& v, const char* scoreWord) {
+        ImGui::TextDisabled("%s:", v.what.c_str()); ImGui::SameLine();
+        ScBadge(v.v.lv, ImGui::GetTextLineHeight() * 1.15f); ImGui::SameLine();
+        ImGui::TextColored(ScColor(v.v.lv), "%s", kScName[v.v.lv]); ImGui::SameLine();
+        ImGui::TextDisabled("· %s · %s", v.v.why.c_str(), scoreWord); ImGui::SameLine(0, 4); ScScore(v.score);
+    };
+    if (!b.client.any && !b.manage.any) { ImGui::TextDisabled("Τίποτα να αξιολογηθεί ακόμα."); return; }
+    if (b.client.any) one(b.client, "βαθμός πληρωμής");
+    if (b.manage.any) one(b.manage, "βαθμός πληρωμής ενοίκων");
 }

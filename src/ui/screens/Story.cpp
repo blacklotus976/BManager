@@ -199,22 +199,24 @@ void DrawActionRecords(const Action& a) {
         ImGui::TextColored(ActionColor(r.action), "%s", ActionWord(r.action));
         ImGui::SameLine(); CellText((std::string(TableName(r.table)) + " #" + std::to_string(r.recordId)).c_str());
         const auto before = FlatJson(r.oldData), after = FlatJson(r.newData);
-        if (ImGui::BeginTable("##f", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Πεδίο", ImGuiTableColumnFlags_WidthStretch, 0.8f);
-            ImGui::TableSetupColumn("Πριν", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-            ImGui::TableSetupColumn("Μετά", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-            ImGui::TableHeadersRow();
-            const auto& keys = after.empty() ? before : after;
-            for (auto& [fk, fv] : keys) {
-                const std::string b = Field(before, fk.c_str()), n = Field(after, fk.c_str());
-                if (r.action == "UPDATE" && b == n) continue;
+        {   // the changed fields, on the list module
+            std::vector<std::string> fields;
+            for (auto& [fk, fv] : (after.empty() ? before : after)) {
                 if (fk == "id" || fk == "created_at") continue;
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", FieldName(fk).c_str());
-                ImGui::TableNextColumn(); if (r.action == "INSERT") ImGui::TextDisabled("—"); else CellText(Shown(fk, b).c_str());
-                ImGui::TableNextColumn(); if (r.action == "DELETE") ImGui::TextDisabled("—"); else ImGui::TextColored(r.action == "UPDATE" ? kColOwed : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", Shown(fk, n).c_str());
+                if (r.action == "UPDATE" && Field(before, fk.c_str()) == Field(after, fk.c_str())) continue;
+                fields.push_back(fk);
             }
-            ImGui::EndTable();
+            static const ListColDef cols[] = { LC("Πεδίο"), LC("Πριν"), LC("Μετά") };
+            static std::map<int, ListView> views; ListView& g = views[k];
+            auto text = [&](const std::string& fk, int c) -> std::string {
+                if (c == 0) return FieldName(fk);
+                if (c == 1) return r.action == "INSERT" ? std::string() : Shown(fk, Field(before, fk.c_str()));
+                return r.action == "DELETE" ? std::string() : Shown(fk, Field(after, fk.c_str())); };
+            auto cell = [&](const std::string& fk, int c) {
+                if (c == 0) ImGui::TextDisabled("%s", FieldName(fk).c_str());
+                else if (c == 1) { if (r.action == "INSERT") ImGui::TextDisabled("—"); else CellText(text(fk, 1).c_str()); }
+                else { if (r.action == "DELETE") ImGui::TextDisabled("—"); else ImGui::TextColored(r.action == "UPDATE" ? kColOwed : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", text(fk, 2).c_str()); } };
+            DrawMiniList("story_fields", g, cols, 3, fields, text, cell, [](const std::string&) {});
         }
         ImGui::Spacing();
         ImGui::PopID();
@@ -230,45 +232,42 @@ EditState g_edit;
 std::vector<int> DrawChargeEditor(const std::vector<EditLine>& lines, bool laterFill, bool& blocked) {
     std::vector<int> changed; blocked = false;
     double sumDue[2] = { 0, 0 }, sumNew[2] = { 0, 0 };
-    const ImGuiTableFlags fl = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
-    if (ImGui::BeginTable("##edit", laterFill ? 8 : 7, fl)) {
-        ImGui::TableSetupColumn("Γραμμή", ImGuiTableColumnFlags_WidthStretch, 1.6f);
-        ImGui::TableSetupColumn("Ημ/νία", ImGuiTableColumnFlags_WidthStretch, 0.7f);
-        ImGui::TableSetupColumn("Ποσό τώρα", ImGuiTableColumnFlags_WidthStretch, 0.7f);
-        ImGui::TableSetupColumn("Πληρώθηκε τώρα", ImGuiTableColumnFlags_WidthStretch, 0.7f);
-        ImGui::TableSetupColumn("Νέο ποσό", ImGuiTableColumnFlags_WidthStretch, 0.9f);
-        ImGui::TableSetupColumn("Νέο πληρωμένο", ImGuiTableColumnFlags_WidthStretch, 0.9f);
-        ImGui::TableSetupColumn("Οφείλεται μετά", ImGuiTableColumnFlags_WidthStretch, 0.7f);
-        if (laterFill) ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.6f);
-        ImGui::TableHeadersRow();
-        for (size_t i = 0; i < lines.size(); i++) {
-            const auto& l = lines[i];
-            auto& v = g_edit.v.try_emplace(l.chargeId, l.due, l.paid).first->second;
-            ImGui::PushID(l.chargeId);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn(); if (l.out) ImGui::TextColored(kColOut, "%s", l.what.c_str()); else CellText(l.what.c_str());
-            ImGui::TableNextColumn(); CellText(ShowDate(l.date).c_str());
-            ImGui::TableNextColumn(); CellText(Eur(l.due).c_str());
-            ImGui::TableNextColumn(); CellText(Eur(l.paid).c_str());
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); ImGui::InputDouble("##due", &v.first, 0, 0, "%.2f");
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); ImGui::InputDouble("##paid", &v.second, 0, 0, "%.2f");
-            v.first = std::max(0.0, std::round(v.first * 100) / 100); v.second = std::max(0.0, std::round(v.second * 100) / 100);
-            ImGui::TableNextColumn();
-            const double owed = v.first - v.second;
-            if (owed < -0.004) { ImGui::TextColored(kColOut, "%s", Eur(owed).c_str()); blocked = true;
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Έχουν πληρωθεί %s, περισσότερα από το νέο ποσό.\nΜειώστε και το «Νέο πληρωμένο» (τα χρήματα επιστρέφονται / διορθώνεται η είσπραξη).", Eur(v.second).c_str()); }
-            else CellText(Eur(owed).c_str());
-            if (laterFill) {
-                ImGui::TableNextColumn();
-                if (ImGui::SmallButton("Ίδιο ποσό στους επόμενους")) for (size_t j = i + 1; j < lines.size(); j++) if (lines[j].what == l.what && lines[j].out == l.out) g_edit.v.try_emplace(lines[j].chargeId, lines[j].due, lines[j].paid).first->second.first = v.first;
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το νέο ποσό αυτού του μήνα μπαίνει και σε όλους τους επόμενους μήνες της ίδιας υπηρεσίας (το πληρωμένο τους μένει όπως είναι).");
-            }
-            const bool ch = std::llround(v.first * 100) != std::llround(l.due * 100) || std::llround(v.second * 100) != std::llround(l.paid * 100);
-            if (ch) changed.push_back(l.chargeId);
-            sumDue[l.out] += l.due; sumNew[l.out] += v.first;
-            ImGui::PopID();
+    // the lines on the list module; the new amounts are kept in g_edit, the checks and sums go over every line
+    for (auto& l : lines) g_edit.v.try_emplace(l.chargeId, l.due, l.paid);
+    std::vector<int> idx; for (int i = 0; i < (int)lines.size(); i++) idx.push_back(i);
+    static const ListColDef cols[] = { LC("Γραμμή"), LC("Ημ/νία"), LC("Ποσό τώρα"), LC("Πληρώθηκε τώρα"), LC("Νέο ποσό"), LC("Νέο πληρωμένο"), LC("Οφείλεται μετά"), LCA };
+    static std::map<int, ListView> views; ListView& gv = views[laterFill ? 1 : 0];
+    auto text = [&](const int& i, int c) -> std::string {
+        const auto& l = lines[i]; const auto& v = g_edit.v[l.chargeId];
+        switch (c) { case 0: return l.what; case 1: return ShowDate(l.date); case 2: return Eur(l.due); case 3: return Eur(l.paid);
+                     case 4: return Eur(v.first); case 5: return Eur(v.second); case 6: return Eur(v.first - v.second); }
+        return std::string(); };
+    auto cell = [&](const int& i, int c) {
+        const auto& l = lines[i]; auto& v = g_edit.v[l.chargeId];
+        ImGui::PushID(l.chargeId);
+        switch (c) {
+        case 0: if (l.out) ImGui::TextColored(kColOut, "%s", l.what.c_str()); else CellText(l.what.c_str()); break;
+        case 4: ImGui::SetNextItemWidth(110); ImGui::InputDouble("##due", &v.first, 0, 0, "%.2f"); break;
+        case 5: ImGui::SetNextItemWidth(110); ImGui::InputDouble("##paid", &v.second, 0, 0, "%.2f"); break;
+        case 6: { const double owed = v.first - v.second;
+                  if (owed < -0.004) { ImGui::TextColored(kColOut, "%s", Eur(owed).c_str());
+                      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Έχουν πληρωθεί %s, περισσότερα από το νέο ποσό.\nΜειώστε και το «Νέο πληρωμένο» (τα χρήματα επιστρέφονται / διορθώνεται η είσπραξη).", Eur(v.second).c_str()); }
+                  else CellText(Eur(owed).c_str()); break; }
+        case 7: if (laterFill) {
+                    if (ImGui::SmallButton("Ίδιο ποσό στους επόμενους")) for (size_t j = (size_t)i + 1; j < lines.size(); j++) if (lines[j].what == l.what && lines[j].out == l.out) g_edit.v.try_emplace(lines[j].chargeId, lines[j].due, lines[j].paid).first->second.first = v.first;
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το νέο ποσό αυτού του μήνα μπαίνει και σε όλους τους επόμενους μήνες της ίδιας υπηρεσίας (το πληρωμένο τους μένει όπως είναι).");
+                } break;
+        default: CellText(text(i, c).c_str()); break;
         }
-        ImGui::EndTable();
+        ImGui::PopID(); };
+    DrawMiniList("charge_correction", gv, cols, laterFill ? 8 : 7, idx, text, cell, [](const int&) {});
+    for (auto& l : lines) {
+        auto& v = g_edit.v[l.chargeId];
+        v.first = std::max(0.0, std::round(v.first * 100) / 100); v.second = std::max(0.0, std::round(v.second * 100) / 100);
+        if (v.first - v.second < -0.004) blocked = true;
+        const bool ch = std::llround(v.first * 100) != std::llround(l.due * 100) || std::llround(v.second * 100) != std::llround(l.paid * 100);
+        if (ch) changed.push_back(l.chargeId);
+        sumDue[l.out] += l.due; sumNew[l.out] += v.first;
     }
     // the whole: what the client pays, what it costs us, what is left for us
     const double profitNow = sumDue[0] - sumDue[1], profitNew = sumNew[0] - sumNew[1];
@@ -349,19 +348,18 @@ void DrawSubject(const Subject& s) {
         SectionTitle("Τώρα, ανά μήνα");
         const auto inst = g_app.conn->getContractInstallments(s.id);
         double due = 0, paid = 0;
-        if (ImGui::BeginTable("##months", 5, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Μήνας"); ImGui::TableSetupColumn("Ποσό"); ImGui::TableSetupColumn("Πληρώθηκε"); ImGui::TableSetupColumn("Οφείλεται"); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
-            for (auto& m : inst) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn(); CellText(ShowDate(m.date).c_str());
-                ImGui::TableNextColumn(); CellText(Eur(m.due).c_str());
-                ImGui::TableNextColumn(); CellText(Eur(m.paid).c_str());
-                ImGui::TableNextColumn(); if (m.balance > 0.004 && !m.future) ImGui::TextColored(kColOwed, "%s", Eur(m.balance).c_str()); else CellText(Eur(m.balance).c_str());
-                ImGui::TableNextColumn(); if (m.future) ImGui::TextDisabled("προγραμματισμένη");
-                due += m.due; paid += m.paid;
-            }
-            ImGui::EndTable();
+        {   // the contract's months, on the list module
+            for (auto& m : inst) { due += m.due; paid += m.paid; }
+            static const ListColDef cols[] = { LC("Μήνας"), LC("Ποσό"), LC("Πληρώθηκε"), LC("Οφείλεται"), LC("Κατάσταση") };
+            static ListView g;
+            auto text = [](const auto& m, int c) -> std::string {
+                switch (c) { case 0: return ShowDate(m.date); case 1: return Eur(m.due); case 2: return Eur(m.paid); case 3: return Eur(m.balance); case 4: return m.future ? "προγραμματισμένη" : ""; }
+                return std::string(); };
+            auto cell = [&](const auto& m, int c) {
+                if (c == 3 && m.balance > 0.004 && !m.future) ImGui::TextColored(kColOwed, "%s", Eur(m.balance).c_str());
+                else if (c == 4) { if (m.future) ImGui::TextDisabled("προγραμματισμένη"); }
+                else CellText(text(m, c).c_str()); };
+            DrawMiniList("story_contract_months", g, cols, 5, inst, text, cell, [](const auto&) {});
         }
         ImGui::Text("Σύνολο %s · πληρώθηκαν %s · μένουν %s%s", Eur(due).c_str(), Eur(paid).c_str(), Eur(due - paid).c_str(), k.cancelled ? " · ακυρωμένη" : "");
         SectionTitle("Διόρθωση");

@@ -64,8 +64,8 @@ click ΑΠΟΦΡΑΞΗ | win=pagecontent
 shot J1b_chosen
 click Χρέωση ►
 wait 3
-field Οφειλόμενο ποσό | win=Στοιχεία Πληρωμής = 120
-field Πληρωμένο ποσό | win=Στοιχεία Πληρωμής = 0
+field ##qdue | win=Στοιχεία Πληρωμής = 120
+field ##qpaid | win=Στοιχεία Πληρωμής = 0
 click Αποθήκευση | win=Στοιχεία Πληρωμής
 click Επιβεβαίωση
 wait 5

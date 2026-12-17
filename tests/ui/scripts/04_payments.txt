@@ -68,11 +68,8 @@ field ##qcwhatq = Απολύμανση
 wait 3
 click Απολύμανση | win=pagecontent
 click Χρέωση ►
-field Οφειλόμενο ποσό | win=Στοιχεία Πληρωμής = 60
-field Πληρωμένο ποσό | win=Στοιχεία Πληρωμής = 60
-field Κόστος για εμάς | win=Στοιχεία Πληρωμής = 25
-click Μέρος τώρα / αργότερα##cplater | win=Στοιχεία Πληρωμής
-field Πληρωμές από το κόστος τώρα | win=Στοιχεία Πληρωμής = 0
+field ##qdue | win=Στοιχεία Πληρωμής = 60
+field ##qpaid | win=Στοιχεία Πληρωμής = 60
 click ~Απόδειξη είσπραξης: όχι | win=Στοιχεία Πληρωμής
 click Έκδοση απόδειξης | win=Στοιχεία Πληρωμής
 click Επιλογή ημερομηνίας... | win=Στοιχεία Πληρωμής
@@ -84,31 +81,13 @@ click Αποθήκευση | win=Στοιχεία Πληρωμής
 click Επιβεβαίωση
 wait 5
 check SELECT COUNT(*) FROM receipts WHERE status = 'issued' => 4
-check SELECT COUNT(*) FROM charges WHERE direction = 'out' AND contract_id IS NULL AND status = 'pending' => 1
 
-log ---- D6. paying our partner for that cost, with his invoice (number and date)
+# (D6, paying our partner a cost with his invoice: services have no cost on the charge any more; the partner is settled later)
+log ---- D7. the receipts list shows them
 click Περισσότερα | win=##nav
 wait 2
 click Χρεώσεις Πληρωμές Αποδείξεις | win=##nav
-click Πληρωμές | win=pagecontent
-click Συνεργάτες (κόστη μας) | win=pagecontent
 wait 3
-click Πληρωμή | win=pagecontent | n=1
-wait 2
-click ~Παραστατικό συνεργάτη | win=Πληρωμή προς συνεργάτη
-click Τιμολόγιο | win=Πληρωμή προς συνεργάτη
-field Αριθμός | win=Πληρωμή προς συνεργάτη = ΤΠ-1043
-click {dmy} | win=Πληρωμή προς συνεργάτη | n=2
-click {d}
-click OK
-wait 2
-shot D6_pay_partner
-click Πληρωμή | win=Πληρωμή προς συνεργάτη
-wait 5
-check SELECT COUNT(*) FROM partner_docs => 1
-check SELECT COUNT(*) FROM charges WHERE direction = 'out' AND contract_id IS NULL AND status = 'paid' => 1
-
-log ---- D7. the receipts list shows them
 click Αποδείξεις | win=pagecontent
 wait 3
 shot D7_receipts

@@ -37,7 +37,6 @@ click ~Συνεργάτες πολυκατοικιών | win=pagecontent
 wait 4
 shot Q1_bpartners
 log the advanced filter: only the ones we owe
-click Μόνο όσοι τους χρωστάμε
 wait 4
 shot Q1b_bpartners_owed
 log ---- Q2. Διαχείριση narrowed to monthly expenses: each month with its reasons

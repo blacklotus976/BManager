@@ -198,10 +198,11 @@ static void DrawOffersListTab() {
 // Speed index 0-100: every payment counts with its OWN amount and delay (weight 2^(-days/30): paid at once = 1, after a month 1/2,
 // after two months 1/4...); what is still unpaid counts as if paid 30 days from today. index = 100 * sum(amount*weight) / sum(amount).
 void DrawQuality(const char* id, QualityView& v, int onlyUser, float height) {
-    enum { QC_NAME, S_INC, S_PSC, S_DAYS, S_IDX, S_WORTH, S_OWE, J_INC, J_DAYS, J_IDX, J_OWE, T_INC, T_DAYS, T_IDX, T_OWE, QC_ACT, QC_COUNT };
+    enum { QC_NAME, QC_CAT, S_INC, S_PSC, S_DAYS, S_IDX, S_WORTH, S_OWE, J_INC, J_DAYS, J_IDX, J_OWE, T_INC, T_DAYS, T_IDX, T_OWE, QC_ACT, QC_COUNT };
     // compact: short names (the group is the prefix: Πελ = as a client, Πολ = building, Σύν = all together), widths scaled to the page
     static ListColDef cols[QC_COUNT] = {
         { "Πελάτης", ImGuiTableColumnFlags_WidthFixed, 190.0f, true },
+        { "Κατηγορία", ImGuiTableColumnFlags_WidthFixed, 170.0f, true },
         { "Πελ·Κέρδος", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },   { "Πελ·Βαθμός κέρδους", ImGuiTableColumnFlags_WidthFixed, 120.0f, true },
         { "Πελ·Μέρες", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },
         { "Πελ·Βαθμός πληρωμής", ImGuiTableColumnFlags_WidthFixed, 130.0f, true },
@@ -285,7 +286,7 @@ void DrawQuality(const char* id, QualityView& v, int onlyUser, float height) {
         auto days = [](const Blk& b) { return b.any && b.hasDays ? ListNum(b.days) : std::string(); };
         auto idx = [](const Blk& b) { return b.any ? ListNum(b.idx) : std::string(); };
         auto eur = [](const Blk& b, double v) { return b.any ? Eur(v) : std::string(); };
-        switch (c) { case QC_NAME: return r.name; case S_INC: return eur(r.s, r.s.inc); case S_PSC: return r.s.any ? ListNum(r.s.psc) : std::string(); case S_DAYS: return days(r.s); case S_IDX: return idx(r.s); case S_WORTH: return r.s.any ? ListNum(r.s.worth) : std::string(); case S_OWE: return eur(r.s, r.s.owe);
+        switch (c) { case QC_NAME: return r.name; case QC_CAT: return r.s.any ? ClientCategoryText(r.s.inc < -0.005, r.s.idx, r.s.owe) : std::string(); case S_INC: return eur(r.s, r.s.inc); case S_PSC: return r.s.any ? ListNum(r.s.psc) : std::string(); case S_DAYS: return days(r.s); case S_IDX: return idx(r.s); case S_WORTH: return r.s.any ? ListNum(r.s.worth) : std::string(); case S_OWE: return eur(r.s, r.s.owe);
                      case J_INC: return eur(r.j, r.j.inc); case J_DAYS: return days(r.j); case J_IDX: return idx(r.j); case J_OWE: return eur(r.j, r.j.owe);
                      case T_INC: return eur(r.t, r.t.inc); case T_DAYS: return days(r.t); case T_IDX: return idx(r.t); case T_OWE: return eur(r.t, r.t.owe); default: return ""; } };
     if (onlyUser == 0) { g.DrawClearFilters(); rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const Row* r) { return !ListRowMatches(*r, g, qcText, QC_COUNT); }), rows.end()); }
@@ -298,6 +299,7 @@ void DrawQuality(const char* id, QualityView& v, int onlyUser, float height) {
     GridSort(rows, g.sort, [&](int c, const Row& a, const Row& b) {
         switch (c) {
             case QC_NAME: return CmpText(a.name, b.name);
+            case QC_CAT: return CmpText(a.s.any ? ClientCategoryText(a.s.inc < -0.005, a.s.idx, a.s.owe) : std::string(), b.s.any ? ClientCategoryText(b.s.inc < -0.005, b.s.idx, b.s.owe) : std::string());
             case S_PSC: return Cmp3(a.s.psc, b.s.psc); case S_WORTH: return Cmp3(a.s.worth, b.s.worth);
             case S_INC: return Cmp3(incOf(a.s), incOf(b.s)); case S_DAYS: return daysCmp(a.s, b.s); case S_IDX: return idxCmp(a.s, b.s); case S_OWE: return Cmp3(ToCents(a.s.owe), ToCents(b.s.owe));
             case J_INC: return Cmp3(incOf(a.j), incOf(b.j)); case J_DAYS: return daysCmp(a.j, b.j); case J_IDX: return idxCmp(a.j, b.j); case J_OWE: return Cmp3(ToCents(a.j.owe), ToCents(b.j.owe));
@@ -315,6 +317,7 @@ void DrawQuality(const char* id, QualityView& v, int onlyUser, float height) {
         
         if (onlyUser) ImGui::TableSetColumnEnabled(g.Pos(QC_NAME), false);      // one client: his name is the window
         ImGui::TableSetColumnEnabled(g.Pos(QC_ACT), false);                      // no buttons in the ranking
+        ImGui::TableSetColumnEnabled(g.Pos(QC_CAT), v.blkS);
         for (int c = S_INC; c <= S_OWE; c++) ImGui::TableSetColumnEnabled(g.Pos(c), v.blkS && (v.more || c == S_PSC || c == S_IDX || c == S_WORTH));
         for (int c = J_INC; c <= J_OWE; c++) ImGui::TableSetColumnEnabled(g.Pos(c), v.blkJ);
         for (int c = T_INC; c <= T_OWE; c++) ImGui::TableSetColumnEnabled(g.Pos(c), v.blkT);
@@ -351,6 +354,7 @@ void DrawQuality(const char* id, QualityView& v, int onlyUser, float height) {
             const Row& r = *rows[i];
             ImGui::PushID(r.uid); g.Row();
                         ImGui::TableSetColumnIndex(P(QC_NAME)); if (LinkCell(r.name)) OpenUserProfile(r.uid);
+                        ImGui::TableSetColumnIndex(P(QC_CAT)); if (r.s.any) ClientCategoryCell(r.s.inc < -0.005, r.s.idx, r.s.owe); else ImGui::TextDisabled("—");
             inc(S_INC, r.s);
             score(S_PSC, r.s, r.s.psc, ("Βαθμός κέρδους (0-100) = 100 × κέρδος / μεγαλύτερο κέρδος πελάτη στο διάστημα\n"
                                         "κέρδος = ό,τι του χρεώσαμε - το κόστος μας. Το μεγαλύτερο τώρα: " + Eur(maxProfit) + "\n"

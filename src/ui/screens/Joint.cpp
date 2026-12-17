@@ -252,40 +252,36 @@ void DrawJointChargeDialog() {
     SectionTitle(("Πώς πληρώνουν οι ένοικοι · μερίδια (" + std::to_string(nInc) + " χρεώνονται)").c_str());
     ImGui::TextDisabled("Βάλτε το ποσό κάθε διαμερίσματος (ξεκλειδώστε το «Χρέωση» για να εξαιρέσετε κάποιο)· το σύνολο των μεριδίων πρέπει να ισούται με το σύνολο της χρέωσης.");
     { long long left = ToCents(g_jc.d.total) - sum; ImGui::TextColored(left == 0 ? kColIn : kColOwed, left == 0 ? "Συμπληρώθηκε" : "Υπόλοιπο: %s", Eur(FromCents(left)).c_str()); }
-    float tableH = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.6f;
-    if (ImGui::BeginTable("jcrows", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, std::max(120.0f, tableH)))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Χρέωση", ImGuiTableColumnFlags_WidthFixed, 60);
-        ImGui::TableSetupColumn("Διαμέρισμα", ImGuiTableColumnFlags_WidthStretch, 0.7f);
-        ImGui::TableSetupColumn("Ένοικος", ImGuiTableColumnFlags_WidthStretch, 1.6f);
-        ImGui::TableSetupColumn("Μερίδιο (€) / αιτία εξαίρεσης", ImGuiTableColumnFlags_WidthStretch, 1.6f);
-        ImGui::TableSetupColumn("Εισπράξεις ήδη (€)", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableHeadersRow();
-        for (size_t i = 0; i < g_jc.d.rows.size(); i++) {
+    {   // the residents' shares, on the list module
+        std::vector<int> idx; for (int i = 0; i < (int)g_jc.d.rows.size(); i++) idx.push_back(i);
+        static const ListColDef cols[] = { LC("Χρέωση"), LC("Διαμέρισμα"), LC("Ένοικος"), LC("Μερίδιο (€) / αιτία εξαίρεσης"), LC("Εισπράξεις ήδη (€)") };
+        static ListView g;
+        auto text = [](const int& i, int c) -> std::string {
+            const auto& r = g_jc.d.rows[i];
+            switch (c) { case 0: return r.included ? "1" : "0"; case 1: return r.apt_label; case 2: return r.user_id > 0 ? r.user_name : std::string();
+                         case 3: return r.included ? Eur(r.amount) : r.reason[0] ? std::string(r.reason) : std::string("–"); case 4: return r.included ? Eur(r.paid) : std::string("–"); }   // inputs: never empty, or the list hides the column
+            return std::string(); };
+        auto cell = [](const int& i, int c) {
             auto& r = g_jc.d.rows[i];
-            ImGui::PushID((int)i);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::BeginDisabled(r.user_id <= 0);
-            ImGui::Checkbox("##inc", &r.included);
-            ImGui::EndDisabled();
-            ImGui::TableNextColumn(); CellText(r.apt_label.c_str());
-            ImGui::TableNextColumn();
-            if (r.user_id > 0) CellText(r.user_name.c_str()); else ImGui::TextDisabled("— κενό —");
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
-            if (r.included) {
-                if (InputMoney("##amt", &r.amount)) g_jc.manual = true;
-            } else {
-                UiInputTextWithHint("##why", "Γιατί εξαιρείται (υποχρεωτικό)", r.reason, sizeof(r.reason));
+            ImGui::PushID(i);
+            switch (c) {
+            case 0: ImGui::BeginDisabled(r.user_id <= 0); ImGui::Checkbox("##inc", &r.included); ImGui::EndDisabled(); break;
+            case 1: CellText(r.apt_label.c_str()); break;
+            case 2: if (r.user_id > 0) CellText(r.user_name.c_str()); else ImGui::TextDisabled("— κενό —"); break;
+            case 3: ImGui::SetNextItemWidth(220);
+                    if (r.included) { if (InputMoney("##amt", &r.amount)) g_jc.manual = true; }
+                    else UiInputTextWithHint("##why", "Γιατί εξαιρείται (υποχρεωτικό)", r.reason, sizeof(r.reason));
+                    break;
+            case 4: ImGui::SetNextItemWidth(140);
+                    if (r.included) {
+                        if (InputMoney("##paid", &r.paid)) r.paid = std::min(std::max(0.0, r.paid), r.amount);
+                        if (ToCents(r.paid) > ToCents(r.amount)) r.paid = r.amount;
+                    } else { r.paid = 0; ImGui::TextDisabled("—"); }
+                    break;
             }
-            ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
-            if (r.included) {
-                if (InputMoney("##paid", &r.paid)) r.paid = std::min(std::max(0.0, r.paid), r.amount);
-                if (ToCents(r.paid) > ToCents(r.amount)) r.paid = r.amount;
-            } else { r.paid = 0; ImGui::TextDisabled("—"); }
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
+            ImGui::PopID(); };
+        g.pager.pageSize = std::max(g.pager.pageSize, 30);
+        DrawMiniList("joint_charge_shares", g, cols, 5, idx, text, cell, [](const int&) {});
     }
 
     long long paidSum = 0; int nPayers = 0; for (auto& r : g_jc.d.rows) if (r.included) { paidSum += ToCents(r.paid); if (ToCents(r.paid) > 0) nPayers++; }
@@ -419,7 +415,7 @@ static const ListColDef kJointCols[JC_COUNT] = {
     { "Κόστος",          ImGuiTableColumnFlags_WidthFixed, 110.0f, true },
     { "Σύνολο",              ImGuiTableColumnFlags_WidthFixed, 100.0f, true },
     { "Εισπράχθηκαν",        ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 110.0f, true },
-    { "Υπόλοιπο",            ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 100.0f, true },
+    { "Χρωστούν ένοικοι",    ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 130.0f, true },
     { "Ποσοστό Ολοκλήρωσης", ImGuiTableColumnFlags_WidthFixed, 170.0f, true },
     { "Χρεώθηκαν",           ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 100.0f, true },
     { "Εξαιρέθηκαν",         ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 110.0f, true },
@@ -446,7 +442,7 @@ void DrawJointOpsTable(int buildingId, const char* id) {
         for (auto& o : p.rows) p.cost[o.id] = g_app.conn->getJointOpCost(o.id);
         return p;
     });
-    ImGui::TextDisabled("%d χρεώσεις · μένουν να εισπραχθούν %s", pg.count, Eur(MoneySub(pg.total, pg.paid)).c_str());
+    ImGui::TextDisabled("%d χρεώσεις · χρωστούν ακόμα οι ένοικοι %s (από τα μερίδιά τους· όπου πλήρωσε το αποθεματικό, το χρωστούν σε αυτό)", pg.count, Eur(MoneySub(pg.total, pg.paid)).c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Σύνολο %s · εισπράχθηκαν %s · ολοκλήρωση %.1f%%\nΔεξί κλικ στις επικεφαλίδες: εμφάνιση περισσότερων στηλών.",
         Eur(pg.total).c_str(), Eur(pg.paid).c_str(), pg.total > 0.005 ? pg.paid / pg.total * 100.0 : 100.0);
     g.pager.total = pg.count;
@@ -476,6 +472,7 @@ void DrawJointOpsTable(int buildingId, const char* id) {
             ImGui::TableSetColumnIndex(P(JC_PAID)); ImGui::TextColored(kColIn, "%s", Eur(std::min(o.paid, o.total)).c_str());
             double left = MoneySub(o.total, std::min(o.paid, o.total));
             ImGui::TableSetColumnIndex(P(JC_LEFT)); ImGui::TextColored(left > 0.005 ? kColOwed : kColMuted, "%s", Eur(left).c_str());
+            if (left > 0.005 && ImGui::IsItemHovered()) ImGui::SetTooltip("Οι ένοικοι χρωστούν ακόμα %s από τα μερίδιά τους.\nΑν το κόστος το πλήρωσε το αποθεματικό, το χρωστούν σε αυτό: ό,τι εισπραχθεί επιστρέφει εκεί.\n«Άνοιγμα»: ποιος χρωστάει τι.", Eur(left).c_str());
             ImGui::TableSetColumnIndex(P(JC_PCT));
             { double pct = JointPct(o); char b[32]; std::snprintf(b, sizeof(b), "%.1f%%", pct);
               ImGui::PushStyleColor(ImGuiCol_PlotHistogram, pct >= 99.995 ? ImVec4(0.30f,0.70f,0.45f,1) : ImVec4(0.85f,0.60f,0.25f,1));

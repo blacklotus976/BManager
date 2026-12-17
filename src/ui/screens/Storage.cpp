@@ -2,7 +2,8 @@
 #include "Validate.h"
 #include "Ui.h"
 // a store item picked from a searchable popup; returns true when one was chosen
-bool PickStoreItem(const char* id, DataConn::ServiceItem& out) {
+#if 0   // (the first version: the first 40 only, no pages)
+bool PickStoreItemOld(const char* id, DataConn::ServiceItem& out) {
     bool picked = false;
     ImGui::PushID(id);
     if (ImGui::Button("+ Προϊόν αποθήκης")) ImGui::OpenPopup("pickitem");
@@ -18,6 +19,41 @@ bool PickStoreItem(const char* id, DataConn::ServiceItem& out) {
             ImGui::PopID();
         }
         ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return picked;
+}
+
+#endif
+// a store item for a list: searched by the item's own details (name, code, notes, supplier) and paged, never all at once
+bool PickStoreItem(const char* id, DataConn::ServiceItem& out) {
+    bool picked = false;
+    ImGui::PushID(id);
+    if (ImGui::Button("+ Προϊόν αποθήκης")) ImGui::OpenPopup("pickitem");
+    if (ImGui::BeginPopup("pickitem")) {
+        static char q[96] = ""; static int page = 0; static std::string lastQ;
+        constexpr int kPer = 8;
+        if (ImGui::IsWindowAppearing()) { q[0] = 0; page = 0; ImGui::SetKeyboardFocusHere(); }
+        ImGui::SetNextItemWidth(380); UiInputTextWithHint("##q", "αναζήτηση προϊόντος: όνομα, ΚΩΔ, σημειώσεις, προμηθευτής…", q, sizeof q);
+        const std::string qs = q; if (qs != lastQ) { page = 0; lastQ = qs; }
+        static Cached<int> cc; const int total = cc.get(qs, [&] { return g_app.conn->countStoreItems(qs); });
+        const int pages = std::max(1, (total + kPer - 1) / kPer); if (page >= pages) page = pages - 1;
+        static Cached<std::vector<DataConn::StoreItem>> rc;
+        const auto& res = rc.get(qs + "|" + std::to_string(page), [&] { return g_app.conn->pageStoreItems(qs, page * kPer, kPer); });
+        ImGui::TextDisabled("%s", total == 0 ? "Κανένα δεν ταιριάζει" : (std::to_string(total) + " προϊόντα").c_str());
+        ImGui::BeginChild("##items", ImVec2(380, ImGui::GetTextLineHeightWithSpacing() * 2.1f * kPer));
+        for (auto& it : res) {
+            ImGui::PushID(it.id);
+            char sub[160]; std::snprintf(sub, sizeof sub, "%s%sαπόθεμα %.2f%s", it.code.c_str(), it.code.empty() ? "" : " · ", it.stock, it.low() ? " (χαμηλό)" : "");
+            if (ImGui::Selectable("##it", false, 0, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 2.0f))) { out.item_id = it.id; out.name = it.name; out.code = it.code; out.qty = 1.0; out.unit_cost = it.suggested_cost; picked = true; ImGui::CloseCurrentPopup(); }
+            ImGui::SameLine(8); ImGui::BeginGroup(); CellText(it.name.c_str()); ImGui::TextDisabled("%s", sub); ImGui::EndGroup();
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::BeginDisabled(page <= 0); if (ImGui::ArrowButton("##iprev", ImGuiDir_Left)) page--; ImGui::EndDisabled();
+        ImGui::SameLine(); ImGui::Text("Σελίδα %d / %d", page + 1, pages);
+        ImGui::SameLine(); ImGui::BeginDisabled(page + 1 >= pages); if (ImGui::ArrowButton("##inext", ImGuiDir_Right)) page++; ImGui::EndDisabled();
         ImGui::EndPopup();
     }
     ImGui::PopID();

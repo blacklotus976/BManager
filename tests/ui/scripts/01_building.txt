@@ -64,13 +64,13 @@ click Επιβεβαίωση
 wait 5
 check SELECT COUNT(*) FROM apartments => 3
 click Α1 | win=mgwindow
-field Ονοματεπώνυμο | win=Διαμέρισμα και ένοικοι = Μαρία Παππά
+field Ονοματεπώνυμο (προαιρετικά) | win=Διαμέρισμα και ένοικοι = Μαρία Παππά
 field Τηλέφωνο | win=Διαμέρισμα και ένοικοι = 6900000001
 click Προσθήκη ενοίκου
 wait 3
 click Κλείσιμο | win=Διαμέρισμα και ένοικοι
 click Α2 | win=mgwindow
-field Ονοματεπώνυμο | win=Διαμέρισμα και ένοικοι = Νίκος Ζήσης
+field Ονοματεπώνυμο (προαιρετικά) | win=Διαμέρισμα και ένοικοι = Νίκος Ζήσης
 click Προσθήκη ενοίκου
 wait 3
 click Κλείσιμο | win=Διαμέρισμα και ένοικοι
@@ -117,22 +117,24 @@ click Αποθήκευση | win=Συνεργάτης πολυκατοικίας
 wait 3
 check SELECT COUNT(*) FROM building_partners WHERE source_partner_id IS NOT NULL AND afm='123456783' => 1
 log edit one: the address
-click Επεξεργασία | n=3
+click Καθαρίστρια Μαρία | win=mgwindow
+wait 3
+click Επεξεργασία στοιχείων | win=bpcard
 click + Προσθήκη στοιχείου | win=Συνεργάτης πολυκατοικίας
 field ##xk | win=Συνεργάτης πολυκατοικίας | n=3 = Διεύθυνση
 field ##xv | win=Συνεργάτης πολυκατοικίας | n=3 = Χαλκοκονδύλη 30
 click Αποθήκευση | win=Συνεργάτης πολυκατοικίας
 wait 3
 check SELECT COUNT(*) FROM building_partners WHERE address='Χαλκοκονδύλη 30' => 1
+closewin Καρτέλα συνεργάτη πολυκατοικίας
 shot A4_partners
 
 log ---- A5. the reserve fund: opening balance, its limit by typing, then by dragging the bar
 click Αποθεματικό
 click Ενημέρωση Αποθεματικού
-click Αρχικό υπόλοιπο
-click Προσθήκη (+)
+click Προσθήκη χρημάτων
 field Ποσό (€) | win=Διόρθωση αποθεματικού = 500
-field Αιτία | win=Διόρθωση αποθεματικού = Παραλαβή από τον προηγούμενο διαχειριστή
+field Αιτία (προαιρετικά) | win=Διόρθωση αποθεματικού = Παραλαβή από τον προηγούμενο διαχειριστή
 click Καταχώριση | win=Διόρθωση αποθεματικού
 wait 5
 check SELECT printf('%.2f', SUM(CASE WHEN direction='in' THEN amount ELSE -amount END)) FROM fund_moves => 500.00
