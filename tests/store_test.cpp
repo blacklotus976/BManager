@@ -98,6 +98,51 @@ int main() {
             CHECK(pl.size() == 2 && pl[0].id == pid && pl[0].current && pl[1].id == pid2 && !pl[1].current && ToCents(pl[1].money) == 600);
             int withSvc = 0; for (auto& m : c.getStoreMoves(iid, 100)) if (m.kind == "use" && m.service_id == svc2 && m.user_id == uid) withSvc++;
             CHECK(withSvc == 1); }
+
+        // ---- packages and contracts: the products of each service × its times, or a final quantity
+        {   auto stock = [&](int id) { return c.getStoreItem(id).stock; };
+            using L = DataConn::ContractLine; using P = DataConn::LineItem;
+            DataConn::StoreItem a; a.name = "Λάμπα"; int lamp = c.saveStoreItem(a); a.name = "Βίδα"; int screw = c.saveStoreItem(a); CHECK(lamp > 0 && screw > 0);
+            CHECK(c.addStorePurchase(lamp, 10, 0, 0, pid, "2026-11-01", "", true, "cash", "", "", "") > 0 && stock(lamp) == 10);     // no expense, with a partner
+            Service sa; sa.label = "ΑΛΛΑΓΗ ΛΑΜΠΑΣ"; int A = c.addServiceGetId(-1, sa); sa.label = "ΕΛΕΓΧΟΣ"; int B = c.addServiceGetId(-1, sa);
+            CHECK(c.setServiceItems(A, {{lamp, "", "", 2.0, 0.0}}));
+            auto line = [](int s, int q, double u) { L l; l.service_id = s; l.qty = q; l.unit = u; return l; };
+            // the package leaves A as the service has it, and adds a final quantity of screws to B, which has none of its own
+            L pb = line(B, 4, 5); P x; x.item_id = screw; x.total = 7; pb.items = { x }; pb.itemsSet = true;
+            int pkg = c.createPackage("ΠΑΚΕΤΟ ΠΡΟΪΟΝΤΩΝ", "", "", { line(A, 3, 10), pb }); CHECK(pkg > 0);
+            auto pi = c.getPackageItems(pkg); CHECK(pi.size() == 1 && pi.count(B) && pi[B].size() == 1 && pi[B][0].total == 7);
+            CHECK(stock(lamp) == 10 && stock(screw) == 0);                                              // a package takes nothing
+            auto make = [&](std::vector<L> lines, int inst) { DataConn::Contract k; k.user_id = uid; k.source_type = "package"; k.source_id = pkg; k.label = "ΣΥΜΒ"; k.start_date = "2026-01-10"; k.months = 12; k.installments = inst; k.lines = lines;
+                DataConn::ContractItem i1; i1.service_id = A; i1.label = "A"; i1.amount = 30; DataConn::ContractItem i2; i2.service_id = B; i2.label = "B"; i2.amount = 20; return c.addContract(k, { i1, i2 }); };
+            int k1 = make({}, 12); CHECK(k1 > 0);                                                       // as the package: 3 × 2 lamps, 7 screws. Once, not per instalment
+            CHECK(stock(lamp) == 4 && stock(screw) == -7);                                              // below zero is allowed
+            CHECK(c.countStoreItems("", true) >= 1 && c.getStoreItem(screw).low());                    // and it is warned about
+            auto mv = c.getStoreMoves(lamp, 10); CHECK(mv[0].kind == "use" || mv[1].kind == "use");
+            for (auto& m : mv) if (m.kind == "use") CHECK(m.contract_id == k1 && m.service_id == A && m.user_id == uid && m.service == "ΑΛΛΑΓΗ ΛΑΜΠΑΣ");
+            L la = line(A, 3, 10); P y; y.item_id = lamp; y.each = 1; la.items = { y }; la.itemsSet = true;
+            int k2 = make({ la, line(B, 4, 5) }, 2); CHECK(k2 > 0 && stock(lamp) == 1 && stock(screw) == -7);    // 3 × 1 lamp, B as the service: nothing
+            auto got2 = c.getContractLines(k2); CHECK(got2.size() == 2);
+            for (auto& l : got2) if (l.service_id == A) CHECK(l.items.size() == 1 && l.items[0].qty(3) == 3 && l.items[0].total < 0);
+            // changed on the contract: the stock follows, the same again changes nothing
+            for (auto& l : got2) if (l.service_id == A) l.items[0].total = 5;
+            CHECK(c.setContractItems(k2, got2) && stock(lamp) == -1); CHECK(c.setContractItems(k2, got2) && stock(lamp) == -1);
+            for (auto& l : got2) l.items.clear();
+            CHECK(c.setContractItems(k2, got2) && stock(lamp) == 4);
+            CHECK(c.cancelContract(k1, "δοκιμή") && stock(lamp) == 4);                                  // what was taken stays taken
+            // a final sum takes nothing until it is told what it was for; told again, it is not taken twice
+            DataConn::Contract s; s.user_id = uid; s.source_type = "service"; s.source_id = c.ensureContractSumService(); s.label = "ΤΕΛΙΚΟ"; s.start_date = "2026-02-01"; s.months = 12; s.installments = 2;
+            DataConn::ContractItem si2; si2.service_id = s.source_id; si2.label = "ποσό"; si2.amount = 50; int k3 = c.addContract(s, { si2 }); CHECK(k3 > 0 && stock(lamp) == 4);
+            CHECK(c.distributeContract(k3, -1, { line(A, 1, 50) }, "ΝΕΟ", "", "") && stock(lamp) == 2);
+            CHECK(c.distributeContract(k3, -1, { line(A, 2, 25) }, "ΝΕΟ 2", "", "") && stock(lamp) == 0);
+            // the package saved again with nothing set for B: back to the service's own
+            CHECK(c.savePackage(pkg, "ΠΑΚΕΤΟ ΠΡΟΪΟΝΤΩΝ", "", "", { line(A, 3, 10), line(B, 4, 5) }) && c.getPackageItems(pkg).empty());
+            // instalments: the products hang on the first one; deleting a charge gives its products back
+            Payment p1 = p; p1.service_id = A; p1.amount_due = 10; p1.amount_paid = 0; p1.balance = 10; p1.status = "pending"; Payment p2 = p1; p2.month = 12;
+            int plan = c.addInstallmentPlan({ p1, p2 }, "ΛΑΜΠΕΣ", 2, "month", "end", nullptr); int fc = c.planFirstCharge(plan); CHECK(plan > 0 && fc > 0 && c.getPaymentById(fc).month == 11);
+            CHECK(c.logStoreUse(fc, c.getServiceItems(A), "2026-11-10") && stock(lamp) == -2);
+            Payment p3 = p1; int one = c.addPaymentsWithReceipt({ p3 }, "", nullptr); CHECK(one > 0 && c.logStoreUse(one, c.getServiceItems(A), "2026-11-10") && stock(lamp) == -4);
+            CHECK(c.removePayment(one) && stock(lamp) == -2);
+            auto chk = c.verifyAuditLog(); for (auto& pr : chk.problems) std::printf("audit: %s\n", pr.c_str()); CHECK(chk.ok); }
     }
     fs::remove_all(dir);
     if (fails) { std::printf("store_test: %d FAILED\n", fails); return 1; }

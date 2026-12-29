@@ -280,7 +280,6 @@ void DrawJointChargeDialog() {
                     break;
             }
             ImGui::PopID(); };
-        g.pager.pageSize = std::max(g.pager.pageSize, 30);
         DrawMiniList("joint_charge_shares", g, cols, 5, idx, text, cell, [](const int&) {});
     }
 
@@ -367,15 +366,15 @@ void DrawJointViewWindow() {
     bool open = true;
     ImGui::SetNextWindowSize(ImVec2(1000, 560), ImGuiCond_Appearing);
     std::string title = "Κοινόχρηστο: " + o.label + "###jointview";
-    if (ImGui::Begin(title.c_str(), &open)) {
-        ImGui::TextColored(ImVec4(1.0f,0.8f,0.3f,1), "%s", o.label.c_str());
+    if (ImGui::Begin(ShowDate(title).c_str(), &open)) {
+        ImGui::TextColored(ImVec4(1.0f,0.8f,0.3f,1), "%s", ShowDate(o.label).c_str());
         ImGui::Text("%s  ·  %s", o.building_address.c_str(), ShowDate(o.op_date).c_str());
         ImGui::Text("Σύνολο %s  ·  εισπράχθηκαν %s  ·  υπόλοιπο %s", Eur(o.total).c_str(), Eur(o.paid).c_str(),
                     Eur(MoneySub(o.total, o.paid)).c_str());
         ImGui::TextDisabled("Καταχωρήθηκε %s  ·  %d χρεώθηκαν, %d εξαιρέθηκαν", ShowDate(o.created_at).c_str(), o.included, o.excluded);
         { double cost = g_app.conn->getJointOpCost(o.id);
           if (cost > 0.005) ImGui::TextColored(MoneySub(o.total, cost) >= 0 ? kColIn : kColOut, "Κόστος μας %s (πληρωμένο)  ·  κέρδος %s", Eur(cost).c_str(), Eur(MoneySub(o.total, cost)).c_str()); }
-        if (!o.note.empty()) ImGui::TextWrapped("Σημείωση: %s", o.note.c_str());
+        if (!o.note.empty()) ImGui::TextWrapped("Σημείωση: %s", ShowDate(o.note).c_str());
         ImGui::Separator();
         {   static ListView jg; static int jgId = -1; if (jgId != o.id) { jgId = o.id; jg = ListView{}; }
             static const ListColDef cols[] = { LC("Διαμέρισμα"), LC("Ένοικος"), LC("Μερίδιο"), LC("Πληρωμένο"), LC("Κατάσταση"), LCA };
@@ -396,7 +395,7 @@ void DrawJointViewWindow() {
                     if (c == 4) { if (!sh.included) ImGui::TextColored(ImVec4(0.75f, 0.60f, 0.95f, 1), "%s", text(sh, 4).c_str()); else ImGui::TextColored(done ? kColIn : kColOwed, "%s", text(sh, 4).c_str()); }
                     else if (c == 5) { if (sh.included) { if (ImGui::SmallButton("Καρτέλα")) OpenResidentLedger(sh.user_id);
                                                           if (!done) { ImGui::SameLine(); if (ImGui::SmallButton("Είσπραξη")) OpenRecordPayment(sh.user_id); } } }
-                    else { const std::string t = text(sh, c); if (t.empty() || t == "— κενό —") ImGui::TextDisabled("%s", t.empty() ? "—" : t.c_str()); else CellText(t.c_str()); } },
+                    else { const std::string t = text(sh, c); if (t.empty() || t == "— κενό —") ImGui::TextDisabled("%s", t.empty() ? "—" : ShowDate(t).c_str()); else CellText(t.c_str()); } },
                 [](const auto&) {}, text_num_joint_shares);
         }
     }
@@ -511,7 +510,7 @@ static void DrawJointServicesScreen() {
         [](const JointService& j, int c) -> std::string { return c == JK_NAME ? j.service.label : c == JK_NOTES ? j.service.extra_notes : c == JK_CREATED ? ShowDate(j.service.created_at.substr(0, 10)) : std::string(); }, JK_COUNT, jcRows, pager.total);
     ImGui::TextDisabled("%d συνηθισμένες χρεώσεις", pg.count);
     if (pg.count == 0) ImGui::TextDisabled("Δεν έχετε ορίσει συντομεύσεις ακόμα. Πατήστε «+ Νέα συνηθισμένη χρέωση».");
-    float h = std::min(ImGui::GetContentRegionAvail().y * 0.34f, 60.0f + 28.0f * (float)pg.rows.size());
+    float h = std::min(ImGui::GetContentRegionAvail().y * 0.34f, ListView::HeightFor(std::min(pager.total, kListMaxRows)));
     if (pg.count > 0 && g.Begin("joint_services", "jointcat", kCatCols, JK_COUNT, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                           ImGuiTableFlags_Resizable, ImVec2(0, std::max(160.0f, h)))) {
         auto P = [&](int c) { return g.Pos(c); };
@@ -528,7 +527,7 @@ static void DrawJointServicesScreen() {
         }
         g.End();
     }
-    if (pg.count > 0) DrawPager(pager, "jointcatpg");
+    DrawPager(pager, "jointcatpg");
     SectionTitle("Ιστορικό κοινοχρήστων (όλες οι πολυκατοικίες)");
     DrawJointOpsTable(-1, "jointops_all");
     DrawJointServiceDialog();

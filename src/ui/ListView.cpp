@@ -12,6 +12,7 @@
 // [<]  Σελίδα X / Y  (a–b από N)  [>]   |  N ανά σελίδα       (true when the page changed, so the caller can query again)
 bool DrawPager(Pager& p, const char* id) {
     bool changed = false;
+    if (p.total <= p.pageSize) { if (p.offset > 0) { p.Reset(); return true; } return false; }      // everything is on the page: no pages to show
     ImGui::PushID(id);
     ImGui::Separator();
 
@@ -33,7 +34,7 @@ bool DrawPager(Pager& p, const char* id) {
     ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
     CellText("Ανά σελίδα:"); ImGui::SameLine();
     ImGui::SetNextItemWidth(130);
-    static const int kSizeVals[] = { 0, 5, 10, 20, 50, 100, 200 };
+    static const int kSizeVals[] = { 0, 5, 10, kListMaxRows };
     const int chosen = p.listId.empty() ? -1 : ListRowsPref(p.listId);
     const std::string autoLbl = "Όσες χωρούν (" + std::to_string(p.autoRows > 0 ? p.autoRows : p.pageSize) + ")";
     auto lbl = [&](int v) { return v == 0 ? autoLbl : std::to_string(v); };
@@ -111,13 +112,13 @@ int CmpShown(const std::string& x, const std::string& y) {
     return CmpText(x, y);
 }
 ImGuiID RowSelectable(const char* label) {
-    ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+    ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_NoAutoClosePopups);      // a row in a dialog is not a menu entry: the dialog stays
     return ImGui::GetItemID();
 }
 // Evaluate AFTER the row's buttons were submitted, so a double click on a button does not also open the row.
 bool RowClick(const char* id) {
     const ImVec2 at = ImGui::GetCursorPos();          // the cell's own content is drawn over it, from the same spot
-    const bool c = ImGui::Selectable(id, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+    const bool c = ImGui::Selectable(id, false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_NoAutoClosePopups);      // a row in a dialog is not a menu entry: the dialog stays
     ImGui::SetCursorPos(at);
     return c;
 }
@@ -180,7 +181,7 @@ static void ColApply(const std::string& line, std::vector<int>& order, const Lis
 static std::map<std::string, std::string> g_listPrefs; static std::string g_listPrefsPath; static bool g_listPrefsDirty = false;
 static std::set<std::string> g_addRowLists;                 // lists that have a first row (their menu offers to turn it off)
 bool ListView::AddRowOn(const std::string& listId) { auto it = g_listPrefs.find(listId + ".addrow"); return it == g_listPrefs.end() || it->second != "0"; }
-int ListRowsPref(const std::string& listId) { auto it = g_listPrefs.find(listId + ".rows"); if (it == g_listPrefs.end()) return 0; try { return std::max(0, std::stoi(it->second)); } catch (...) { return 0; } }
+int ListRowsPref(const std::string& listId) { auto it = g_listPrefs.find(listId + ".rows"); if (it == g_listPrefs.end()) return 0; try { return std::clamp(std::stoi(it->second), 0, kListMaxRows); } catch (...) { return 0; } }
 void SetListRowsPref(const std::string& listId, int rows) { if (rows > 0) g_listPrefs[listId + ".rows"] = std::to_string(rows); else g_listPrefs.erase(listId + ".rows"); g_listPrefsDirty = true; }
 static void SetAddRowOn(const std::string& listId, bool on) { g_listPrefs[listId + ".addrow"] = on ? "1" : "0"; g_listPrefsDirty = true; }
 static void ListPrefsSave() {
@@ -252,6 +253,7 @@ struct ListView::Table {
     int extraCol = -1, dataRow = -1;
     float fontScale = 1.0f, baseFont = 0.0f;
     bool noRowSums = false; int mismatch = 0;
+    int addDrawn = 0;                                                      // the first row (new entry) was drawn: it takes a line of the page
     bool faded = false;                                                    // the first row is being written: the rest is dimmed until End
     ImGuiWindow* idleWin = nullptr; ImRect idleRect, idleClip; bool idleHover = false;   // the first row at rest: one band «+ νέα σειρά», painted after the table
     std::vector<char> enabled;                                             // per place: is the column shown
@@ -401,6 +403,11 @@ static int ListMenuPopup(const std::string& listId, bool hasNumbers, std::map<Im
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Η κενή γραμμή πάνω πάνω, για να γράφετε μια νέα εγγραφή κατευθείαν στη λίστα.\nΗ επιλογή κρατιέται για αυτή τη λίστα.");
         ImGui::Separator();
     }
+    CellText("Γραμμές ανά σελίδα:"); ImGui::SameLine();
+    {   const int rows = ListRowsPref(listId);
+        for (int v : { 0, 5, 10, kListMaxRows }) { if (v) ImGui::SameLine(); if (ImGui::RadioButton(v ? std::to_string(v).c_str() : "όσες χωρούν", rows == v)) SetListRowsPref(listId, v); } }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Το πολύ %d. Όλες οι γραμμές μαζί: στο φύλλο σε πλήρη οθόνη.", kListMaxRows);
+    ImGui::Separator();
     ListView::Idx& ix = ListView::IdxOf(listId);
     ImGui::Checkbox("Αρίθμηση γραμμών (#)", &ix.on);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Μια στήλη με τον αριθμό κάθε γραμμής, πάντα πρώτη (δεν μετακινείται)");
@@ -443,6 +450,10 @@ static void ColFilterPopup(int col, const char* name, DataConn::ColFilters& cf, 
 // =====================================================================================================================
 // drawing a list
 // =====================================================================================================================
+float ListView::HeightFor(int rows) {
+    const float line = ImGui::GetTextLineHeight(), pad = ImGui::GetStyle().CellPadding.y * 2.0f;
+    return ImGui::GetFrameHeight() * 0.82f + ImGui::GetStyle().ItemSpacing.y + line * 2.0f + pad + 6.0f + (line + pad + 1.0f) * (float)std::max(1, rows) + 3.0f;
+}
 int ListView::Pos(int logical) const {
     for (int d = 0; d < (int)order.size(); d++) if (order[d] == logical) return d;
     return 0;
@@ -479,14 +490,14 @@ bool ListView::Begin(const std::string& listId, const char* tableId, const ListC
     t.vert = st.mode == 1 || st.mode == 2;
     t.horiz = (st.mode == 1 || st.mode == 3) && hasRow && !t.noRowSums;
     t.extraCol = -1; t.dataRow = -1; t.inData = false; t.pushedFont = false;
-    flags &= ~ImGuiTableFlags_ScrollX;                                   // a list fits the screen: no sideways scrolling
+    // every list looks and works the same: lines, striped rows, columns that resize and hide. It fits the screen: no sideways scrolling
+    flags = (flags & ImGuiTableFlags_ScrollY) | ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable;
     {   auto& fc = SheetColsOf(id_); bool legacy = false;                    // an old sheets.ini: letters in the definition order -> names
         for (auto& c : fc) legacy = legacy || c.legacy;
         if (legacy) { SheetRefs dr; for (int l = 0; l < n_; l++) if (defs_[l].arrows && defs_[l].name[0]) { dr.logical.push_back(l); dr.names.push_back(defs_[l].name); }
                       for (auto& c : fc) if (c.legacy) { c.expr = SheetToNames(c.expr, dr, fc); c.legacy = false; }
                       SheetTouch(); } }
     t.nx = (int)SheetColsOf(id_).size();                                 // the list's formula columns, after its own
-    if (!offCols.empty() || !kReceipts) flags |= ImGuiTableFlags_Hideable;     // a column switched off needs a table that can hide columns
     if (!ImGui::BeginTable(tableId, ncols + t.nx + (t.horiz ? 1 : 0), flags, osz)) {
         // not shown: still answer the menu (it lives outside the table)
         if (t.indented) { ImGui::Unindent(t.gutter); t.indented = false; }
@@ -549,6 +560,7 @@ void ListView::SetupColumns(Table& tb) {
             hdr[d] = (ListColNeed(def) - pad) / fs;                                                  // the header, at 100%
             const float text = def.arrows && l < (int)tb.need.size() && tb.need[l] > 0.0f ? tb.need[l] : sa.second[d];
             w[d] = std::max(hdr[d], std::min(text + 6.0f, kMaxCol));
+            if (l < (int)colShare.size()) { w[d] = colShare[l]; hdr[d] = 0.0f; }          // tables that line up: the same widths whatever they hold
             sum += w[d];
         }
         float scale = 1.0f, font = 1.0f;
@@ -590,12 +602,13 @@ void ListView::SetupColumns(Table& tb) {
 // Before it: the automatic page size (as many rows as fit), and the measuring of the rows (widths, sums).
 void ListView::HeaderRow(Table& tb) {
     const ListColDef* defs = defs_;
-    // The page size. Chosen by the person (lists.ini): that. Else, for a list that sizes itself (autoPage): as many rows as fit
-    // between the table's top and the bottom of the visible window (a list far down a scrolling page: one screen's worth).
+    // The page size. Chosen by the person (lists.ini): that. Else as many rows as fit between the table's top and the bottom of
+    // the visible window (a list far down a scrolling page: one screen's worth), never more than kListMaxRows.
     // Pages and their buttons appear only when there are more rows than that.
+    const int under = footRows + std::min(tb.addDrawn, 8); tb.addDrawn = 0;
     pager.listId = id_;
     if (const int chosen = ListRowsPref(id_); chosen > 0) { if (pager.pageSize != chosen) { pager.pageSize = chosen; pager.Reset(); } }
-    else if (ImGuiTable* t = ImGui::GetCurrentTable(); autoPage && t && !(t->OuterWindow->Flags & ImGuiWindowFlags_AlwaysAutoResize)) {
+    else if (ImGuiTable* t = ImGui::GetCurrentTable(); t && !(t->OuterWindow->Flags & ImGuiWindowFlags_AlwaysAutoResize)) {
         const float line = ImGui::GetTextLineHeight(), pad = ImGui::GetStyle().CellPadding.y * 2.0f, rowH = line + pad + 1.0f, headH = line * 2.0f + pad + 6.0f;
         const bool scroll = (t->Flags & ImGuiTableFlags_ScrollY) != 0;
         const Sums& ss = SumsOf(id_);
@@ -604,13 +617,14 @@ void ListView::HeaderRow(Table& tb) {
         const float top = t->OuterRect.Min.y - w->InnerClipRect.Min.y + w->Scroll.y;          // the table's top in the window's content (does not move when it scrolls)
         float room = scroll ? t->OuterRect.GetHeight() : visH - top - ImGui::GetFrameHeightWithSpacing() * 1.6f;
         if (!scroll && room < visH * 0.45f) room = visH * 0.8f;                                 // far down a long page: a screen's worth
-        const float key = room + (float)ss.mode * 0.001f;
+        const float key = room - rowH * (float)under + (float)ss.mode * 0.001f;
         if (!pager.autoFit || std::fabs(key - pager.autoKey) > rowH * 0.5f) {
-            pager.autoRows = std::max(5, (int)((room - headH) / rowH) - ((ss.mode == 1 || ss.mode == 2) ? 1 : 0));      // the «Σύνολο» row takes one line
+            pager.autoRows = std::clamp((int)((room - headH) / rowH) - under - ((ss.mode == 1 || ss.mode == 2) ? 1 : 0), 3, kListMaxRows);      // the «Σύνολο» row takes one line
             pager.autoFit = true; pager.autoKey = key;
         }
         if (pager.autoRows != pager.pageSize) { pager.offset = pager.offset / pager.autoRows * pager.autoRows; pager.pageSize = pager.autoRows; }
     }
+    else if (pager.pageSize > kListMaxRows || pager.pageSize < 1) { pager.pageSize = kListMaxRows; pager.Reset(); }      // a window that grows with its contents
     tb.enabled.clear();
     for (int d = 0; d < (int)order.size(); d++) tb.enabled.push_back((ImGui::TableGetColumnFlags(d) & ImGuiTableColumnFlags_IsEnabled) ? 1 : 0);
     // ---- measure the rows' text and work out the sums, once per change of data / page / filters / sort / sum mode
@@ -783,7 +797,7 @@ void ListView::HeaderRow(Table& tb) {
         for (int k = 0; k < tb.nx && k < (int)fcols.size(); k++) {
             if (!ImGui::TableSetColumnIndex(n + k)) continue;
             const SheetCol& c = fcols[k];
-            ImGui::TextColored(c.color ? ImGui::ColorConvertU32ToFloat4(c.color | 0xFF000000u) : accent, "%s", c.name.c_str());
+            ImGui::TextColored(c.color ? ImGui::ColorConvertU32ToFloat4(c.color | 0xFF000000u) : accent, "%s", ShowDate(c.name).c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Στήλη %s με τύπο:  = %s\nΑλλάζει στο φύλλο της λίστας (το κουμπί μεγέθυνσης ή «...» → Φύλλο Excel).",
                                                           SheetLetter((int)refs.logical.size() + k).c_str(), SheetToLetters(c.expr, refs, fcols).c_str());
         }
@@ -808,13 +822,44 @@ void ListView::FillRowSum(Table& t) {
     }
     ImGui::TableEndCell(tb); tb->CurrentColumn = -1;
 }
-namespace {
-struct AddRowState { ListView::AddVals vals; int editing = -1; bool focus = false; std::string err; char buf[512] = ""; bool tried = false; bool choosing = false; int openChoice = -1; int leftFrame = -100; };
-AddRowState& AddRowOf(const std::string& id) { static std::map<std::string, AddRowState> s; return s[id]; }
-}
+struct ListView::Draft {
+    int uid = 0; AddVals vals; int editing = -1; bool focus = false; std::string err; char buf[512] = ""; bool tried = false; bool choosing = false; int openChoice = -1;
+    int leftFrame = -100, seen = -100, focusFrame = -100, askFrame = -100; bool got = false;      // got: the text box took the keyboard since the cell was clicked
+    bool Active() const { return editing >= 0 || choosing || openChoice >= 0; }
+    // the click that left a cell has not landed yet
+    bool Holding() const { const int f = ImGui::GetFrameCount(); return f - leftFrame <= 2 || (ImGui::IsMouseDown(0) && f - leftFrame < 600); }
+    bool Empty(const std::vector<AddField>& fields) const {
+        for (auto& f : fields) { auto it = vals.find(f.col); if (it == vals.end()) continue; const std::string t = VTrim(it->second); if (!t.empty() && t != f.def) return false; }
+        return true;
+    }
+};
+// each list's new rows, kept until the app closes. One set per list object: two buildings' lists never share them
+static std::vector<std::shared_ptr<ListView::Draft>>& DraftsOf(const std::string& id) { static std::map<std::string, std::vector<std::shared_ptr<ListView::Draft>>> s; return s[id]; }
 void ListView::AddRow(const std::vector<int>& writable, const std::function<bool(const AddVals&, std::string& err)>& commit) {
     std::vector<AddField> f; for (int c : writable) { AddField a; a.col = c; f.push_back(a); }
     AddRow(f, commit);
+}
+// the row's own buttons at its right end: green ✓ saves, red × drops it (with words when there is room). 0 nothing, 1 save, 2 cancel
+static float AddRowButtonsW(bool words) {
+    const float h = ImGui::GetTextLineHeight();
+    return words ? ImGui::CalcTextSize("Αποθήκευση").x + ImGui::CalcTextSize("Άκυρο").x + h * 2.0f + 4.0f : h * 3.2f + 4.0f;
+}
+static int AddRowButtons(float right, float y, bool words, const std::string& tip) {
+    const float h = ImGui::GetTextLineHeight(); int hit = 0; ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float w1 = words ? ImGui::CalcTextSize("Αποθήκευση").x + h : h * 1.6f, w2 = words ? ImGui::CalcTextSize("Άκυρο").x + h : h * 1.6f;
+    auto one = [&](const char* id, const char* word, float x, float w, ImU32 col, ImU32 hot, bool tick) {
+        ImGui::SetCursorScreenPos(ImVec2(x, y)); const bool press = ImGui::InvisibleButton(id, ImVec2(w, h)); const bool hov = ImGui::IsItemHovered();
+        const ImVec2 a(x, y), b(x + w, y + h); dl->AddRectFilled(a, b, hov ? hot : col, 4.0f);
+        const ImU32 ink = IM_COL32(255, 255, 255, 255); const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f); const float r = h * 0.26f;
+        if (words) { const ImVec2 ts = ImGui::CalcTextSize(word); dl->AddText(ImVec2(c.x - ts.x * 0.5f, a.y), ink, word); }
+        else if (tick) { const ImVec2 p[3] = { ImVec2(c.x - r, c.y), ImVec2(c.x - r * 0.25f, c.y + r * 0.8f), ImVec2(c.x + r * 1.1f, c.y - r * 0.8f) }; dl->AddPolyline(p, 3, ink, 0, 2.0f); }
+        else { dl->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ink, 2.0f); dl->AddLine(ImVec2(c.x + r, c.y - r), ImVec2(c.x - r, c.y + r), ink, 2.0f); }
+        return press; };
+    if (one("##addsave", "Αποθήκευση", right - w2 - 4.0f - w1, w1, IM_COL32(38, 135, 75, 255), IM_COL32(50, 170, 95, 255), true)) hit = 1;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.empty() ? "Αποθήκευση της νέας γραμμής" : ShowDate(tip).c_str());
+    if (one("##addcancel", "Άκυρο", right - w2, w2, IM_COL32(165, 50, 45, 255), IM_COL32(205, 65, 58, 255), false)) hit = 2;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ακύρωση: σβήνει ό,τι γράφτηκε στη νέα γραμμή");
+    return hit;
 }
 // how to fill a cell, when the screen did not say: from its check (the same functions the forms use)
 static std::string AddHowOf(const ListView::AddField& f) {
@@ -840,7 +885,23 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
     if (!cur_ || !cur_->inData) return;
     g_addRowLists.insert(id_);                                           // its «...» menu may turn it off
     if (!AddRowOn(id_)) return;
-    AddRowState& st = AddRowOf(id_);
+    char self[32]; std::snprintf(self, sizeof self, "#%p", (const void*)this);
+    auto& rows = DraftsOf(id_ + self);
+    auto fresh = [&] { static int uid = 0; rows.push_back(std::make_shared<Draft>()); rows.back()->uid = ++uid; };
+    // the written ones stay in the order they were made; under them always one empty row, once nobody writes in the last one
+    for (size_t i = 0; i + 1 < rows.size(); ) { const Draft& d = *rows[i]; if (d.Empty(fields) && !d.Active() && !d.Holding()) rows.erase(rows.begin() + i); else i++; }
+    if (rows.empty() || (!rows.back()->Empty(fields) && !rows.back()->Active() && !rows.back()->Holding())) fresh();
+    bool writing = false; const auto now = rows;
+    for (auto& d : now) writing |= AddRowOne(d, fields, commit);
+    // while one is being written, the rest of the list steps back (dimmed until the table ends, not clickable) so it stands out
+    if (writing && !cur_->faded) { ImGui::BeginDisabled(true); cur_->faded = true; }
+}
+bool ListView::AddRowOne(const std::shared_ptr<Draft>& draft, const std::vector<AddField>& fields, const std::function<bool(const AddVals&, std::string& err)>& commit) {
+    Draft& st = *draft; cur_->addDrawn++;
+    // back from another page: what was written is still here, but nothing is being typed (Enter / Esc do nothing until a cell is clicked)
+    const int fnow = ImGui::GetFrameCount();
+    if (fnow - st.seen > 2) { st.editing = -1; st.focus = false; st.choosing = false; st.openChoice = -1; }
+    st.seen = fnow;
     for (auto& f : fields) if (!f.def.empty() && !st.vals.count(f.col)) st.vals[f.col] = f.def;
     ImGui::TableNextRow();
     if (cur_->gutter > 0.0f) {
@@ -849,7 +910,7 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
     }
     const bool writing = st.editing >= 0 || st.choosing;
     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(writing ? ImVec4(0.22f, 0.40f, 0.26f, 0.75f) : ImVec4(0.20f, 0.30f, 0.22f, 0.35f)));
-    ImGui::PushID("##addrow");
+    ImGui::PushID("##addrow"); ImGui::PushID(st.uid);
     auto trimmed = [&]() { AddVals v; for (auto& [c, t] : st.vals) { const size_t a = t.find_first_not_of(" \t"), b = t.find_last_not_of(" \t"); if (a != std::string::npos) v[c] = t.substr(a, b - a + 1); } return v; };
     auto nameOf = [&](int c) { std::string n = c >= 0 && c < n_ ? defs_[c].name : ""; return n; };
     // what is wrong with the row now: cells typed wrong, then needed cells left empty
@@ -870,7 +931,7 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
     };
     const AddVals now = trimmed();
     std::map<int, std::string> cellErr; const std::string rowErr = problems(now, &cellErr);
-    bool typed = false; for (auto& f : fields) { auto it = now.find(f.col); if (it != now.end() && it->second != f.def) typed = true; }
+    const bool typed = !st.Empty(fields);
     // Enter: when every cell is right, «Να προστεθεί;» with what was written (Enter again adds it, Esc goes back to the row)
     auto save = [&] {
         st.err.clear(); st.tried = true;
@@ -881,7 +942,7 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
         if (!why.empty()) { st.err = why; return; }
         std::vector<FieldDiff> shown;
         for (auto& f : fields) { auto it = v.find(f.col); if (it != v.end()) shown.push_back({ nameOf(f.col), "-", it->second }); }
-        AddRowState* sp = &st; auto cm = commit;
+        auto sp = draft; auto cm = commit;
         st.editing = -1;
         RequestConfirm("Νέα εγγραφή: να προστεθεί;", shown, [sp, cm, v]() {
             if (cm(v, sp->err)) { sp->vals.clear(); sp->editing = -1; sp->err.clear(); sp->tried = false; }
@@ -895,10 +956,10 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
         return textCols.empty() ? -1 : textCols[0];
     };
     // at rest (nothing written, nothing chosen): no cells, one band over the row; a click opens the row for writing
-    const int fnow = ImGui::GetFrameCount();
-    const bool holding = fnow - st.leftFrame <= 2 || (ImGui::IsMouseDown(0) && fnow - st.leftFrame < 600);   // the click that left a cell has not landed yet
+    const bool holding = st.Holding();
     if (!holding) st.leftFrame = -100000;
-    if (st.editing < 0 && !st.choosing && !typed && st.err.empty() && !holding) {
+    if (st.editing < 0 && !st.choosing && !typed && !holding) {
+        st.err.clear(); st.tried = false;
         ImGuiTable* it = ImGui::GetCurrentTable();
         int firstVis = -1; for (int d = 0; it && d < it->ColumnsCount; d++) if (it->Columns[d].IsEnabled) { firstVis = d; break; }
         if (it && firstVis >= 0 && ImGui::TableSetColumnIndex(firstVis)) {
@@ -912,11 +973,19 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
                 else if (!fields.empty() && (!fields[0].choices.empty() || fields[0].search)) { st.choosing = true; st.openChoice = fields[0].col; }
             }
         }
-        ImGui::PopID();
-        return;
+        ImGui::PopID(); ImGui::PopID();
+        return st.Active();
     }
-    bool first = true, cancel = false;
-    float rowY1 = 0, rowY2 = 0; if (ImGuiTable* it = ImGui::GetCurrentTable()) { rowY1 = it->RowPosY1; rowY2 = it->RowPosY2; }
+    bool first = true, cancel = false, popup = false;
+    // where the row's buttons go: the last column on screen (over its end; a cell to write in there gives them the room)
+    int lastD = -1; ImGuiTable* itb = ImGui::GetCurrentTable();
+    for (int d = 0; itb && d < (int)order.size() && d < itb->ColumnsCount; d++) if (itb->Columns[d].IsEnabled) lastD = d;
+    const int lastCol = lastD >= 0 ? order[lastD] : -1;
+    const bool lastFree = std::none_of(fields.begin(), fields.end(), [&](const AddField& f) { return f.col == lastCol; });
+    const bool words = lastFree && lastD >= 0 && itb->Columns[lastD].WorkMaxX - itb->Columns[lastD].WorkMinX >= AddRowButtonsW(true);
+    auto roomOf = [&](int c) { return std::max(8.0f, ImGui::GetContentRegionAvail().x - (c == lastCol ? AddRowButtonsW(words) + 6.0f : 0.0f)); };
+    // a cell is taken at the press: also when the press ended the typing in another cell
+    auto taken = [&](bool click) { return click || (ImGui::IsMouseClicked(0) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())); };
     for (auto& f : fields) {
         const int c = f.col;
         if (!Col(c)) continue;
@@ -932,14 +1001,14 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
             static std::vector<std::pair<TextBuf, TextBuf>> rows;
             const std::string shown = (t.empty() ? "+ " + nameOf(c) + "…" : ExtraText(t)) + "##ex";
             ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0))) {
+            if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(roomOf(c), 0))) {
                 rows.clear(); for (auto& [k, x] : ExtraFromJson(t)) { rows.emplace_back(); rows.back().first.set(k); rows.back().second.set(x); }
                 rows.emplace_back(); st.editing = -1; st.choosing = true; ImGui::OpenPopup("Επιπλέον στοιχεία##addx");
             }
             ImGui::PopStyleColor();
             ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
             if (BeginModalFit("Επιπλέον στοιχεία##addx", nullptr, ImGuiWindowFlags_None)) {
-                st.choosing = true;
+                popup = true;
                 ImGui::TextDisabled("Ό,τι θέλετε: ένα όνομα και η τιμή του σε κάθε γραμμή.");
                 for (size_t i = 0; i < rows.size(); ) {
                     ImGui::PushID((int)i);
@@ -957,52 +1026,75 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
                 if (ImGui::Button("OK", ImVec2(120, 0)) || enterOk) {
                     ExtraList xl; for (auto& [k, x] : rows) { const std::string kk = VTrim(k.str()), vv = VTrim(x.str()); if (!kk.empty() || !vv.empty()) xl.push_back({ kk.empty() ? "Σημείωση" : kk, vv }); }
                     if (xl.empty()) st.vals.erase(c); else st.vals[c] = ExtraToJson(xl);
-                    st.choosing = false; st.err.clear(); ImGui::CloseCurrentPopup();
+                    st.err.clear(); ImGui::CloseCurrentPopup();
                 }
-                ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { st.choosing = false; ImGui::CloseCurrentPopup(); }
+                ImGui::SameLine(); if (ImGui::Button("Άκυρο", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
             }
         } else if (!f.choices.empty() || f.search) {                                // a dropdown: one click opens it
             const std::string shown = (t.empty() ? "+ " + nameOf(c) + (need ? " *" : "") + " (διαλέξτε…)" : t) + "##ch";
             ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? ImVec4(0.95f, 0.75f, 0.35f, 0.9f) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0)) || st.openChoice == c) { st.editing = -1; st.openChoice = -1; st.choosing = true; ImGui::OpenPopup("##choices"); }
+            if (ImGui::Selectable(shown.c_str(), false, 0, ImVec2(roomOf(c), 0)) || st.openChoice == c) { st.editing = -1; st.openChoice = -1; st.choosing = true; ImGui::OpenPopup("##choices"); }
             ImGui::PopStyleColor();
             if (ImGui::BeginPopup("##choices")) {
-                st.choosing = true;
-                auto pickIt = [&](const std::string& o) { st.vals[c] = o; st.err.clear(); st.choosing = false; if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; } };
+                popup = true;
+                auto pickIt = [&](const std::string& o) { st.vals[c] = o; st.err.clear(); if (!textCols.empty()) { st.editing = textCols[0]; st.focus = true; } };
                 if (f.search) {        // a search box: only what matches is asked for (30 at most)
                     static char q[128] = ""; if (ImGui::IsWindowAppearing()) { q[0] = 0; ImGui::SetKeyboardFocusHere(); }
                     ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("##chq", "αναζήτηση…", q, sizeof q);
-                    if (!t.empty() && ImGui::Selectable("— κανένας##chnone")) { st.vals[c].clear(); st.err.clear(); st.choosing = false; ImGui::CloseCurrentPopup(); }
+                    if (!t.empty() && ImGui::Selectable("— κανένας##chnone")) { st.vals[c].clear(); st.err.clear(); ImGui::CloseCurrentPopup(); }
+                    if (f.searchPage && f.searchCount) {      // paged, in a box of fixed height: never longer than the screen
+                        constexpr int kPer = 8; static int page = 0; static std::string lastQ;
+                        if (ImGui::IsWindowAppearing() || lastQ != q) { page = 0; lastQ = q; }
+                        const int total = f.searchCount(q), pages = std::max(1, (total + kPer - 1) / kPer);
+                        if (page >= pages) page = pages - 1;
+                        ImGui::TextDisabled("%s", total == 0 ? "Κανένα αποτέλεσμα." : q[0] ? (std::to_string(total) + " βρέθηκαν").c_str() : "Πρόσφατοι πρώτα · γράψτε για αναζήτηση σε όλα τα στοιχεία");
+                        const float rowH = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
+                        ImGui::BeginChild("##chlist", ImVec2(340, rowH * (float)std::clamp(total - page * kPer, 1, kPer) + 4));
+                        int k = 0;
+                        for (auto& [name, detail] : f.searchPage(q, page * kPer, kPer)) {
+                            ImGui::PushID(k++);
+                            if (ImGui::Selectable("##o", name == t, 0, ImVec2(0, rowH - 2))) { pickIt(name); ImGui::CloseCurrentPopup(); }
+                            ImGui::SameLine(8); ImGui::BeginGroup(); CellText(name.c_str()); ImGui::TextDisabled("%s", detail.empty() ? " " : detail.c_str()); ImGui::EndGroup();
+                            ImGui::PopID();
+                        }
+                        ImGui::EndChild();
+                        if (pages > 1) {
+                            ImGui::BeginDisabled(page <= 0); if (ImGui::ArrowButton("##chprev", ImGuiDir_Left)) page--; ImGui::EndDisabled();
+                            ImGui::SameLine(); ImGui::Text("Σελίδα %d / %d", page + 1, pages);
+                            ImGui::SameLine(); ImGui::BeginDisabled(page + 1 >= pages); if (ImGui::ArrowButton("##chnext", ImGuiDir_Right)) page++; ImGui::EndDisabled();
+                        }
+                    } else {
                     const auto m = f.search(q);
                     if (m.empty()) ImGui::TextDisabled("Κανένα αποτέλεσμα.");
+                    ImGui::BeginChild("##chlist", ImVec2(300, std::min(m.size(), (size_t)10) * ImGui::GetTextLineHeightWithSpacing() + 4));
                     for (auto& o : m) if (ImGui::Selectable(o.c_str(), o == t)) { pickIt(o); ImGui::CloseCurrentPopup(); }
+                    ImGui::EndChild();
+                    }
                 } else
                 for (auto& o : f.choices) if (ImGui::Selectable(o.c_str(), o == t)) pickIt(o);
                 ImGui::EndPopup();
-            } else if (st.openChoice < 0 && !ImGui::IsPopupOpen("##choices")) st.choosing = false;
+            }
         } else if (st.editing == c) {
-            if (st.focus) { std::snprintf(st.buf, sizeof(st.buf), "%s", t.c_str()); ImGui::SetKeyboardFocusHere(); st.focus = false; }
-            ImGui::SetNextItemWidth(-FLT_MIN);
+            // ImGui drops the request while the same press still holds something else (it ended the typing in another cell): asked again until it is taken
+            if (st.focus) { std::snprintf(st.buf, sizeof(st.buf), "%s", t.c_str()); st.focus = false; st.got = false; st.askFrame = fnow; st.focusFrame = -100; }
+            if (!st.got && fnow - st.focusFrame > 2 && fnow - st.askFrame < 120) { ImGui::SetKeyboardFocusHere(); st.focusFrame = fnow; }
+            ImGui::SetNextItemWidth(roomOf(c));
             const std::string hint = nameOf(c);                              // just the column's name inside the empty cell: no instructions
             const bool enter = AddIsNumber(f) ? UiInputNumberWithHint("##w", hint.c_str(), st.buf, sizeof(st.buf), ImGuiInputTextFlags_EnterReturnsTrue)
                                               : UiInputTextWithHint("##w", hint.c_str(), st.buf, sizeof(st.buf), ImGuiInputTextFlags_EnterReturnsTrue);
-            st.vals[c] = st.buf;
+            st.vals[c] = st.buf; if (ImGui::IsItemActive()) st.got = true;
             if (ImGui::IsItemActive() || enter) st.err.clear();
             if (enter) { save(); if (!st.err.empty()) { st.focus = true; st.editing = c; } }
             else if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) { st.editing = step(c, ImGui::GetIO().KeyShift ? -1 : 1); st.focus = true; }
-            else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated() || ImGui::IsItemFocused())) cancel = true;   // Esc: the new row is dropped (the text box reverts and lets go in the same frame)
-            else if (ImGui::IsItemDeactivated() && !st.focus) {          // left by a click outside the row: the new row is dropped
-                const float my = ImGui::GetIO().MousePos.y;
-                const bool outside = ImGui::IsMouseDown(0) && (my < ImGui::GetItemRectMin().y - 4.0f || my > ImGui::GetItemRectMax().y + 4.0f
-                                    || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));   // above, below, beside the list, or another window
-                if (outside) { cancel = true; st.leftFrame = ImGui::GetFrameCount(); }
-            }   // a click on another cell of the row: it stays open until that click lands
+            else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated())) cancel = true;   // Esc while typing: the new row is dropped (the text box lets go in the same frame)
+            else if (ImGui::IsItemDeactivated() && !st.focus) { st.editing = -1; st.leftFrame = fnow; }      // left by a click elsewhere: what was written stays
+            else if (!ImGui::IsItemActive() && !st.focus && fnow - st.focusFrame > 5) st.editing = -1;            // nobody is typing (a window came in front)
         } else {
             const bool lead = !textCols.empty() && c == textCols[0];          // the first text cell says what the row is
             const std::string shown = !t.empty() ? t : (lead ? "+ νέα εγγραφή: " : "+ ") + nameOf(c) + (need ? " *" : "");
             ImGui::PushStyleColor(ImGuiCol_Text, t.empty() ? (need ? ImVec4(0.95f, 0.75f, 0.35f, 0.9f) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            if (ImGui::Selectable((shown + "##c").c_str(), false, 0, ImVec2(std::max(8.0f, ImGui::GetContentRegionAvail().x), 0))) { st.editing = c; st.focus = true; }
+            if (taken(ImGui::Selectable((shown + "##c").c_str(), false, 0, ImVec2(roomOf(c), 0)))) { st.editing = c; st.focus = true; }
             ImGui::PopStyleColor();
         }
         if (ImGui::IsItemHovered() && st.editing != c && bad) {
@@ -1010,21 +1102,24 @@ void ListView::AddRow(const std::vector<AddField>& fields, const std::function<b
         }
         if (first && (!st.err.empty() || (typed && !rowErr.empty()))) {
             ImGui::SameLine(); ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "(!)");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", !st.err.empty() ? st.err.c_str() : rowErr.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", !st.err.empty() ? ShowDate(st.err).c_str() : rowErr.c_str());
         }
         first = false;
         ImGui::PopID();
     }
-    // the row open but no cell being written (e.g. after a choice): Esc, or a click anywhere off the row, drops it too
-    if (st.editing < 0 && (typed || st.choosing || !st.vals.empty()) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
-        const float my = ImGui::GetIO().MousePos.y;
-        if (ImGui::IsMouseClicked(0) && (my < rowY1 - 2.0f || my > rowY2 + 2.0f || !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))) cancel = true;
+    st.choosing = popup; st.openChoice = -1;
+    // its own buttons, always there while something is written: the only way to save or drop it once nobody is typing
+    if (lastD >= 0 && ImGui::TableSetColumnIndex(lastD)) {
+        const int hit = AddRowButtons(itb->Columns[lastD].WorkMaxX, itb->RowPosY1 + ImGui::GetStyle().CellPadding.y, words, !st.err.empty() ? st.err : rowErr);
+        if (hit == 1) save(); else if (hit == 2) cancel = true;
+        // a waiting row is opened again by a click anywhere on it, not only on a cell's own text
+        const ImRect band(ImVec2(itb->InnerClipRect.Min.x, itb->RowPosY1), ImVec2(itb->InnerClipRect.Max.x, itb->RowPosY1 + ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f));
+        if (!hit && !cancel && !st.Active() && !popup && !textCols.empty() && ImGui::IsMouseClicked(0) && !ImGui::IsAnyItemHovered() && band.Contains(ImGui::GetIO().MousePos) &&
+            ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) { st.editing = textCols[0]; st.focus = true; }
     }
     if (cancel) { st.vals.clear(); st.err.clear(); st.tried = false; st.editing = -1; st.choosing = false; st.openChoice = -1; }
-    ImGui::PopID();
-    // while it is being written, the rest of the list steps back (dimmed until the table ends) so the row stands out
-    if (writing && !cancel && !cur_->faded) { ImGui::BeginDisabled(true); cur_->faded = true; }     // the rest of the list: dimmed and not clickable
+    ImGui::PopID(); ImGui::PopID();
+    return writing && !cancel;
 }
 void ListView::Row(ImGuiTableRowFlags flags, float minHeight) {
     ImGui::TableNextRow(flags, minHeight);
@@ -1051,8 +1146,8 @@ void ListView::FillFormulas(Table& t) {
         if (!ImGui::TableSetColumnIndex(n_ + k)) continue;
         any = true;
         if (fcols[k].color) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, (fcols[k].color & 0x00FFFFFFu) | 0x45000000u);
-        if (!v[k].err.empty()) { ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "%s", v[k].text.c_str()); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", v[k].err.c_str()); }
-        else ImGui::TextUnformatted(v[k].text.c_str());
+        if (!v[k].err.empty()) { ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1), "%s", ShowDate(v[k].text).c_str()); if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ShowDate(v[k].err).c_str()); }
+        else ImGui::TextUnformatted(ShowDate(v[k].text).c_str());
     }
     if (any) { ImGui::TableEndCell(tb); tb->CurrentColumn = -1; }
 }
@@ -1839,7 +1934,7 @@ void ListView::SheetWindow(Table& tb, const std::string& title) {
                     if (!v.err.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.40f, 1));
                     if (ImGui::Selectable((v.text + "##fx").c_str())) { if (typing && !isSel(nb + k)) insertText(SheetLetter(nb + k), -1); else selectCol(k); }
                     if (!v.err.empty()) ImGui::PopStyleColor();
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s = %s%s%s", SheetLetter(nb + k).c_str(), SheetToLetters(view[k].expr, refs, view).c_str(), v.err.empty() ? "" : "\n", v.err.c_str());
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s = %s%s%s", SheetLetter(nb + k).c_str(), SheetToLetters(view[k].expr, refs, view).c_str(), v.err.empty() ? "" : "\n", ShowDate(v.err).c_str());
                     ImGui::PopID();
                 }
                 for (int c = nc + 1; c <= nc + newShown + 1; c++) if (ImGui::TableSetColumnIndex(c)) {
@@ -1928,7 +2023,7 @@ void ListView::SheetWindow(Table& tb, const std::string& title) {
                                 std::snprintf(g.cellBuf, sizeof g.cellBuf, "%s", w.c_str()); g.cellAt = at; g.cellFocus = true; }
                             if (v && !v->err.empty()) ImGui::PopStyleColor();
                             if (ImGui::IsItemHovered() && it != g.cells.end())
-                                ImGui::SetTooltip("%s%s%s", it->second[0] == '=' ? ("=" + SheetToLetters(it->second.substr(1), refs, view)).c_str() : it->second.c_str(), v && !v->err.empty() ? "\n" : "", v ? v->err.c_str() : "");
+                                ImGui::SetTooltip("%s%s%s", it->second[0] == '=' ? ("=" + SheetToLetters(it->second.substr(1), refs, view)).c_str() : it->second.c_str(), v && !v->err.empty() ? "\n" : "", v ? ShowDate(v->err).c_str() : "");
                         }
                         ImGui::PopID();
                     }

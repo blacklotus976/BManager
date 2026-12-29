@@ -1,3 +1,4 @@
+void OpenContractForPackage(int pkgId);
 // Χρέωση: charge in two moves.
 #include "Ui.h"
 // =====================================================================================================
@@ -5,11 +6,10 @@
 // charged most recently to start with). Right: what we charge (a service, a package; a contract is made on its own page).
 // Then «Χρέωση ►» opens the usual charge dialog for that client and that service / package.
 // =====================================================================================================
-// A list that is read from the database a page at a time: the first page when the search changes, the next one
-// whenever the list is scrolled near its end (a small "φόρτωση…" line sits at the end while there is more).
+// The rows of a search, read once when it changes; the list pages them like every other list.
 template <class T> struct QcPages {
     std::string key; std::vector<T> rows; bool done = false, started = false;
-    static constexpr int kPage = 40;
+    static constexpr int kPage = 1000000;
     void reset(const std::string& k) { if (k != key || !started) { key = k; rows.clear(); done = false; started = false; } }
     template <class F> void more(F&& fetch) { auto v = fetch((int)rows.size(), kPage); if ((int)v.size() < kPage) done = true; for (auto& x : v) rows.push_back(std::move(x)); }
     template <class F> void first(F&& fetch) { if (!started) { started = true; more(fetch); } }
@@ -37,9 +37,7 @@ static void QcTable(const char* id, const std::vector<std::pair<const char*, flo
     static std::map<std::string, std::vector<ListColDef>> defs; static std::map<std::string, ListView> views;
     auto& cd = defs[id]; if ((int)cd.size() != (int)cols.size()) { cd.clear(); for (auto& c : cols) cd.push_back({ c.first, ImGuiTableColumnFlags_WidthFixed, c.second, true }); }
     ListView& g = views[id];
-    // one long page that scrolls: more results are read as the end comes into view (tail), as before
     if (g.order.empty()) for (int c = 0; c < (int)cols.size(); c++) g.order.push_back(c);
-    g.autoPage = false; g.pager.pageSize = 100000;
     DrawMiniList((std::string(id) + "_list").c_str(), g, cd.data(), (int)cd.size(), rows,
         [&](const T& r, int c) -> std::string { return cell(r, c); },
         [&](const T& r, int c) { const std::string t = cell(r, c); if (t.empty()) { ImGui::TextDisabled("—"); return; }
@@ -62,13 +60,12 @@ void DrawQuickChargePage() {
     // search) -> «Χρέωση ►».
     int& who = qc_who; int& kind = qc_kind; int& svc = qc_svc; int& pkg = qc_pkg;
     char (&qWho)[128] = qc_qWho; char (&qWhat)[128] = qc_qWhat;
-    static bool showRecent = false;
-    const bool listing = (who <= 0 && (qWho[0] || showRecent)) || (who > 0 && kind >= 0 && kind < 2 && (kind == 0 ? svc <= 0 : pkg <= 0));
+    const bool listing = who <= 0 || (who > 0 && kind >= 0 && kind < 2 && (kind == 0 ? svc <= 0 : pkg <= 0));
     const float colW = std::min(listing ? 1500.0f : 820.0f, ImGui::GetContentRegionAvail().x - 40.0f);      // a result table uses the width
     const float x0 = std::max(0.0f, (ImGui::GetContentRegionAvail().x - colW) * 0.5f);
     auto line = [&] { ImGui::SetCursorPosX(ImGui::GetCursorPosX() + x0); };
     const ImVec4 head(0.85f, 0.90f, 1.0f, 1), gold(0.95f, 0.80f, 0.35f, 1);
-    ImGui::Dummy(ImVec2(0, who > 0 ? 18.0f : std::max(40.0f, ImGui::GetContentRegionAvail().y * 0.22f)));
+    ImGui::Dummy(ImVec2(0, 18.0f));
     line(); ImGui::SetWindowFontScale(1.6f); ImGui::TextColored(gold, "Χρέωση"); ImGui::SetWindowFontScale(1.0f);
     ImGui::Spacing();
     auto pickList = [&](const char* id, float h, auto&& body) {
@@ -89,24 +86,33 @@ void DrawQuickChargePage() {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         UiInputTextWithHint("##qcwhoq", "όνομα, τηλέφωνο, διεύθυνση, ΑΦΜ, κωδικός, email…", qWho, sizeof(qWho));
         ImGui::PopStyleVar();
-        if (!qWho[0]) { line(); if (ImGui::SmallButton(showRecent ? "Απόκρυψη πρόσφατων πελατών" : "Πρόσφατα χρεωμένοι πελάτες")) showRecent = !showRecent; }
-        if (qWho[0] || showRecent) {
+        if (!qWho[0]) { line(); ImGui::TextDisabled("Προτάσεις: πρώτα όσοι χρεώθηκαν πρόσφατα, μετά όλοι οι πελάτες."); }
+        {
             // one scrolling list; the rows come from the database a page at a time as the end of the list comes near
             struct WhoRow { User u; std::string last; };
             static QcPages<WhoRow> wl;
             const std::string q = qWho;
-            wl.reset(q[0] ? "q|" + q : std::string("recent"));
+            // suggestions: the recently charged first, then everybody else by name
+            static Cached<std::vector<std::pair<int, std::string>>> recC; static std::set<int> recIds; static unsigned shown = 0;
+            const auto& rec = recC.get("", [] { auto v = g_app.conn->recentChargedClients(30); recIds.clear(); for (auto& r : v) recIds.insert(r.first); shown++; return v; });
+            static int baseOff = 0;                      // how many of all the clients were read already
+            wl.reset(!q.empty() ? "q|" + q : "recent|" + std::to_string(shown));
+            if (!wl.started) baseOff = 0;
             auto fetch = [&](int off, int lim) {
                 std::vector<WhoRow> v;
                 if (!q.empty()) { for (auto& u : g_app.conn->pageUsers(q, 0, {}, off, lim, {{3, true}}, 7)) v.push_back({ u, std::string() }); }
-                else {      // most recent first; the query has no offset, so ask for up to the end of this page and keep the page
-                    auto all = g_app.conn->recentChargedClients(off + lim);
-                    for (size_t i = (size_t)off; i < all.size(); i++) { User u = g_app.conn->getUserById(all[i].first); if (u.id > 0) v.push_back({ u, all[i].second }); }
+                else {
+                    if (off == 0) for (auto& r : rec) { User u = g_app.conn->getUserById(r.first); if (u.id > 0) v.push_back({ u, r.second }); }
+                    while ((int)v.size() < lim) {        // a full page, or the end
+                        auto page = g_app.conn->pageUsers("", 0, {}, baseOff, lim, {{3, true}}, 7); baseOff += (int)page.size();
+                        for (auto& u : page) if (!recIds.count(u.id)) v.push_back({ u, std::string() });
+                        if ((int)page.size() < lim) break;
+                    }
                 }
                 return v; };
             wl.first(fetch);
             ImGui::Spacing();
-            if (wl.rows.empty()) { line(); ImGui::TextDisabled(!q.empty() ? "Κανένας πελάτης με αυτή την αναζήτηση." : "Κανένας πελάτης δεν έχει χρεωθεί ακόμα."); }
+            if (wl.rows.empty()) { line(); ImGui::TextDisabled(!q.empty() ? "Κανένας πελάτης με αυτή την αναζήτηση." : "Κανένας πελάτης ακόμα."); }
             else {
                 const float rowH = ImGui::GetFrameHeight();
                 const std::vector<std::string> nd = QcWords(q);
@@ -140,10 +146,11 @@ void DrawQuickChargePage() {
 
     // ---- 2. what
     line(); ImGui::TextColored(head, "Τι χρεώνουμε;");
-    {   const char* names[3] = { "Υπηρεσία", "Πακέτο υπηρεσιών", "Σύμβαση" };
-        const float bw = (colW - ImGui::GetStyle().ItemSpacing.x * 2) / 3.0f;
+    if (kind == 1) { if (pkg > 0) OpenContractForPackage(pkg); kind = 2; }      // a package is never charged: it is a contract
+    {   const char* names[3] = { "Υπηρεσία", "", "Σύμβαση (πακέτο)" };
+        const float bw = (colW - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
         line();
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 3; k += 2) {
             if (k) ImGui::SameLine();
             const bool on = kind == k;
             if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.55f, 0.75f, 1));
@@ -154,7 +161,7 @@ void DrawQuickChargePage() {
     if (kind < 0) return;
     ImGui::Spacing();
     if (kind == 2) {
-        line(); ImGui::TextDisabled("Μια σύμβαση (ετήσια τιμή σε δόσεις) φτιάχνεται στη σελίδα των Συμβάσεων.");
+        line(); ImGui::TextDisabled("Τα πακέτα δεν χρεώνονται: γίνονται σύμβαση (τιμή σε δόσεις), στη σελίδα των Συμβάσεων.");
         line(); if (ImGui::Button("Μετάβαση στις Συμβάσεις ►", ImVec2(260, ImGui::GetFrameHeight() * 1.4f))) GoToPage(PAGE_CONTRACTS);
         return;
     }
@@ -173,7 +180,7 @@ void DrawQuickChargePage() {
         auto fetch = [&](int off, int lim) {
             std::vector<WhatRow> v;
             if (kind == 0) for (auto& x : g_app.conn->pageServices(q, off, lim, {{1, true}}))
-                v.push_back({ x.id, { x.label, x.code, std::to_string(x.id), x.suggested_price > 0.005 ? Eur(x.suggested_price) : std::string(),
+                v.push_back({ x.id, { x.label, x.code, x.suggested_price > 0.005 ? Eur(x.suggested_price) : std::string(),
                                       x.cost_price > 0.005 ? Eur(x.cost_price) : std::string(), x.extra_notes } });
             else for (auto& x : g_app.conn->pagePackages(q, {{0, true}}, off, lim))
                 v.push_back({ x.pkg.id, { x.pkg.label, x.pkg.code, x.pkg.special_code, Eur(x.total), x.parts } });
@@ -183,7 +190,7 @@ void DrawQuickChargePage() {
         const float rowH = ImGui::GetFrameHeight();
         const std::vector<std::string> nd = QcWords(q);
         const std::vector<std::pair<const char*, float>> cols = kind == 0
-            ? std::vector<std::pair<const char*, float>>{ {"Υπηρεσία", 260}, {"ΚΩΔ", 100}, {"ID", 60}, {"Τιμή", 100}, {"Κόστος", 100}, {"Σημειώσεις", 360} }
+            ? std::vector<std::pair<const char*, float>>{ {"Υπηρεσία", 260}, {"ΚΩΔ", 100}, {"Τιμή", 100}, {"Κόστος", 100}, {"Σημειώσεις", 360} }
             : std::vector<std::pair<const char*, float>>{ {"Πακέτο", 240}, {"ΚΩΔ", 100}, {"ΕΙΔ.ΚΩΔ", 100}, {"Τιμή", 100}, {"Τι περιλαμβάνει", 520} };
         line(); ImGui::BeginChild("##qcwhatwrap", ImVec2(colW, std::max(rowH * 5, ImGui::GetContentRegionAvail().y - 10.0f)), ImGuiChildFlags_None);
         QcTable(kind == 0 ? "##qcwhatlist" : "##qcpkglist", cols, wl.rows, nd, [](const WhatRow& r, int c) -> std::string { return c < (int)r.cells.size() ? r.cells[c] : std::string(); },
@@ -193,7 +200,7 @@ void DrawQuickChargePage() {
     }
     // ---- chosen: the summary and «Χρέωση ►»
     const std::string what = kind == 0 ? g_app.serviceLabel(svc) : g_app.conn->getPackageLabel(pkg);
-    line(); ImGui::TextDisabled(kind == 0 ? "Υπηρεσία:" : "Πακέτο:"); ImGui::SameLine(); ImGui::TextColored(kColLink, "%s", what.c_str());
+    line(); ImGui::TextDisabled(kind == 0 ? "Υπηρεσία:" : "Πακέτο:"); ImGui::SameLine(); ImGui::TextColored(kColLink, "%s", ShowDate(what).c_str());
     ImGui::SameLine(); if (ImGui::SmallButton("αλλαγή##what")) { svc = pkg = -1; qWhat[0] = 0; }
     ImGui::Spacing(); ImGui::Spacing();
     static bool offerAsk = false; static int offerPick = -1;      // (the offer is a step of the charge form itself)

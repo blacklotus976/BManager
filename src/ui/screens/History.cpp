@@ -837,11 +837,9 @@ static void DrawFaceList(const Face& f, const Axes& a, ImVec2 size) {
     // the column pages: ◀ «Στήλες 1–16 από 120» ▶ (and a slider when there are many)
     {   const int c0 = colPage * kColPage, c1 = std::min(f.C, c0 + kColPage);
         ImGui::AlignTextToFramePadding();
-        ImGui::BeginDisabled(colPage == 0); if (ImGui::ArrowButton("##cpl", ImGuiDir_Left)) colPage--; ImGui::EndDisabled();
-        ImGui::SameLine(0, 4);
+        if (nPages > 1) { ImGui::BeginDisabled(colPage == 0); if (ImGui::ArrowButton("##cpl", ImGuiDir_Left)) colPage--; ImGui::EndDisabled(); ImGui::SameLine(0, 4); }
         ImGui::Text("%s %d–%d από %d", kAxisName[f.colAx], f.C ? c0 + 1 : 0, c1, f.C);
-        ImGui::SameLine(0, 4);
-        ImGui::BeginDisabled(colPage >= nPages - 1); if (ImGui::ArrowButton("##cpr", ImGuiDir_Right)) colPage++; ImGui::EndDisabled();
+        if (nPages > 1) { ImGui::SameLine(0, 4); ImGui::BeginDisabled(colPage >= nPages - 1); if (ImGui::ArrowButton("##cpr", ImGuiDir_Right)) colPage++; ImGui::EndDisabled(); }
         if (nPages > 3) { ImGui::SameLine(0, 10); ImGui::SetNextItemWidth(160); int pg = colPage + 1; if (ImGui::SliderInt("##cpg", &pg, 1, nPages, "σελίδα στηλών %d")) colPage = pg - 1; }
         ImGui::SameLine(0, 14); ImGui::TextDisabled("· κλικ σε κελί: οι χρεώσεις του · κλικ σε επικεφαλίδα: ταξινόμηση · κάθε κελί: € | %s", kQtyWord[mode]); }
     const int c0 = colPage * kColPage, c1 = std::min(f.C, c0 + kColPage), nc = c1 - c0, ncols = nc + 2;
@@ -919,7 +917,7 @@ static void DrawHitPopup(bool win) {
     if (hitPick.open && hitPick.inWin == win) { ImGui::OpenPopup("##cubehits"); hitPick.open = false; }
     ImGui::SetNextWindowSizeConstraints(ImVec2(560, 120), ImVec2(900, 520));
     if (ImGui::BeginPopup("##cubehits")) {
-        ImGui::TextColored(ImVec4(0.70f, 0.85f, 1.0f, 1), "%s", hitPick.title.c_str());
+        ImGui::TextColored(ImVec4(0.70f, 0.85f, 1.0f, 1), "%s", ShowDate(hitPick.title).c_str());
         if (hitPick.hits.empty()) ImGui::TextDisabled("Δεν βρέθηκε καταγραφή για αυτό το κελί.");
         else {
             ImGui::TextDisabled("%d καταγραφές: διαλέξτε μία για να ανοίξει", (int)hitPick.hits.size());
@@ -999,7 +997,7 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
             if (hov >= 0) {
                 const auto& k = keys[(size_t)hov];
                 dl->AddRect(ImVec2(p0.x + hov * sw - 1, p0.y), ImVec2(p0.x + (hov + 1) * sw + 1, p0.y + H), IM_COL32(255, 255, 255, 200), 2.0f, 0, 1.5f);
-                ImGui::SetTooltip("%s\n%s · %d %s\n%s", k.name.c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode], on.count(k.id) ? "κλικ: αφαίρεση" : "κλικ: προσθήκη");
+                ImGui::SetTooltip("%s\n%s · %d %s\n%s", ShowDate(k.name).c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode], on.count(k.id) ? "κλικ: αφαίρεση" : "κλικ: προσθήκη");
                 if (ImGui::IsItemClicked()) { if (on.count(k.id)) on.erase(k.id); else on.insert(k.id); }
             }
         }
@@ -1046,7 +1044,7 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
             if (ImGui::Selectable("##f", sel, ImGuiSelectableFlags_AllowOverlap, ImVec2(w, 0))) { if (sel) focusAx = focusId = -1; else { focusAx = ax; focusId = k.id; } }
             UI_NOTE(k.name.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s · %d %s\nκλικ: φωτίζεται στον κύβο", k.name.c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode]);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s · %d %s\nκλικ: φωτίζεται στον κύβο", ShowDate(k.name).c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode]);
             ImDrawList* dl = ImGui::GetWindowDrawList(); const float lh2 = ImGui::GetTextLineHeight();
             const double sh = kmax > 0 ? std::fabs(k.money) / kmax : 0;
             dl->AddRectFilled(ImVec2(p0.x, p0.y + 3), ImVec2(p0.x + 4, p0.y + lh2 - 2), k.qty ? DataConn::Heat(std::sqrt(sh)) : IM_COL32(60, 66, 80, 255));
@@ -1091,7 +1089,7 @@ static void DrawKeyPanel(const char* title, int ax, std::vector<DataConn::CubeKe
             if (!ImGui::IsRectVisible(p0, ImVec2(p0.x + w, p0.y + selH))) { ImGui::Dummy(ImVec2(w, selH)); ImGui::PopID(); continue; }   // scrolled away: only its space
             if (ImGui::Selectable("##sel", sel, 0, ImVec2(0, selH))) { if (sel) { focusAx = focusId = -1; } else { focusAx = ax; focusId = k.id; on.insert(k.id); } }
             UI_NOTE(k.name.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s · %d %s%s", k.name.c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode], k.qty == 0 ? "\nτίποτα σε αυτό το διάστημα" : "");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s · %d %s%s", ShowDate(k.name).c_str(), Eur(k.money).c_str(), k.qty, kQtyWord[mode], k.qty == 0 ? "\nτίποτα σε αυτό το διάστημα" : "");
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->PushClipRect(p0, ImVec2(p0.x + w, p0.y + selH), true);
             const ImU32 c1 = k.qty == 0 ? (inverse ? IM_COL32(255, 140, 115, 255) : IM_COL32(140, 148, 166, 255)) : IM_COL32(230, 236, 248, 255), c2 = IM_COL32(135, 148, 172, 255);

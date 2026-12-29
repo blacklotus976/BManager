@@ -75,6 +75,7 @@ set(SOURCES
     src/ui/TextMarks.cpp
     src/ui/Nav.cpp
     src/ui/Pickers.cpp
+    src/ui/screens/Backup.cpp
     src/ui/screens/Buildings.cpp
     src/ui/screens/Charges.cpp
     src/ui/screens/Clients.cpp
@@ -219,8 +220,18 @@ add_test(NAME clients COMMAND clients_test)
 add_executable(fund_test EXCLUDE_FROM_ALL tests/fund_test.cpp src/SqliteConn.cpp)
 target_link_libraries(fund_test PRIVATE sqlite3_vendored)
 add_test(NAME fund COMMAND fund_test)
+# correcting the active month, hundreds of random months: correct_test [first seed] [how many]
+add_executable(correct_test EXCLUDE_FROM_ALL tests/correct_test.cpp src/SqliteConn.cpp)
+target_link_libraries(correct_test PRIVATE sqlite3_vendored)
+add_test(NAME correct COMMAND correct_test)
+
+add_executable(rewind_test EXCLUDE_FROM_ALL tests/rewind_test.cpp src/SqliteConn.cpp)
+target_link_libraries(rewind_test PRIVATE sqlite3_vendored)
+add_test(NAME rewind COMMAND rewind_test)
 
 # demo data for building management (not a test): seed_demo <database> [first YYYY-MM] [last YYYY-MM] [last day]
+add_executable(dbcheck EXCLUDE_FROM_ALL tools/dbcheck.cpp src/SqliteConn.cpp)
+target_link_libraries(dbcheck PRIVATE sqlite3_vendored)
 add_executable(seed_demo EXCLUDE_FROM_ALL tools/seed_demo.cpp src/SqliteConn.cpp)
 target_link_libraries(seed_demo PRIVATE sqlite3_vendored)
 

@@ -16,7 +16,7 @@ static int g_payServiceFilter = -1;
 static int g_payStatusFilter = 0; // 0=all,1=future,2=resolved
 static const char* kStatusNames[] = { "Όλα", "Αναμένονται", "Λήξιμα" };
 static int g_payDirectionFilter = 0; // 0=all,1=in,2=out
-static const char* kDirectionFilterNames[] = { "Όλες", "Εισπράξεις", "Πληρωμές" };
+static const char* kDirectionFilterNames[] = { "Όλες", "Εισπράξεις", "Αγορές αποθήκης" };      // we pay only for the store now
 
 static const ListColDef kPaymentListCols[13] = {
     { "ΚΩΔ",        ImGuiTableColumnFlags_WidthFixed, 100.0f, true  },
@@ -73,7 +73,11 @@ static void DrawPaymentsTable(const std::vector<const Payment*>& rows, ListView&
         if (p.direction == "out") { auto it = execOf.find(p.id); CellText(it != execOf.end() ? it->second.c_str() : "#-1"); }
         else ImGui::TextDisabled("—");
         ImGui::TableSetColumnIndex(P(3)); CellText((ChargeLabel(p)).c_str());
-        ImGui::TableSetColumnIndex(P(4)); ImGui::TextColored(DirectionColor(p.direction), "%s", DirectionBadge(p.direction));
+        ImGui::TableSetColumnIndex(P(4));
+        if (p.direction == "out") {      // the only money we pay now: refilling the store (the supplier is information, he is owed nothing)
+            bool store = false; for (auto& sv : g_app.services) if (sv.id == p.service_id) { store = sv.code == "STORE"; break; }
+            ImGui::TextColored(DirectionColor(p.direction), "%s", store ? "\xE2\x86\x91 Αγορά αποθήκης" : "\xE2\x86\x91 Πληρωμή (παλιά)");
+        } else ImGui::TextColored(DirectionColor(p.direction), "%s", DirectionBadge(p.direction));
         ImGui::TableSetColumnIndex(P(5)); StatusCell(p);
         ImGui::TableSetColumnIndex(P(6)); CellText(Eur(p.amount_due).c_str());
         ImGui::TableSetColumnIndex(P(7)); CellText(Eur(p.amount_paid).c_str());
@@ -270,9 +274,9 @@ void DrawPaymentViewWindow() {
         if (p.joint_op_id > 0) {
             static Cached<JointOp> jop;
             const JointOp& o = jop.get(std::to_string(p.joint_op_id), [&] { return g_app.conn->getJointOpById(p.joint_op_id); });
-            std::string s = "Μερίδιο κοινοχρήστου: " + o.label + " (" + o.building_address + ", " + o.op_date +
+            std::string s = "Μερίδιο κοινοχρήστου: " + o.label + " (" + o.building_address + ", " + DateGr(o.op_date) +
                             ", σύνολο " + Eur(o.total) + ")";
-            if (ImGui::Selectable(s.c_str())) OpenJointView(o.id);
+            if (ImGui::Selectable(ShowDate(s).c_str())) OpenJointView(o.id);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Άνοιγμα της κοινόχρηστης χρέωσης: όλα τα μερίδια και οι εξαιρέσεις");
         }
         if (p.batch_id > 0) {
@@ -323,17 +327,17 @@ void DrawPaymentViewWindow() {
         }
 
         ImGui::Separator();
-        ImGui::Text("Ημερομηνία: %04d-%02d-%02d", p.year, p.month, p.day);
+        ImGui::Text("Ημερομηνία: %s", DateGr(p.year, p.month, p.day).c_str());
         if (!p.created_at.empty()) ImGui::TextDisabled("Καταχωρήθηκε: %s", ShowDate(p.created_at).c_str());
         ImGui::Text("Οφειλόμενο: %s", Eur(p.amount_due).c_str());
         ImGui::Text("Πληρωμένο: %s", Eur(p.amount_paid).c_str());
         ImGui::Text("Κατάσταση: %s", p.status.c_str());
         if (p.status == "future" && !p.resolution_date.empty()) ImGui::Text("Ημ/νία επίλυσης: %s", ShowDate(p.resolution_date).c_str());
-        if (!p.resolved_at.empty()) ImGui::TextDisabled("Επιλύθηκε στις: %s", p.resolved_at.c_str());
+        if (!p.resolved_at.empty()) ImGui::TextDisabled("Επιλύθηκε στις: %s", ShowDate(p.resolved_at).c_str());
         { std::vector<std::string> cc; std::vector<std::vector<std::string>> rr; std::string ee;
           g_app.conn->executeRawQuery("SELECT completed_on FROM charges WHERE id = " + std::to_string(p.id), cc, rr, ee);
           if (!rr.empty() && !rr[0][0].empty()) ImGui::Text("Ολοκληρώθηκε: %s", DateGr(rr[0][0]).c_str()); }
-        if (!p.notes.empty()) ImGui::TextWrapped("Σημειώσεις: %s", p.notes.c_str());
+        if (!p.notes.empty()) ImGui::TextWrapped("Σημειώσεις: %s", ShowDate(p.notes).c_str());
         // the money behind this line (bills and payments are separate)
         auto money = g_app.conn->getMoneyForCharge(p.id);
         if (!money.empty()) {
@@ -398,8 +402,6 @@ static int g_rcClient = -1, g_rcService = -1, g_rcPackage = -1, g_rcBuilding = -
 static std::string g_rcFrom, g_rcTo;
 static int g_rcStatus = 0;
 static TextBuf g_rcNumber;
-static int g_rcOffset = 0;
-static const int kRcPage = 50;
 
 void DrawReceiptsScreen(const char* kindFilter) {
     ImGui::TextDisabled("Οι αποδείξεις δεν αλλάζουν και δεν διαγράφονται. Ένα λάθος διορθώνεται με ακύρωση (με αιτιολογία) και νέα απόδειξη.");
@@ -455,21 +457,20 @@ void DrawReceiptsScreen(const char* kindFilter) {
                       std::to_string(g_rcClient) + "|" + std::to_string(g_rcService) + "|" + std::to_string(g_rcPackage) + "|" +
                       std::to_string(g_rcBuilding) + "|" + std::to_string(g_rcMethod);
     static std::string lastKey;
-    if (key != lastKey) { g_rcOffset = 0; lastKey = key; }
+    if (key != lastKey) { rcGrid.pager.Reset(); lastKey = key; }
     struct RcPage { std::vector<Receipt> rows; long long count = 0; double total = 0; };
     static Cached<RcPage> pageCache;
-    const RcPage& pg = pageCache.get(key + "#" + std::to_string(g_rcOffset), [&] {
+    const RcPage& pg = pageCache.get(key + "#" + std::to_string(rcGrid.pager.offset) + "#" + std::to_string(rcGrid.pager.pageSize), [&] {
         RcPage r;
         r.count = g_app.conn->countReceipts(q, &r.total);
-        r.rows = g_app.conn->searchReceipts(q, g_rcOffset, kRcPage);
+        r.rows = g_app.conn->searchReceipts(q, rcGrid.pager.offset, rcGrid.pager.pageSize);
         return r;
     });
 
     static std::map<std::string, ListModel<Receipt>> rcM; ListModel<Receipt>& rm = rcM[kindFilter];
     std::vector<Receipt> rcRows = pg.rows; int rcTotal = (int)pg.count;
     rcGrid.DrawClearFilters();
-    { rcGrid.autoPage = false; rcGrid.pager.pageSize = kRcPage; rcGrid.pager.offset = g_rcOffset;      // the receipts page themselves (◄ ►)
-      rm.Override(rcGrid, q.sort, key, [&](const SortSpec& ss, int off, int lim) { DataConn::ReceiptQuery qq = q; qq.sort = ss; return g_app.conn->searchReceipts(qq, off, lim); },
+    { rm.Override(rcGrid, q.sort, key, [&](const SortSpec& ss, int off, int lim) { DataConn::ReceiptQuery qq = q; qq.sort = ss; return g_app.conn->searchReceipts(qq, off, lim); },
         [managedView](const Receipt& r, int c) -> std::string {
             const std::string status = r.status == "void" ? "ΑΚΥΡΩΜΕΝΗ" : "σε ισχύ", who = r.user_id > 0 ? g_app.userName(r.user_id) : std::string();
             std::string refs = r.paper_ref.empty() ? "" : "χειρ. " + r.paper_ref; if (!r.bank_ref.empty()) refs += (refs.empty() ? "" : " · ") + r.bank_ref;
@@ -484,14 +485,9 @@ void DrawReceiptsScreen(const char* kindFilter) {
             }
             switch (c) { case 2: return who; case 3: return ReceiptMethodName(r.method); case 4: return refs; case 5: return Eur(r.total); case 6: return status; case 7: return r.kind == "joint" ? "Κοινόχρηστα" : "Προσωπική χρήση"; default: return ""; } },
         10, rcRows, rcTotal);
-      g_rcOffset = rcGrid.pager.offset; }
+      rcGrid.pager.total = rcTotal; }
     ImGui::Text("%d αποδείξεις", rcTotal);
     ImGui::SameLine(); ImGui::TextDisabled("·  σύνολο σε ισχύ: %s", Eur(pg.total).c_str());
-    ImGui::SameLine(0, 30);
-    if (ImGui::SmallButton("◄") && g_rcOffset > 0) g_rcOffset = std::max(0, g_rcOffset - kRcPage);
-    ImGui::SameLine(); ImGui::Text("%d-%d", rcTotal ? g_rcOffset + 1 : 0, std::min(rcTotal, g_rcOffset + kRcPage));
-    ImGui::SameLine();
-    if (ImGui::SmallButton("►") && g_rcOffset + kRcPage < rcTotal) g_rcOffset += kRcPage;
 
     
     
@@ -575,7 +571,7 @@ void DrawReceiptsScreen(const char* kindFilter) {
     rcGrid.Numbers({ {tc, LN_MONEY, true} });
     rm.numOf = [tc](const Receipt& r, int c) -> double { return c == tc && r.status != "void" ? r.total : std::nan(""); };
     rm.dbTotals = [q, tc] { double t = 0; g_app.conn->countReceipts(q, &t); return ListDbSums({ {tc, t} }); };
-    if (rcGrid.Begin(std::string("receipts") + (kindFilter[0] ? std::string(".") + kindFilter : std::string()), "rctable", rcCols, 10, ImGuiTableFlags_Hideable | ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable)) {
+    if (rcGrid.Begin(std::string("receipts") + (kindFilter[0] ? std::string(".") + kindFilter : std::string()), "rctable", rcCols, 10, ImGuiTableFlags_ScrollY, ImVec2(0, std::max(160.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 1.6f)))) {
         if (!managedView) ImGui::TableSetColumnEnabled(rcGrid.Pos(7), kindFilter[0] == 0);   // "Για" only when unfiltered
         auto P = [&](int c) { return rcGrid.Pos(c); };
         for (auto& r : rcRows) {
@@ -619,7 +615,7 @@ void DrawReceiptsScreen(const char* kindFilter) {
         }
         rcGrid.End();
     }
-    g_rcOffset = rcGrid.pager.offset;              // a sort / filter click goes back to the first page
+    DrawPager(rcGrid.pager, "rcpg");
 }
 
 // ---------------- receipt view (read-only) + void + reissue ----------------
@@ -678,7 +674,7 @@ void DrawReceiptViewWindow() {
     if (!r.paper_ref.empty()) { ImGui::SameLine(); ImGui::TextDisabled("·  Χειρόγραφη: %s", r.paper_ref.c_str()); }
     ImGui::Text("RF: %s", r.rf_code.c_str());
     ImGui::SameLine(); if (ImGui::SmallButton("Αντιγραφή RF")) ImGui::SetClipboardText(r.rf_code.c_str());
-    if (isVoid) ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.45f, 1), "Ακυρώθηκε %s: %s", r.voided_at.c_str(), r.void_reason.c_str());
+    if (isVoid) ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.45f, 1), "Ακυρώθηκε %s: %s", ShowDate(r.voided_at).c_str(), ShowDate(r.void_reason).c_str());
     ImGui::Separator();
 
     // the document: who received what from whom, for what - nothing on it leads anywhere
@@ -782,7 +778,7 @@ static void DrawLateDocPopups() {
             ImGui::TextDisabled("%d %s χωρίς απόδειξη · %s: η απόδειξη βγαίνει γι' αυτά, ακριβώς αυτό το ποσό", (int)ids.size(), ids.size() == 1 ? "πληρωμή" : "πληρωμές", Eur(tot).c_str());
             ImGui::SetNextItemOpen(true, ImGuiCond_Always);
             const bool ok = DrawReceiptForm("laterc", rf, tot, (int)ids.size());
-            if (!err.empty()) ImGui::TextColored(kColOut, "%s", err.c_str());
+            if (!err.empty()) ImGui::TextColored(kColOut, "%s", ShowDate(err).c_str());
             ImGui::BeginDisabled(!ok || !rf.issue);
             if (ImGui::Button("Έκδοση τώρα", ImVec2(180, 0))) {
                 const int nid = g_app.conn->issueReceiptForMoney(ReceiptFromForm(rf, ch.user_id), ids);
@@ -806,7 +802,7 @@ static void DrawLateDocPopups() {
             ImGui::SetNextItemWidth(220); UiInputTextWithHint("Αριθμός##late", type == 0 ? "αρ. τιμολογίου" : "αρ. απόδειξης", number.data, sizeof(number.data));
             ImGui::AlignTextToFramePadding(); CellText("Ημερομηνία παραστατικού:"); ImGui::SameLine(); DatePicker("latedocdate", date, ImVec2(0, 1));
             ImGui::SetNextItemWidth(320); UiInputTextWithHint("Σημείωση##late", "προαιρετικά", notes.data, sizeof(notes.data));
-            if (!err.empty()) ImGui::TextColored(kColOut, "%s", err.c_str());
+            if (!err.empty()) ImGui::TextColored(kColOut, "%s", ShowDate(err).c_str());
             ImGui::BeginDisabled(date.size() != 10);
             if (FormButton("Καταχώριση παραστατικού", ImVec2(220, 0))) {
                 if (g_app.conn->addPartnerDocLater(docFor, type == 0 ? "invoice" : "receipt", number.str(), date, notes.str()) > 0) ImGui::CloseCurrentPopup();
@@ -884,7 +880,7 @@ template <int Mode> static void DrawBillsClients() {
             ImGui::TableSetColumnIndex(P(BC_LOGGED)); ImGui::TextDisabled("%s", ShowDate(p.created_at).c_str());
             ImGui::TableSetColumnIndex(P(BC_WHO)); if (LinkCell(g_app.userName(p.user_id))) OpenUserProfile(p.user_id);
             ImGui::TableSetColumnIndex(P(BC_WHAT)); CellText(ChargeLabel(p).c_str());
-            if (!p.notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", p.notes.c_str());
+            if (!p.notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ShowDate(p.notes).c_str());
             ImGui::TableSetColumnIndex(P(BC_DUE)); CellText(Eur(p.amount_due).c_str());
             ImGui::TableSetColumnIndex(P(BC_PAID)); if (p.amount_paid > 0.005) ImGui::TextColored(kColIn, "%s", Eur(p.amount_paid).c_str()); else ImGui::TextDisabled("—");
             ImGui::TableSetColumnIndex(P(BC_LEFT)); if (left > 0.005) ImGui::TextColored(kColOwed, "%s", Eur(left).c_str()); else ImGui::TextDisabled("—");

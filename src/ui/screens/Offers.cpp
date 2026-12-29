@@ -153,13 +153,13 @@ static void DrawOffersListTab() {
             const Offer& o = *rows[i];
             ImGui::PushID(o.id); g.Row();
             ImGui::TableSetColumnIndex(P(OC_NAME)); CellText(o.name.c_str());
-            if (!o.note.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", o.note.c_str());
+            if (!o.note.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ShowDate(o.note).c_str());
             ImGui::TableSetColumnIndex(P(OC_VAL)); ImGui::TextColored(kColOwed, "%s", OfferValueText(o).c_str());
             ImGui::TableSetColumnIndex(P(OC_WHO)); CellText(o.user_id > 0 ? g_app.userName(o.user_id).c_str() : "Όλοι οι πελάτες");
             ImGui::TableSetColumnIndex(P(OC_TARGET)); CellText(OfferTargetText(o).c_str());
             ImGui::TableSetColumnIndex(P(OC_FROM)); CellText(DateGr(o.valid_from).c_str());
             ImGui::TableSetColumnIndex(P(OC_TO)); CellText(DateGr(o.valid_to).c_str());
-            ImGui::TableSetColumnIndex(P(OC_STATE)); { ImVec4 c; std::string s = OfferStateText(o, c); ImGui::TextColored(c, "%s", s.c_str());
+            ImGui::TableSetColumnIndex(P(OC_STATE)); { ImVec4 c; std::string s = OfferStateText(o, c); ImGui::TextColored(c, "%s", ShowDate(s).c_str());
                 if (o.status == "cancelled" && ImGui::IsItemHovered()) ImGui::SetTooltip("Αιτία: %s", o.cancel_reason.c_str()); }
             ImGui::TableSetColumnIndex(P(OC_USES)); ImGui::Text("%d", o.uses);
             ImGui::TableSetColumnIndex(P(OC_GIVEN)); CellText(Eur(o.given).c_str());
@@ -172,7 +172,7 @@ static void DrawOffersListTab() {
             if (ImGui::SmallButton("Ακύρωση")) { cancelId = o.id; cancelWhy.set(""); ImGui::OpenPopup("Ακύρωση προσφοράς"); }
             ImGui::EndDisabled();
             if (BeginModalFit("Ακύρωση προσφοράς", nullptr, ImGuiWindowFlags_None)) {
-                ImGui::Text("Ακύρωση: %s", o.name.c_str());
+                ImGui::Text("Ακύρωση: %s", ShowDate(o.name).c_str());
                 ImGui::TextDisabled("Ό,τι χρεώθηκε ήδη με την έκπτωση μένει όπως είναι. Η προσφορά δεν θα προτείνεται πλέον.");
                 ImGui::SetNextItemWidth(380); UiInputTextWithHint("##why", "Αιτία (υποχρεωτικό)", cancelWhy.data, sizeof(cancelWhy.data));
                 bool ok = cancelWhy.str().find_first_not_of(" ") != std::string::npos;
@@ -459,7 +459,7 @@ bool DrawOfferClaim(const char* id, int userId, int serviceId, int packageId, co
             ImGui::SameLine(); ImGui::TextColored(kColIn, "εφαρμόστηκε ·");
         } else if (ImGui::SmallButton("Εφαρμογή")) { offerId = o.id; onApply(d); applied = true; }
         ImGui::SameLine();
-        ImGui::Text("%s  %s  (%s)", o.name.c_str(), OfferValueText(o).c_str(), Eur(-d).c_str());
+        ImGui::Text("%s  %s  (%s)", ShowDate(o.name).c_str(), OfferValueText(o).c_str(), Eur(-d).c_str());
         ImGui::TextColored(c, "    %s%s", st.c_str(), o.user_id > 0 ? " · προσωπική προσφορά" : "");
         ImGui::PopID();
     }

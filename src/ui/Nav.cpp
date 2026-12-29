@@ -130,12 +130,12 @@ static const char* PageLabel(int page);
 static const NavItem kNavItems[] = {
     { PAGE_HOME, IC_HOME, "Αρχική", "Αρχική" },                  { PAGE_CLIENTS, IC_PERSON, "Πελάτες", "Πελάτες" },
     { PAGE_JOINT, IC_PIE, "Διαχείριση", "Διαχείριση" },          { PAGE_SERVICES, IC_TAG, "Υπηρεσίες", "Υπηρεσίες" },
-    { PAGE_PACKAGES, IC_BOX, "Πακέτα Υπηρεσιών", "Πακέτα" },     { PAGE_CONTRACTS, IC_CONTRACT, "Συμβάσεις", "Συμβάσεις" },
+    /* (packages live in Συμβάσεις → «Πακέτα» now)  { PAGE_PACKAGES, IC_BOX, "Πακέτα Υπηρεσιών", "Πακέτα" }, */     { PAGE_CONTRACTS, IC_CONTRACT, "Συμβάσεις", "Συμβάσεις" },
     { PAGE_LEDGER, IC_RECEIPT, kReceipts ? "Χρεώσεις Πληρωμές Αποδείξεις" : "Χρεώσεις Πληρωμές", "Χρεώσεις" },
     { PAGE_SCORING, IC_CHART, "Αξιολόγηση", "Αξιολόγηση" },      { PAGE_PARTNERS, IC_PEOPLE, "Συνεργάτες", "Συνεργάτες" },
     /* (offers: out of the menu for now)  { PAGE_OFFERS, IC_PERCENT, "Προσφορές", "Προσφορές" }, */  { PAGE_SEARCH, IC_SEARCH, "Αναζήτηση", "Αναζήτηση" },
-    { PAGE_NOTES, IC_NOTE, "Σημειώσεις", "Σημειώσεις" },          { PAGE_STORAGE, IC_BOX, "Αποθήκη", "Αποθήκη" },
-    { PAGE_STORY, IC_STORY, "Ιστορικό ενεργειών", "Ενέργειες" },
+    /* (the notes are on the home page now)  { PAGE_NOTES, IC_NOTE, "Σημειώσεις", "Σημειώσεις" }, */  { PAGE_STORAGE, IC_BOX, "Αποθήκη", "Αποθήκη" },
+    { PAGE_STORY, IC_STORY, "Ιστορικό ενεργειών", "Ιστορικό" },
 };
 // The size of the letters, for the whole app (1 = normal; kept in ui_prefs.ini). The «Αα» button of the bar sets it, and
 // Ctrl + / Ctrl - / Ctrl 0 anywhere. Every text, list, button and the bar itself follow it.
@@ -204,6 +204,26 @@ static void DrawSantaHat(ImDrawList* dl, ImVec2 c, float s) {
     dl->AddCircleFilled(pp, s * 0.16f, fur);
     dl->AddCircleFilled(ImVec2(pp.x - s * 0.05f, pp.y - s * 0.05f), s * 0.05f, IM_COL32(255, 255, 255, 255));
 }
+// Snow under the lights: flakes drift down a little way from the bar, swaying, and fade out softly. Each flake is a pure
+// function of the time (no state): it loops on its own period, so nothing builds up and nothing jumps.
+static void DrawBarSnow(float x0, float x1, float y0) {
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const double t = ImGui::GetTime();
+    const float fall = std::max(90.0f, ImGui::GetFontSize() * 7.0f);       // how far a flake falls before it is gone
+    const int n = std::clamp((int)((x1 - x0) / 22.0f), 20, 140);
+    for (int i = 0; i < n; i++) {
+        const unsigned h = (unsigned)i * 2654435761u;
+        const float r1 = (h & 0xFFFF) / 65535.0f, r2 = ((h >> 16) & 0xFFFF) / 65535.0f, r3 = ((h * 40503u) >> 16 & 0xFFFF) / 65535.0f;
+        const float period = 5.0f + r2 * 5.0f;                           // seconds to fall all the way
+        const float ph = (float)std::fmod(t / period + r3, 1.0);         // 0 at the lights, 1 gone
+        const float x = x0 + r1 * (x1 - x0) + std::sin((float)t * (0.6f + r2) + i) * (6.0f + 8.0f * r3);
+        const float y = y0 + ph * fall;
+        float a = ph < 0.12f ? ph / 0.12f : 1.0f - (ph - 0.12f) / 0.88f;    // fade in under the bulbs, then out slowly
+        a = a * a * (3 - 2 * a) * 0.85f;
+        dl->AddCircleFilled(ImVec2(x, y), 1.2f + r2 * 1.8f, ImGui::GetColorU32(ImVec4(0.93f, 0.96f, 1.0f, a)));
+    }
+}
+
 // A string of warm lights along the bottom of the bar: a dark green wire sagging between hooks, bulbs that breathe on and off
 // smoothly, each at its own pace, with a soft warm glow (three layers) when lit.
 static void DrawBarLights(ImDrawList* dl, ImVec2 mn, ImVec2 mx) {
@@ -319,29 +339,10 @@ void DrawNavBar() {
         if (!g_navCompact) dl->AddText(font, capFs, ImVec2(p.x + (w - cs.x) * 0.5f, p.y + barH * 0.72f - cs.y * 0.5f), col, caption);
         return w;
     };
-    // the main row: every page but the ones kept behind «…»
-    auto inMore = [](int page) { return page == PAGE_OFFERS || page == PAGE_NOTES || page == PAGE_STORY || page == PAGE_LEDGER || page == PAGE_SEARCH; };
-    for (auto& it : kNavItems) if (!inMore(it.page)) { item(it.page, it.icon, it.label, it.caption); ImGui::SameLine(); }
-    // «…»: Χρεώσεις, Αναζήτηση, Σημειώσεις, Ενέργειες, Χρέωση, Ιστορικό & Ανάλυση; the dots stay last
-    {   static Group more; groupUpdate(more, false);
-        const ImVec2 g0 = ImGui::GetCursorScreenPos();
-        const int before = g_page;
-        const bool lit = inMore(g_page) || g_page == PAGE_QUICKCHARGE || g_page == PAGE_HISTORY;
-        // the dots first, where they always are; the pages open to their right (nothing moves under the mouse)
-        const float tw0 = trigger("Περισσότερα", -1, "Περισσότερα", more, "Χρεώσεις, Αναζήτηση, Σημειώσεις, Ενέργειες, Χρέωση, Ιστορικό & Ανάλυση");
-        if (lit && !more.open) dl->AddRectFilled(ImVec2(g0.x, g0.y + barH - 3), ImVec2(g0.x + tw0, g0.y + barH), ImGui::GetColorU32(kColLink));     // the page shown is in here
-        float endX = g0.x + tw0;
-        if (more.open) {
-            for (auto& it : kNavItems) if (inMore(it.page)) { ImGui::SameLine(); item(it.page, it.icon, it.label, it.caption); }
-            ImGui::SameLine(); item(PAGE_QUICKCHARGE, IC_BOLT, "Χρέωση", "Χρέωση");
-            ImGui::SameLine(); item(PAGE_HISTORY, IC_CUBE, "Ιστορικό & Ανάλυση", "Ανάλυση");
-            endX = ImGui::GetItemRectMax().x;
-            dl->AddRectFilled(ImVec2(g0.x + tw0, g0.y + barH - 2), ImVec2(endX, g0.y + barH), ImGui::GetColorU32(ImVec4(0.40f, 0.52f, 0.70f, 0.5f)));   // the open group, underlined
-        }
-        more.mn = g0; more.mx = ImVec2(endX, g0.y + barH);
-        if (g_page != before) { more.pinned = false; more.open = false; }
-        ImGui::SameLine();
-    }
+    // the main row: every page, all shown (no «Περισσότερα» group any more; only «Επιλογές» on the right keeps one)
+    for (auto& it : kNavItems) { item(it.page, it.icon, it.label, it.caption); ImGui::SameLine(); }
+    item(PAGE_QUICKCHARGE, IC_BOLT, "Χρέωση", "Χρέωση"); ImGui::SameLine();
+    item(PAGE_HISTORY, IC_CUBE, "Ιστορικό & Ανάλυση", "Ανάλυση"); ImGui::SameLine();
     // on the right: «Ρυθμίσεις» opens to its left the menu's look, the size of the letters and the settings page
     {   static Group sets; const bool popupOpen = ImGui::IsPopupOpen("##textsize"); groupUpdate(sets, popupOpen);
         const ImVec2 cs = font->CalcTextSizeA(capFs, FLT_MAX, 0.0f, "Ρυθμίσεις");
@@ -410,7 +411,8 @@ void DrawNavBar() {
             ImGui::EndPopup();
         }
     }
-    if (g_winter) { const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize(); DrawBarLights(ImGui::GetWindowDrawList(), wp, ImVec2(wp.x + ws.x, wp.y + ws.y)); }
+    if (g_winter) { const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize(); DrawBarLights(ImGui::GetWindowDrawList(), wp, ImVec2(wp.x + ws.x, wp.y + ws.y));
+                    DrawBarSnow(wp.x, wp.x + ws.x, wp.y + ws.y); }
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);

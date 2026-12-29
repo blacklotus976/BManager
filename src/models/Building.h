@@ -18,6 +18,7 @@ struct Apartment {
     int id = -1;
     int building_id = -1;
     std::string label;         // e.g. "Α1", "Ισόγειο"
+    std::string extra_json;    // the office's own details, name -> value (like a client's «Επιπλέον στοιχεία»)
 };
 
 // Who lived in an apartment, and when. A client's CURRENT apartment is users.apartment_id;

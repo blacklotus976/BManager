@@ -28,6 +28,14 @@ int main() {
         int bid = c.addBuilding(b);
         int apt = c.addApartment(bid, "Α1");
         CHECK(bid > 0 && apt > 0);
+        // an apartment's own details: stored, listed, searched, emptied; one that does not exist is refused
+        {
+            CHECK(c.setApartmentExtra(apt, "{\"Όροφος\":\"3ος\"}")); CHECK(c.getApartmentsForBuilding(bid)[0].extra_json == "{\"Όροφος\":\"3ος\"}");
+            auto r = c.pageAptResidents(bid, false, "οροφος", {}, 0, 10); CHECK(r.size() == 1 && r[0].apartment_id == apt && r[0].extra_json == "{\"Όροφος\":\"3ος\"}");
+            CHECK(c.pageAptResidents(bid, false, "", {{8, true}}, 0, 10).size() == 1 && c.pageAptResidents(bid, false, "υπόγειο", {}, 0, 10).empty());
+            CHECK(!c.setApartmentExtra(99999, "{}")); c.takeLastError();
+            CHECK(c.setApartmentExtra(apt, "")); CHECK(c.getApartmentsForBuilding(bid)[0].extra_json.empty()); CHECK(c.verifyAuditLog().ok);
+        }
 
         // the office's code, extra details and the manager: stored, searched, filtered by column
         {

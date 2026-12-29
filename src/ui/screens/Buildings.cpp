@@ -396,7 +396,7 @@ static void DrawBuildingApartments(const BuildingAgg& b) {
         ImGui::BeginChild("##bldaptsc", ImVec2(0, std::max(140.0f, tableH) + ImGui::GetFrameHeightWithSpacing() * 1.4f));
         DrawMiniList("building_apartments", ag, cols, 5, rows, text,
             [&](const Row& r, int c) {
-                if (c == 0) { if (g_bldSelApt == r.a->apt.id) ImGui::TextColored(kColIn, "%s", r.a->apt.label.c_str()); else ImGui::TextColored(kColLink, "%s", r.a->apt.label.c_str()); }
+                if (c == 0) { if (g_bldSelApt == r.a->apt.id) ImGui::TextColored(kColIn, "%s", ShowDate(r.a->apt.label).c_str()); else ImGui::TextColored(kColLink, "%s", ShowDate(r.a->apt.label).c_str()); }
                 else if (c == 1) {
                     if (r.s.user_id > 0) { ImGui::PushStyleColor(ImGuiCol_Text, r.s.current ? kColLink : kColMuted);
                         if (ImGui::Selectable(g_app.userName(r.s.user_id).c_str())) OpenResidentLedger(r.s.user_id); ImGui::PopStyleColor(); }
@@ -547,7 +547,7 @@ static void DrawBuildingCharges(int buildingId) {
         const double paid = paidOf(r), left = MoneySub(r.op.total, paid);
         switch (c) {
             case 0: CellText(DateGr(r.op.op_date).c_str()); break;
-            case 1: CellText(r.op.label.c_str()); if (!r.op.note.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.op.note.c_str()); break;
+            case 1: CellText(r.op.label.c_str()); if (!r.op.note.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ShowDate(r.op.note).c_str()); break;
             case 2: CellText(Eur(r.op.total).c_str()); break;
             case 3: if (paid > 0.005) ImGui::TextColored(kColIn, "%s", Eur(paid).c_str()); else ImGui::TextDisabled("—"); break;
             case 4: if (left > 0.005) ImGui::TextColored(kColOwed, "%s", Eur(left).c_str()); else ImGui::TextDisabled("—"); break;
@@ -649,7 +649,7 @@ static bool g_aptGroup = true;              // split the movements by the client
 static TextBuf apt_search;
 static std::set<int> g_aptOpenB;            // buildings expanded in the left list
 
-static std::string AptDateLabel(const std::string& ymd) {            // 2026-03-07 -> 07/03/2026
+static std::string AptDateLabel(const std::string& ymd) {            // 2026-03-07 -> 07.03.2026
     if (ymd.size() < 10) return ymd;
     return ymd.substr(8, 2) + "." + ymd.substr(5, 2) + "." + ymd.substr(0, 4);
 }
@@ -762,7 +762,7 @@ void DrawApartmentsScreen() {
     ImGui::BeginChild("aptdetail", ImVec2(0, -1), false);
     if (sel && selB) {
         ImGui::SetWindowFontScale(1.2f);
-        ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1.0f), "%s — διαμέρισμα %s", selB->address.c_str(), sel->a.label.c_str());
+        ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1.0f), "%s — διαμέρισμα %s", selB->address.c_str(), ShowDate(sel->a.label).c_str());
         ImGui::SetWindowFontScale(1.0f);
         ImGui::TextDisabled("%s · Τ.Κ. %s · ΑΦΜ %s", selB->area.c_str(), selB->postal_code.c_str(), selB->afm.empty() ? "—" : selB->afm.c_str());
         ImGui::Spacing();

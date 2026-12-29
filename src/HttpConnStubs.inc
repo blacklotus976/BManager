@@ -38,6 +38,11 @@ bool addNote(const Note& note) override { if (fallback_) return fallback_->addNo
 bool editNote(int id, const Note& note) override { if (fallback_) return fallback_->editNote(id, note); notPorted("editNote"); return {}; }
 bool removeNote(int id) override { if (fallback_) return fallback_->removeNote(id); notPorted("removeNote"); return {}; }
 bool exportAllTablesToCSV(const std::string& folder) override { if (fallback_) return fallback_->exportAllTablesToCSV(folder); notPorted("exportAllTablesToCSV"); return {}; }
+std::vector<RewindGroup> rewindGroups(long long afterId) override { if (fallback_) return fallback_->rewindGroups(afterId); notPorted("rewindGroups"); return {}; }
+RewindResult rewindTo(long long afterId, const std::vector<std::string>& keys, bool tryOnly, const std::string& reason) override { if (fallback_) return fallback_->rewindTo(afterId, keys, tryOnly, reason); notPorted("rewindTo"); return {}; }
+std::vector<BackupInfo> listBackups() override { if (fallback_) return fallback_->listBackups(); notPorted("listBackups"); return {}; }
+BackupInfo inspectBackup(const std::string& path) override { if (fallback_) return fallback_->inspectBackup(path); notPorted("inspectBackup"); return {}; }
+bool restoreBackup(const std::string& path, std::string& safetyCopy) override { if (fallback_) return fallback_->restoreBackup(path, safetyCopy); notPorted("restoreBackup"); return {}; }
 std::vector<std::vector<std::string>> getPaginatedData(const std::string& table, int offset, int limit) override { if (fallback_) return fallback_->getPaginatedData(table, offset, limit); notPorted("getPaginatedData"); return {}; }
 std::vector<std::string> getTableColumns(const std::string& table) override { if (fallback_) return fallback_->getTableColumns(table); notPorted("getTableColumns"); return {}; }
 int getRowCount(const std::string& table) override { if (fallback_) return fallback_->getRowCount(table); notPorted("getRowCount"); return {}; }
@@ -126,12 +131,14 @@ int countPartnerRows(const std::string& text) override { if (fallback_) return f
 bool getServiceSplit(int serviceId, double& partnerPct, double& vatRate) override { if (fallback_) return fallback_->getServiceSplit(serviceId, partnerPct, vatRate); notPorted("getServiceSplit"); return {}; }
 bool setServiceSplit(int serviceId, double partnerPct, double vatRate) override { if (fallback_) return fallback_->setServiceSplit(serviceId, partnerPct, vatRate); notPorted("setServiceSplit"); return {}; }
 bool setSettleTerms(const SettleTerms& t) override { if (fallback_) return fallback_->setSettleTerms(t); notPorted("setSettleTerms"); return {}; }
-SettleTerms getSettleTerms(int chargeId) override { if (fallback_) return fallback_->getSettleTerms(chargeId); notPorted("getSettleTerms"); return {}; }
+SettleTerms getSettleTerms(int jobId) override { if (fallback_) return fallback_->getSettleTerms(jobId); notPorted("getSettleTerms"); return {}; }
 std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) override { if (fallback_) return fallback_->settleRows(partnerId, includeSettled); notPorted("settleRows"); return {}; }
 int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override { if (fallback_) return fallback_->applySettlement(partnerId, chargeIds, settleDate, cutoffRule, notes); notPorted("applySettlement"); return {}; }
 std::vector<Settlement> getSettlements(int partnerId) override { if (fallback_) return fallback_->getSettlements(partnerId); notPorted("getSettlements"); return {}; }
 SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) override { if (fallback_) return fallback_->settleTotals(fromDate, toDate); notPorted("settleTotals"); return {}; }
 std::map<int, std::pair<int, int>> settleOpenCounts() override { if (fallback_) return fallback_->settleOpenCounts(); notPorted("settleOpenCounts"); return {}; }
+std::vector<SettlementLine> getSettlementLines(int settlementId) override { if (fallback_) return fallback_->getSettlementLines(settlementId); notPorted("getSettlementLines"); return {}; }
+bool undoSettlement(int id) override { if (fallback_) return fallback_->undoSettlement(id); notPorted("undoSettlement"); return {}; }
 bool closeSettlement(int id) override { if (fallback_) return fallback_->closeSettlement(id); notPorted("closeSettlement"); return {}; }
 std::vector<DeletionRow> pageDeletions(const std::string& text, const SortSpec& sort, int offset, int limit) override { if (fallback_) return fallback_->pageDeletions(text, sort, offset, limit); notPorted("pageDeletions"); return {}; }
 int countDeletions(const std::string& text) override { if (fallback_) return fallback_->countDeletions(text); notPorted("countDeletions"); return {}; }
@@ -172,7 +179,7 @@ double paidWithoutDoc(int chargeId) override { if (fallback_) return fallback_->
 int addPartnerDocLater(int chargeId, const std::string& docType, const std::string& number, const std::string& docDate, const std::string& notes) override { if (fallback_) return fallback_->addPartnerDocLater(chargeId, docType, number, docDate, notes); notPorted("addPartnerDocLater"); return {}; }
 std::vector<ClientMix> clientMix(const std::string& from, const std::string& to) override { if (fallback_) return fallback_->clientMix(from, to); notPorted("clientMix"); return {}; }
 std::vector<ProfitRow> profitAnalysis(const std::string& from, const std::string& to) override { if (fallback_) return fallback_->profitAnalysis(from, to); notPorted("profitAnalysis"); return {}; }
-std::map<int, std::pair<double, double>> contractPayScores() override { if (fallback_) return fallback_->contractPayScores(); notPorted("contractPayScores"); return {}; }
+std::vector<ScoreRow> scoreRows(int by, const std::string& from, const std::string& to) override { if (fallback_) return fallback_->scoreRows(by, from, to); notPorted("scoreRows"); return {}; }
 CubeData historyCube(const std::string& from, const std::string& to, int unit, int mode , int sources) override { if (fallback_) return fallback_->historyCube(from, to, unit, mode, sources); notPorted("historyCube"); return {}; }
 std::vector<CubeHit> cubeCellHits(int mode, int userId, int serviceId, const std::string& serviceName, const std::string& from, const std::string& to, int limit, int sources) override { if (fallback_) return fallback_->cubeCellHits(mode, userId, serviceId, serviceName, from, to, limit, sources); notPorted("cubeCellHits"); return {}; }
 std::vector<ManageScore> manageScores(const std::string& fromYm, const std::string& toYm) override { if (fallback_) return fallback_->manageScores(fromYm, toYm); notPorted("manageScores"); return {}; }
@@ -208,5 +215,7 @@ bool setServiceItems(int serviceId, const std::vector<ServiceItem>& items) overr
 bool logStoreUse(int chargeId, const std::vector<ServiceItem>& used, const std::string& date) override { if (fallback_) return fallback_->logStoreUse(chargeId, used, date); notPorted("logStoreUse"); return {}; }
 bool reviseCharge(int chargeId, double newDue, double newPaid, const std::string& reason) override { if (fallback_) return fallback_->reviseCharge(chargeId, newDue, newPaid, reason); notPorted("reviseCharge"); return {}; }
 int jointOpOfCharge(int chargeId) override { if (fallback_) return fallback_->jointOpOfCharge(chargeId); notPorted("jointOpOfCharge"); return {}; }
+std::vector<CalendarEvent> getCalendarEvents(const std::string& from, const std::string& to) override { if (fallback_) return fallback_->getCalendarEvents(from, to); notPorted("getCalendarEvents"); return {}; }
+bool setApartmentExtra(int id, const std::string& extraJson) override { if (fallback_) return fallback_->setApartmentExtra(id, extraJson); notPorted("setApartmentExtra"); return {}; }
 #define HTTPCONN_PORTED 77
-#define HTTPCONN_METHODS 290
+#define HTTPCONN_METHODS 292

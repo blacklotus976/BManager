@@ -233,7 +233,7 @@ void DeleteButtonBottomRight(const char* label, const std::string& what, const s
                              const std::function<std::string()>& doIt, const std::function<void()>& closeDialog);
 void DrawConfirmModal();
 std::string Eur(double v);
-std::string DateGr(const std::string& iso);
+std::string DateGr(const std::string& iso);      // the same as ShowDate
 std::string DateGr(int y, int m, int d);
 GLFWwindow* MainWindow();                      // the program's window
 void SetMainWindow(GLFWwindow* w);
@@ -259,6 +259,7 @@ ImVec4 DirectionColor(const std::string& direction);
 const char* DirectionBadge(const std::string& direction);
 ImVec4 StatusColor(const std::string& status);
 void StatusCell(const Payment& p);
+void TickMark(bool on, bool done = false);      // a tick box that is only drawn (the row's click turns it); done = paid already: a faded tick, no box
 void StatTile(const char* label, const std::string& value, ImVec4 accent, const char* sub, ImVec2 size);
 long long DaysFromCivil(int y, int m, int d);
 std::string IsoFromDays(long long z);

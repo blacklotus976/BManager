@@ -48,6 +48,7 @@ static std::string PrefsSerialize() {
     kv("apt_period", std::to_string(AptPeriodPref()));      kv("apt_group", AptGroupPref() ? "1" : "0");
     kv("nav_compact", NavCompact() ? "1" : "0");
     kv("winter_decor", WinterDecor() ? "1" : "0");        // Santa hat + lights on the bar          // the menu: icons only, or with their names
+    { const int* q = QuickChargeCols(); kv("quick_charge_shows", PrefJoin({ q[0], q[1], q[2], q[3] })); }      // the details under who / what / partner / products
     kv("text_scale", std::to_string((int)std::lround(TextScale() * 100.0f)));      // the size of the letters, %
     return s;
 }
@@ -73,6 +74,7 @@ static void PrefsLoad(const std::string& path) {
         else if (k == "apt_group") { bool b = AptGroupPref(); flag(b); SetAptPrefs(AptPeriodPref(), b); }
         else if (k == "nav_compact") { bool b = false; flag(b); SetNavCompact(b); }
         else if (k == "winter_decor") { bool b = false; flag(b); SetWinterDecor(b); }
+        else if (k == "quick_charge_shows") { auto q = PrefSplit(v); if (q.size() == 4) for (int i = 0; i < 4; i++) QuickChargeCols()[i] = q[i]; }
         else if (k == "text_scale") { int pc = 100; num(pc, 60, 200); PresetTextScale(pc / 100.0f); }
     }
     g_prefsLast = PrefsSerialize();
@@ -199,7 +201,7 @@ static void DrawMainWindow() {
         case PAGE_CONTRACTS:  DrawContractsScreen(); break;
         case PAGE_SCORING:    DrawScoringScreen(); break;
         case PAGE_SEARCH:     DrawSearchScreen(); break;
-        case PAGE_NOTES:      DrawNotesScreen(); break;
+        case PAGE_NOTES:      HomeJumpToNotes(); GoToPage(PAGE_HOME); break;      // the notes are on the home page now
         case PAGE_PARTNERS:   DrawPartnersScreen(); break;
         case PAGE_SETTINGS:   DrawSettingsScreen(); break;
         case PAGE_STORY:      DrawStoryScreen(); break;
@@ -221,7 +223,7 @@ static void DrawMainWindow() {
     // the "close one window and then NOTHING reopens until restart" report exactly).
     // Fix: call each of these exactly once per frame, only here.
     DrawConfirmModal();
-    DrawBillWindows();
+    DrawBillWindows(); DrawWholeSplitWindow();
     DrawBuildingPartnerCard();
     DrawUserProfileWindow();
     DrawContractViewWindows();

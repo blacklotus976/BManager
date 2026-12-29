@@ -7,7 +7,7 @@ bool PickPartner(const char* id, int& partnerId, float width, bool* noCost) {
     PickerState& ps = states[id];
     static Cached<Partner> curC;
     ImGui::PushID(id);
-    std::string cur = "#-1 Κόστος χωρίς όνομα συνεργάτη";
+    std::string cur = kWeOwePartners ? "#-1 Κόστος χωρίς όνομα συνεργάτη" : "Χωρίς συνεργάτη";      // no costs any more: none is a plain choice
     if (partnerId > 0) {
         const Partner& cp = curC.get(std::to_string(partnerId), [&] { return g_app.conn->getPartner(partnerId); });
         if (cp.id == partnerId) cur = cp.name + (cp.trade.empty() ? "" : "  ·  " + cp.trade);
@@ -16,9 +16,9 @@ bool PickPartner(const char* id, int& partnerId, float width, bool* noCost) {
     bool picked = PickerPopup("pickpartner", ps, "Αναζήτηση συνεργάτη (όνομα, ειδικότητα, τηλέφωνο)…", [&](const std::string& q, int off, bool& done) {
         static Cached<std::pair<std::vector<Partner>, int>> cache;
         const auto& res = cache.get(q + "#" + std::to_string(off), [&] {
-            return std::make_pair(g_app.conn->pagePartners(q, true, {}, off, kPickPage), g_app.conn->countPartners(q, true)); });
-        if (off == 0 && q.empty() && noCost && ImGui::Selectable("#0 Χωρίς κόστος: δεν χρειάζεται συνεργάτης")) { *noCost = true; partnerId = -1; done = true; }
-        if (off == 0 && q.empty() && ImGui::Selectable("#-1 Κόστος χωρίς όνομα συνεργάτη", partnerId <= 0)) { partnerId = -1; done = true; }
+            return std::make_pair(g_app.conn->pagePartners(q, true, {}, off, PickRows()), g_app.conn->countPartners(q, true)); });
+        if (off == 0 && q.empty() && noCost && kWeOwePartners && ImGui::Selectable("#0 Χωρίς κόστος: δεν χρειάζεται συνεργάτης")) { *noCost = true; partnerId = -1; done = true; }
+        if (off == 0 && q.empty() && ImGui::Selectable(kWeOwePartners ? "#-1 Κόστος χωρίς όνομα συνεργάτη" : "— Χωρίς συνεργάτη", partnerId <= 0)) { partnerId = -1; done = true; }
         for (auto& pr : res.first) {
             ImGui::PushID(pr.id);
             std::string lb = pr.name + (pr.trade.empty() ? "" : "  ·  " + pr.trade);
@@ -41,7 +41,7 @@ bool PickClient(const char* id, int& userId, float width) {
     bool picked = PickerPopup("pickcli", ps, "Αναζήτηση: όνομα, τηλέφωνο, κωδικός, διεύθυνση…", [&](const std::string& q, int off, bool& done) {
         static Cached<std::pair<std::vector<User>, int>> cache;
         const auto& res = cache.get(q + "#" + std::to_string(off), [&] {
-            return std::make_pair(g_app.conn->pageUsers(q, 0, {}, off, kPickPage), g_app.conn->countUsers(q, 0, {})); });
+            return std::make_pair(g_app.conn->pageUsers(q, 0, {}, off, PickRows()), g_app.conn->countUsers(q, 0, {})); });
         if (ImGui::BeginTable("cli", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("Πελάτης", ImGuiTableColumnFlags_WidthStretch, 2.0f);
             ImGui::TableSetupColumn("Τηλέφωνο", ImGuiTableColumnFlags_WidthFixed, 110);
@@ -63,7 +63,7 @@ bool PickClient(const char* id, int& userId, float width) {
 }
 
 // Service (catalog services only; joint ones are charged to buildings from Κοινόχρηστα).
-bool PickService(const char* id, int& serviceId, float width) {
+bool PickService(const char* id, int& serviceId, float width, const std::set<int>* taken) {
     static std::map<std::string, PickerState> states;
     PickerState& ps = states[id];
     ImGui::PushID(id);
@@ -72,12 +72,14 @@ bool PickService(const char* id, int& serviceId, float width) {
     bool picked = PickerPopup("picksvc", ps, "Αναζήτηση υπηρεσίας…", [&](const std::string& q, int off, bool& done) {
         static Cached<std::pair<std::vector<Service>, int>> cache;
         const auto& res = cache.get(q + "#" + std::to_string(off), [&] {
-            return std::make_pair(g_app.conn->pageServices(q, off, kPickPage), g_app.conn->countServices(q)); });
+            return std::make_pair(g_app.conn->pageServices(q, off, PickRows()), g_app.conn->countServices(q)); });
         if (ImGui::BeginTable("svc", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("Υπηρεσία", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Τιμή", ImGuiTableColumnFlags_WidthFixed, 80);
             for (auto& s : res.first) {
                 ImGui::PushID(s.id); ImGui::TableNextRow(); ImGui::TableNextColumn();
+                if (taken && s.id != serviceId && taken->count(s.id)) {
+                    ImGui::TextDisabled("%s", ShowDate(s.label).c_str()); ImGui::TableNextColumn(); ImGui::TextDisabled("ήδη μέσα"); ImGui::PopID(); continue; }
                 if (ImGui::Selectable(s.label.c_str(), s.id == serviceId, ImGuiSelectableFlags_SpanAllColumns)) { serviceId = s.id; done = true; }
                 if (!s.extra_notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", s.extra_notes.c_str());
                 ImGui::TableNextColumn(); ImGui::TextDisabled("%s", Eur(s.suggested_price).c_str());
@@ -106,7 +108,7 @@ bool PickPackage(const char* id, int& pkgId, float width, const char* allLabel) 
         if (allLabel && off == 0 && ImGui::Selectable(allLabel, pkgId <= 0)) { pkgId = -1; done = true; }
         static Cached<std::pair<std::vector<DataConn::PackageRow>, int>> cache;
         const auto& res = cache.get(q + "#" + std::to_string(off), [&] {
-            return std::make_pair(g_app.conn->pagePackages(q, {{0, true}}, off, kPickPage), g_app.conn->countPackages(q)); });
+            return std::make_pair(g_app.conn->pagePackages(q, {{0, true}}, off, PickRows()), g_app.conn->countPackages(q)); });
         if (ImGui::BeginTable("pkg", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("Πακέτο", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Υπηρεσίες", ImGuiTableColumnFlags_WidthFixed, 80);
@@ -142,7 +144,7 @@ bool PickBuilding(const char* id, int& buildingId, float width, const char* allL
         if (allLabel && off == 0 && ImGui::Selectable(allLabel, buildingId <= 0)) { buildingId = -1; done = true; }
         static Cached<std::pair<std::vector<Building>, int>> cache;
         const auto& res = cache.get(q + "#" + std::to_string(off), [&] {
-            return std::make_pair(g_app.conn->pageBuildings(q, off, kPickPage), g_app.conn->countBuildings(q)); });
+            return std::make_pair(g_app.conn->pageBuildings(q, off, PickRows()), g_app.conn->countBuildings(q)); });
         if (ImGui::BeginTable("bld", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("Διεύθυνση", ImGuiTableColumnFlags_WidthStretch, 2.0f);
             ImGui::TableSetupColumn("Περιοχή", ImGuiTableColumnFlags_WidthStretch, 1.2f);
@@ -216,11 +218,11 @@ static char g_userPickerSearch[128] = "";
 static std::set<std::string> g_userPickerLetters;
 static bool g_userPickerReverse = false;    // false = Α→Ω, true = Ω→Α
 static int g_userPickerOffset = 0;
-static const int kUserPickerPageSize = 20;
+static const int kUserPickerPageSize = 15;
 
 static char g_servicePickerSearch[128] = "";
 static int g_servicePickerOffset = 0;
-static const int kServicePickerPageSize = 20;
+static const int kServicePickerPageSize = 15;
 
 // Phone-book user picker: label on left with colon, then a button showing the
 // current selection, which opens a dictionary-style popup with a Greek-letter
@@ -334,18 +336,7 @@ void DrawUserFilterPicker(const char* label, int& selectedUserId, float width) {
         ImGui::EndChild();
 
         ImGui::Separator();
-        int showingEnd = std::min(g_userPickerOffset + (int)rows.size(), total);
-        ImGui::TextDisabled("Εμφάνιση %d-%d από %d",
-                            rows.empty() ? 0 : g_userPickerOffset + 1, showingEnd, total);
-        ImGui::SameLine();
-        if (g_userPickerOffset > 0) {
-            if (ImGui::SmallButton("← Προηγ.")) g_userPickerOffset = std::max(0, g_userPickerOffset - kUserPickerPageSize);
-        } else { ImGui::BeginDisabled(); ImGui::SmallButton("← Προηγ."); ImGui::EndDisabled(); }
-        ImGui::SameLine();
-        if (showingEnd < total) {
-            if (ImGui::SmallButton("Επόμενα →")) g_userPickerOffset += kUserPickerPageSize;
-        } else { ImGui::BeginDisabled(); ImGui::SmallButton("Επόμενα →"); ImGui::EndDisabled(); }
-        ImGui::SameLine();
+        { int page = g_userPickerOffset / kUserPickerPageSize; PageArrows(page, (total + kUserPickerPageSize - 1) / kUserPickerPageSize, total); g_userPickerOffset = page * kUserPickerPageSize; }
         if (ImGui::SmallButton("Καθαρισμός")) {
             selectedUserId = -1;
             g_userPickerSearch[0] = 0;
@@ -404,18 +395,7 @@ void DrawServiceFilterPicker(const char* label, int& selectedServiceId, float wi
         ImGui::EndChild();
 
         ImGui::Separator();
-        int showingEnd = std::min(g_servicePickerOffset + (int)rows.size(), total);
-        ImGui::TextDisabled("Εμφάνιση %d-%d από %d",
-                            rows.empty() ? 0 : g_servicePickerOffset + 1, showingEnd, total);
-        ImGui::SameLine();
-        if (g_servicePickerOffset > 0) {
-            if (ImGui::SmallButton("← Προηγ.")) g_servicePickerOffset = std::max(0, g_servicePickerOffset - kServicePickerPageSize);
-        } else { ImGui::BeginDisabled(); ImGui::SmallButton("← Προηγ."); ImGui::EndDisabled(); }
-        ImGui::SameLine();
-        if (showingEnd < total) {
-            if (ImGui::SmallButton("Επόμενα →")) g_servicePickerOffset += kServicePickerPageSize;
-        } else { ImGui::BeginDisabled(); ImGui::SmallButton("Επόμενα →"); ImGui::EndDisabled(); }
-        ImGui::SameLine();
+        { int page = g_servicePickerOffset / kServicePickerPageSize; PageArrows(page, (total + kServicePickerPageSize - 1) / kServicePickerPageSize, total); g_servicePickerOffset = page * kServicePickerPageSize; }
         if (ImGui::SmallButton("Καθαρισμός")) {
             selectedServiceId = -1;
             g_servicePickerSearch[0] = 0;

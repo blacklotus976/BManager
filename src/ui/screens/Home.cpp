@@ -144,92 +144,6 @@ static void DrawHomeWeOwe(float) {
         else CellText(what(j).c_str()); }, [](const DataConn::PartnerJob&) {}, text_num_homewo);
 }
 
-// Home only: a slim tab on the right edge of the window. Hovering it slides a board in from the right, up to half
-// the window wide, with the 10 newest notes as sticky notes; it slides away when the mouse leaves it.
-static void DrawNotesDrawer() {
-    static Cached<std::vector<Note>> nc;
-    const auto& notes = nc.get("", [] {
-        auto v = g_app.conn->getAllNotes();
-        std::sort(v.begin(), v.end(), [](const Note& a, const Note& b) { return a.created_at > b.created_at; });
-        if (v.size() > 10) v.resize(10);
-        return v; });
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float tab = 24.0f, maxW = vp->WorkSize.x * 0.5f;
-    const float right = vp->WorkPos.x + vp->WorkSize.x;
-    static float w = 0.0f; static bool open = false;
-    ImVec2 mp = ImGui::GetIO().MousePos;
-    bool inY = mp.y >= vp->WorkPos.y && mp.y <= vp->WorkPos.y + vp->WorkSize.y;
-    bool anyPopup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    if (inY && mp.x >= right - tab && mp.x <= right) open = true;
-    else if (open && !anyPopup && (mp.x < right - tab - w - 12.0f || !inY)) open = false;
-    float target = open ? maxW : 0.0f;
-    w += (target - w) * std::min(1.0f, ImGui::GetIO().DeltaTime * 12.0f);
-    if (std::fabs(w - target) < 0.5f) w = target;
-
-    ImGui::SetNextWindowPos(ImVec2(right - tab - w, vp->WorkPos.y));
-    ImGui::SetNextWindowSize(ImVec2(tab + w, vp->WorkSize.y));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.10f, 0.11f, 0.14f, w > 1.0f ? 0.98f : 0.0f));
-    ImGui::Begin("##notesdrawer", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollbar);
-    if (!anyPopup) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());     // above the page, below dialogs
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    // the tab: a yellow strip on the window's right edge with «ΣΗΜΕΙΩΣΕΙΣ» written downwards
-    ImVec2 t0(right - tab, vp->WorkPos.y + vp->WorkSize.y * 0.30f), t1(right, vp->WorkPos.y + vp->WorkSize.y * 0.70f);
-    dl->AddRectFilled(t0, t1, open ? IM_COL32(240, 200, 80, 255) : IM_COL32(200, 165, 60, 220), 6.0f, ImDrawFlags_RoundCornersLeft);
-    {
-        const char* word = "ΣΗΜΕΙΩΣΕΙΣ"; float yy = t0.y + 14.0f;
-        for (const char* c = word; *c; ) {
-            int len = ((unsigned char)*c >= 0xC0) ? 2 : 1;
-            std::string ch(c, len); ImVec2 sz = ImGui::CalcTextSize(ch.c_str());
-            dl->AddText(ImVec2(t0.x + (tab - sz.x) * 0.5f, yy), IM_COL32(40, 30, 10, 255), ch.c_str());
-            yy += sz.y; c += len;
-        }
-    }
-    if (w > 60.0f) {
-        ImGui::SetCursorPos(ImVec2(16, 14));
-        ImGui::BeginChild("##board", ImVec2(w - 24.0f, vp->WorkSize.y - 28.0f), ImGuiChildFlags_None);
-        ImGui::SetWindowFontScale(1.25f); ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.45f, 1), "Σημειώσεις"); ImGui::SetWindowFontScale(1.0f);
-        ImGui::SameLine(); ImGui::TextDisabled("  οι 10 πιο πρόσφατες");
-        if (ImGui::Button("+ Νέα σημείωση")) OpenAddNote();
-        ImGui::SameLine(); if (ImGui::Button("Όλες οι σημειώσεις ►")) { GoToPage(PAGE_NOTES); open = false; }
-        ImGui::Spacing();
-        if (notes.empty()) ImGui::TextDisabled("Καμία σημείωση. Γράψτε ό,τι θέλετε να θυμάστε.");
-        const float cardW = 230.0f, cardH = 170.0f, gap = 14.0f;
-        int perRow = std::max(1, (int)((ImGui::GetContentRegionAvail().x + gap) / (cardW + gap)));
-        static const ImVec4 paper[] = { {0.98f, 0.90f, 0.55f, 1}, {0.70f, 0.90f, 0.98f, 1}, {0.98f, 0.75f, 0.78f, 1}, {0.75f, 0.95f, 0.72f, 1} };
-        for (int i = 0; i < (int)notes.size(); i++) {
-            const Note& n = notes[i];
-            if (i % perRow) ImGui::SameLine(0, gap);
-            ImGui::PushID(n.id);
-            ImVec2 p0 = ImGui::GetCursorScreenPos();
-            float tilt = (i % 3 - 1) * 2.0f;          // a little untidy, like a real board
-            ImU32 bg = ImGui::GetColorU32(paper[i % 4]);
-            dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(ImVec2(p0.x + 4, p0.y + 6 + tilt), ImVec2(p0.x + cardW + 4, p0.y + cardH + 6 + tilt), IM_COL32(0, 0, 0, 90), 4.0f);
-            dl->AddRectFilled(ImVec2(p0.x, p0.y + tilt), ImVec2(p0.x + cardW, p0.y + cardH + tilt), bg, 4.0f);
-            dl->AddCircleFilled(ImVec2(p0.x + cardW * 0.5f, p0.y + 8 + tilt), 6.0f, IM_COL32(200, 50, 50, 255));      // the pin
-            bool clicked = ImGui::InvisibleButton("##card", ImVec2(cardW, cardH));
-            if (ImGui::IsItemHovered()) { ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); ImGui::SetTooltip("Κλικ για επεξεργασία"); }
-            if (clicked) OpenEditNote(n);
-            ImVec4 ink(0.15f, 0.12f, 0.08f, 1);
-            std::string title = n.title.empty() ? std::string("(χωρίς τίτλο)") : n.title;
-            dl->PushClipRect(ImVec2(p0.x + 8, p0.y + tilt), ImVec2(p0.x + cardW - 8, p0.y + cardH + tilt - 6), true);
-            dl->AddText(nullptr, ImGui::GetFontSize() * 1.1f, ImVec2(p0.x + 10, p0.y + 20 + tilt), ImGui::GetColorU32(ink), title.c_str(), nullptr, cardW - 20);
-            std::string body = n.content.substr(0, std::min<size_t>(n.content.size(), 220));
-            dl->AddText(nullptr, ImGui::GetFontSize() * 0.92f, ImVec2(p0.x + 10, p0.y + 46 + tilt), IM_COL32(60, 50, 35, 255), body.c_str(), nullptr, cardW - 20);
-            if (!n.created_at.empty())
-                dl->AddText(ImVec2(p0.x + 10, p0.y + cardH - 22 + tilt), IM_COL32(110, 95, 70, 255), DateGr(n.created_at.substr(0, 10)).c_str());
-            dl->PopClipRect();
-            ImGui::PopID();
-        }
-        ImGui::EndChild();
-    }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-}
 static void DrawHomeResidentOwings() {
     static Cached<std::vector<DataConn::ResidentOwing>> cache;
     const auto& rows = cache.get("", [] { return g_app.conn->residentOwingsByMonth(); });
@@ -249,6 +163,32 @@ static void DrawHomeResidentOwings() {
     }
 }
 
+struct HomeWhole { int building_id = -1; std::string address; DataConn::MonthlyBill bill; };
+static const std::vector<HomeWhole>& HomeWholeMonths() {          // every managed building's months still on the whole building
+    static Cached<std::vector<HomeWhole>> c;
+    return c.get(std::to_string((long long)g_app.conn->dataVersion()), [] {
+        std::vector<HomeWhole> out;
+        for (int bid : g_app.conn->getManagedBuildings()) {
+            std::string addr;
+            for (auto& b : g_app.conn->getMonthlyBills(bid, "")) if (b.whole) {
+                if (addr.empty()) addr = g_app.conn->getBuildingById(bid).address;
+                out.push_back({ bid, addr, b });
+            }
+        }
+        return out; });
+}
+static const std::vector<DataConn::Contract>& HomeToDistribute() {      // contracts made with a final sum only: no package yet
+    static Cached<std::vector<DataConn::Contract>> c;
+    return c.get("", [] { return g_app.conn->pageContracts(0, 3, "", {}, 0, 1000000); });
+}
+// what an open bill is for: a contract, a building's expenses, or a service, and which one
+struct HomeWhy { const char* kind; std::string what; ImVec4 col; };
+static HomeWhy HomeChargeWhy(const Payment& c) {
+    static std::map<int, Cached<std::string>> ct, op;
+    if (c.contract_id > 0) return { "Σύμβαση", ct[c.contract_id].get("", [&] { return g_app.conn->getContract(c.contract_id).label; }), ImVec4(0.75f, 0.60f, 0.98f, 1) };
+    if (c.joint_op_id > 0) return { "Πολυκατοικία", op[c.joint_op_id].get("", [&] { return g_app.conn->getJointOpById(c.joint_op_id).label; }), ImVec4(0.95f, 0.75f, 0.45f, 1) };
+    return { "Υπηρεσία", g_app.serviceLabel(c.service_id), ImVec4(0.45f, 0.75f, 1.0f, 1) };
+}
 static void DrawHomeScoringPreview() {
     static int mainTab = 0;   // 0 = Πελάτες, 1 = Πολυκατοικίες
     static int subTab  = 0;   // 0 = Χρωστάνε τώρα, 1 = Καθυστερήσεις (30+ ημέρες)
@@ -273,6 +213,7 @@ static void DrawHomeScoringPreview() {
         int kind = 0;                // 0 a client's services, 1 a client's contracts, 2 a building's resident
         std::string name;
         double owes = 0, late = 0;
+        double now = 0;              // contracts: of what is owed, this month's
         int  level = 0;
         std::string why;
     };
@@ -296,7 +237,7 @@ static void DrawHomeScoringPreview() {
             out.push_back(r);
         }
         for (auto& [uid, o] : ct) {
-            Row r; r.kind = 1; r.id = uid; r.name = o.name; r.owes = o.owed; r.late = o.late;
+            Row r; r.kind = 1; r.id = uid; r.name = o.name; r.owes = o.owed; r.late = o.late; r.now = MoneySub(o.owed, o.past);
             auto v = verdict(false, "", -1, o.owed); r.level = v.lv; r.why = v.why;
             out.push_back(r);
         }
@@ -338,6 +279,22 @@ static void DrawHomeScoringPreview() {
             ImGui::PopStyleColor();
             if (on) { mainTab = 5; ImGui::EndTabItem(); }
         }
+        {   // the months logged on a whole building and not split to its apartments yet: in the end only the apartments pay
+            const int n = (int)HomeWholeMonths().size();
+            const std::string lbl = "Κοινά έξοδα προς ανάλυση" + (n > 0 ? " (" + std::to_string(n) + ")" : std::string()) + "###homewhole";
+            ImGui::PushStyleColor(ImGuiCol_Text, n > 0 ? kColOwed : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            const bool on = ImGui::BeginTabItem(lbl.c_str());
+            ImGui::PopStyleColor();
+            if (on) { mainTab = 6; ImGui::EndTabItem(); }
+        }
+        {   // the contracts made with a final sum and not distributed to services yet
+            const int n = (int)HomeToDistribute().size();
+            const std::string lbl = "Συμβάσεις προς κατανομή" + (n > 0 ? " (" + std::to_string(n) + ")" : std::string()) + "###homedistr";
+            ImGui::PushStyleColor(ImGuiCol_Text, n > 0 ? kColOwed : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            const bool on = ImGui::BeginTabItem(lbl.c_str());
+            ImGui::PopStyleColor();
+            if (on) { mainTab = 7; ImGui::EndTabItem(); }
+        }
         ImGui::EndTabBar();
     }
     // every tab is submitted before any content (a tab whose content ended the bar early hid the tabs after it)
@@ -354,11 +311,45 @@ static void DrawHomeScoringPreview() {
                 }
         ImGui::EndChild(); return;
     }
+    if (mainTab == 6) {
+        const auto& v = HomeWholeMonths();
+        ImGui::TextDisabled("Έξοδα που καταγράφηκαν σε όλη την πολυκατοικία και δεν έχουν μοιραστεί στα διαμερίσματα.");
+        if (v.empty()) ImGui::TextColored(kColIn, "Κανένα: όλα τα έξοδα είναι μοιρασμένα στα διαμερίσματα.");
+        else {
+            static ListView wg; static const ListColDef wc[] = { LC("Πολυκατοικία"), LC("Μήνας"), LC("Έξοδα"), LC("Εισπράχθηκαν"), LC("Οφείλονται"), LCA };
+            auto text = [](const HomeWhole& w, int c) -> std::string { switch (c) { case 0: return w.address; case 1: return ShowDate(w.bill.ym); case 2: return Eur(w.bill.total); case 3: return Eur(w.bill.collected);
+                case 4: return ToCents(w.bill.owed) > 0 ? Eur(w.bill.owed) : std::string("—"); default: return ""; } };
+            wg.Numbers({ {2, LN_MONEY, 0}, {3, LN_MONEY, 1}, {4, LN_MONEY, 2} }); wg.RowParts({ "Εισπράχθηκαν", "Οφείλονται" });
+            DrawMiniListN("home_whole", wg, wc, 6, v, text, [&](const HomeWhole& w, int c) {
+                if (c == 0) LinkCell(w.address);                             // (the whole row opens it)
+                else if (c == 3) ImGui::TextColored(kColIn, "%s", Eur(w.bill.collected).c_str());
+                else if (c == 4) { if (ToCents(w.bill.owed) > 0) ImGui::TextColored(kColOwed, "%s", Eur(w.bill.owed).c_str()); else ImGui::TextDisabled("—"); }
+                else if (c == 5) { if (ImGui::SmallButton("Ανάλυση ►")) OpenWholeMonthSplit(w.building_id, w.bill.id); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ανάλυση του μήνα στα διαμερίσματα"); }
+                else CellText(text(w, c).c_str()); }, [](const HomeWhole& w) { OpenBillWindow(w.bill); },
+                [](const HomeWhole& w, int c) -> double { return c == 2 ? w.bill.total : c == 3 ? w.bill.collected : c == 4 ? w.bill.owed : std::nan(""); });
+        }
+        ImGui::EndChild(); return;
+    }
+    if (mainTab == 7) {
+        const auto& v = HomeToDistribute();
+        if (v.empty()) ImGui::TextColored(kColIn, "Καμία: όλες οι συμβάσεις έχουν το πακέτο τους.");
+        else {
+            static ListView dg; static const ListColDef dc[] = { LC("Πελάτης"), LC("Σύμβαση"), LC("Έναρξη"), LC("Λήξη"), LC("Τιμή"), LCA };
+            auto text = [](const DataConn::Contract& k, int c) -> std::string { switch (c) { case 0: return k.user_name; case 1: return k.label + (k.cancelled ? " (ακυρωμένη)" : "");
+                case 2: return DateGr(k.start_date); case 3: return DateGr(k.end_date); case 4: return Eur(k.total); default: return ""; } };
+            dg.Numbers({ {4, LN_MONEY, false} });
+            DrawMiniListN("home_distribute", dg, dc, 6, v, text, [&](const DataConn::Contract& k, int c) {
+                if (c == 0) LinkCell(k.user_name);                           // (the whole row opens the contract)
+                else if (c == 5) { if (ImGui::SmallButton("Κατανομή ►")) OpenContractView(k.id); }
+                else CellText(text(k, c).c_str()); }, [](const DataConn::Contract& k) { OpenContractView(k.id); },
+                [](const DataConn::Contract& k, int c) -> double { return c == 4 ? k.total : std::nan(""); });
+        }
+        ImGui::EndChild(); return;
+    }
     if (mainTab == 5) {
                 const bool lowOnly = true;              // the home page shows only what is below its limit
                 if (ImGui::SmallButton("Αποθήκη ►")) GoToPage(PAGE_STORAGE);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Όλη η αποθήκη: προϊόντα, αγορές, κινήσεις");
-                ImGui::SameLine(); ImGui::TextDisabled("· το όριο ειδοποίησης μπαίνει στην «Επεξεργασία» κάθε προϊόντος");
                 static ListView g; static Pager& pg = g.pager;
                 if (g.order.empty()) { for (int i = 0; i < 5; i++) g.order.push_back(i); pg.pageSize = 10; }
                 struct Pg { std::vector<DataConn::StoreItem> rows; int count = 0; };
@@ -381,8 +372,7 @@ static void DrawHomeScoringPreview() {
                             if (c == 0) { CellText(it.name.c_str()); UI_NOTE(it.name.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); }
                             else if (c == 1) { if (it.stock < 0) ImGui::TextColored(kColOut, "%s", QtyStr(it.stock).c_str());
                                                else if (it.low()) ImGui::TextColored(kColOwed, "%s  χαμηλό", QtyStr(it.stock).c_str()); else CellText(QtyStr(it.stock).c_str()); }
-                            else if (c == 4) { if (ImGui::SmallButton("Αγορά")) OpenStoreBuy(it.id);
-                                               if (ImGui::IsItemHovered()) ImGui::SetTooltip("Αγορά: πόσα τεμάχια μπαίνουν στην αποθήκη"); }
+                            else if (c == 4) { if (ImGui::SmallButton("+ Απόθεμα")) OpenStoreBuy(it.id); }
                             else { const std::string t = text(it, c); if (t.empty()) ImGui::TextDisabled("—"); else CellText(t.c_str()); } },
                         [](const DataConn::StoreItem& it) { OpenStoreCard(it.id); }, text_num_home_store);
                     ImGui::EndChild();
@@ -421,7 +411,10 @@ static void DrawHomeScoringPreview() {
     //   "late"      → sorted by "Καθυστερεί"    (col 2), biggest overdue amount first
     static ListView grids[3][2];
     ListView& g = grids[mainTab][subTab];
-    static const ListColDef cols[5] = {
+    // contracts: all that is owed and this month's part of it; the months one by one are under «Χρεώσεις»
+    static const ListColDef ctCols[5] = { LC("Όνομα"), LC("Χρωστάει συνολικά"), LC("Τρέχων μήνας"), LC("Κατάσταση"), LCA };
+    const bool isCt = mainTab == 1; const int nCols = 5;
+    static const ListColDef plainCols[5] = {
         { "Όνομα",         ImGuiTableColumnFlags_WidthStretch, 3.0f,   true },
         { "Χρωστάει",      ImGuiTableColumnFlags_WidthFixed,   120.0f, true },
         { "",              ImGuiTableColumnFlags_WidthFixed,   110.0f, false },
@@ -431,7 +424,6 @@ static void DrawHomeScoringPreview() {
     if (g.order.empty()) {
         for (int i = 0; i < 5; i++) g.order.push_back(i);
         g.sort.keys = {{ subTab == 0 ? 1 : 2, false }};
-        g.pager.pageSize = 10;
     }
 
     std::stable_sort(shown.begin(), shown.end(), [&](const Row* a, const Row* b) {
@@ -440,7 +432,7 @@ static void DrawHomeScoringPreview() {
             switch (col) {
                 case 0: c = CmpText(a->name, b->name); break;
                 case 1: c = Cmp3(ToCents(a->owes), ToCents(b->owes)); break;
-                case 2: c = Cmp3(ToCents(a->late), ToCents(b->late)); break;
+                case 2: c = a->kind == 1 ? Cmp3(ToCents(a->now), ToCents(b->now)) : Cmp3(ToCents(a->late), ToCents(b->late)); break;
                 case 3: c = Cmp3(a->level, b->level); break;
                 default: break;
             }
@@ -449,12 +441,13 @@ static void DrawHomeScoringPreview() {
         return false;
     });
 
-    auto pvText = [](const Row& r, int c) -> std::string { return c == 0 ? r.name : c == 1 ? Eur(r.owes) : c == 3 ? std::string(kLevelName[r.level]) + " " + r.why : std::string(); };
+    auto pvText = [](const Row& r, int c) -> std::string { return c == 0 ? r.name : c == 1 ? Eur(r.owes) : c == 3 ? std::string(kLevelName[r.level]) + " " + r.why
+        : c == 2 && r.kind == 1 ? (ToCents(r.now) > 0 ? Eur(r.now) : std::string("—")) : std::string(); };
     g.DrawClearFilters();
-    shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Row* r) { return !ListRowMatches(*r, g, pvText, 5); }), shown.end());
+    shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Row* r) { return !ListRowMatches(*r, g, pvText, nCols); }), shown.end());
     static std::vector<Row> pvAll; pvAll.clear();            // this tab's rows (the column filters' values come from them)
     for (auto& r : allRows) if (r.kind == mainTab && (subTab == 0 ? r.owes > 0.005 : r.late > 0.005)) pvAll.push_back(r);
-    g.BindShown(shown, pvAll, pvText, 5, [](const Row& r, int c) -> double { return c == 1 ? r.owes : std::nan(""); });
+    g.BindShown(shown, pvAll, pvText, nCols, [](const Row& r, int c) -> double { return c == 1 ? r.owes : r.kind != 1 ? std::nan("") : c == 2 ? r.now : std::nan(""); });
     // which of a client's open bills belong to this tab: his services (not contract installments, not κοινόχρηστα), his contract's, a resident's
     const int kindNow = mainTab;
     auto ofTab = [kindNow](const Payment& c) {
@@ -466,11 +459,11 @@ static void DrawHomeScoringPreview() {
 
     float pagerH = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 3.0f;
     float tableH = std::max(100.0f, ImGui::GetContentRegionAvail().y - pagerH);
-    g.Numbers({ {1, LN_MONEY, true} });
-    if (g.Begin("home_scoring", mainTab == 0 ? "cprevtbl" : mainTab == 1 ? "kprevtbl" : "bprevtbl", cols, 5, ImGuiTableFlags_Hideable | ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, tableH))) {
+    if (isCt) g.Numbers({ {1, LN_MONEY, true}, {2, LN_MONEY, false} }); else g.Numbers({ {1, LN_MONEY, true} });
+    if (g.Begin(isCt ? "home_contracts2" : "home_scoring", mainTab == 0 ? "cprevtbl" : mainTab == 1 ? "kprevtbl" : "bprevtbl", isCt ? ctCols : plainCols, nCols, ImGuiTableFlags_Hideable | ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, tableH))) {
         
         
-        ImGui::TableSetColumnEnabled(g.Pos(2), false);      // owing and being late are the same thing here
+        ImGui::TableSetColumnEnabled(g.Pos(isCt ? 3 : 2), false);      // contracts: just the two sums; the rest: owing and being late are the same thing
         
         auto P = [&](int c) { return g.Pos(c); };
         const int end = std::min(g.pager.total, g.pager.offset + g.pager.pageSize);
@@ -484,12 +477,13 @@ static void DrawHomeScoringPreview() {
             }
             ImGui::TableSetColumnIndex(P(1));
             ImGui::TextColored(r->owes > 0.005 ? kColOwed : kColMuted, "%s", Eur(r->owes).c_str());
-            ImGui::TableSetColumnIndex(P(2));
-            ImGui::TextColored(r->late > 0.005 ? kLevelColor[2] : kColMuted, "%s", Eur(r->late).c_str());
-            ImGui::TableSetColumnIndex(P(3));
-            ImGui::TextColored(kLevelColor[r->level], "%s", kLevelName[r->level]);
-            ImGui::SameLine(0, 6);
-            ImGui::TextDisabled("%s", r->why.c_str());
+            if (isCt) {
+                ImGui::TableSetColumnIndex(P(2)); ImGui::TextColored(ToCents(r->now) > 0 ? kColOwed : kColMuted, "%s", pvText(*r, 2).c_str());
+            }
+            if (!isCt) {
+                ImGui::TableSetColumnIndex(P(3)); ImGui::TextColored(kLevelColor[r->level], "%s", kLevelName[r->level]);
+                ImGui::SameLine(0, 6); ImGui::TextDisabled("%s", ShowDate(r->why).c_str());
+            }
             ImGui::TableSetColumnIndex(P(4));
             const std::pair<int, int> ek = { mainTab, r->id };
             const bool isOpen = expanded.count(ek) > 0;
@@ -503,12 +497,31 @@ static void DrawHomeScoringPreview() {
                 const auto& bills = oc[r->id].get("", [&] { return g_app.conn->getOpenCharges(r->id); });
                 // one row per open bill, in the list's own columns: what (date + service), how much is owed, from how much, the buttons
                 int shownBills = 0;
+                if (isCt) {                                       // one line per month of each contract (its services together)
+                    std::map<std::pair<std::string, int>, std::array<long long, 3>> months;          // (date, contract) -> owed, paid, amount
+                    for (auto& c : bills) if (ofTab(c)) { char d[16]; std::snprintf(d, sizeof d, "%04d-%02d-%02d", c.year, c.month, c.day);
+                        auto& m = months[{ d, c.contract_id }]; m[0] += ToCents(c.balance); m[1] += ToCents(c.amount_paid); m[2] += ToCents(c.amount_due); }
+                    static std::map<int, Cached<std::string>> label;
+                    for (auto& [at, m] : months) {
+                        const std::string date = at.first; const int kid = at.second; shownBills++;
+                        ImGui::PushID(date.c_str()); ImGui::PushID(kid);
+                        ImGui::TableNextRow(); ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(34, 40, 56, 255));
+                        if (ImGui::TableSetColumnIndex(P(0))) { ImGui::Indent(18); ImGui::TextDisabled("%s", ShowDate(date.substr(0, 7)).c_str()); ImGui::SameLine();
+                            if (LinkCell(label[kid].get("", [&] { return g_app.conn->getContract(kid).label; }))) OpenContractView(kid);
+                            if (m[1] > 0) { ImGui::SameLine(); ImGui::TextDisabled("· πληρώθηκαν %s από %s", Eur(FromCents(m[1])).c_str(), Eur(FromCents(m[2])).c_str()); } ImGui::Unindent(18); }
+                        if (ImGui::TableSetColumnIndex(P(1))) ImGui::TextColored(kColOwed, "%s", Eur(FromCents(m[0])).c_str());
+                        if (ImGui::TableSetColumnIndex(P(2)) && date.substr(0, 7) == CurrentDateString().substr(0, 7)) ImGui::TextColored(kColOwed, "%s", Eur(FromCents(m[0])).c_str());
+                        if (ImGui::TableSetColumnIndex(P(4))) if (ImGui::SmallButton("Είσπραξη")) OpenRecordPaymentWhere(r->id, [kid, date](const Payment& c) {
+                            char d[16]; std::snprintf(d, sizeof d, "%04d-%02d-%02d", c.year, c.month, c.day); return c.contract_id == kid && date == d; }, true);
+                        ImGui::PopID(); ImGui::PopID();
+                    }
+                }
                 for (auto& c : bills) {
-                    if (!ofTab(c)) continue;
+                    if (isCt || !ofTab(c)) continue;
                     shownBills++; ImGui::PushID(c.id);
                     ImGui::TableNextRow(); ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(34, 40, 56, 255));
                     if (ImGui::TableSetColumnIndex(P(0))) { ImGui::Indent(18); ImGui::TextDisabled("%s", DateGr(c.year, c.month, c.day).c_str()); ImGui::SameLine();
-                        CellText(ChargeLabel(c).c_str()); ImGui::Unindent(18); }
+                        const HomeWhy w = HomeChargeWhy(c); ImGui::TextColored(w.col, "%s:", w.kind); ImGui::SameLine(0, 5); CellText(w.what.c_str()); ImGui::Unindent(18); }
                     if (ImGui::TableSetColumnIndex(P(1))) ImGui::TextColored(kColOwed, "%s", Eur(c.balance).c_str());
                     if (ImGui::TableSetColumnIndex(P(3))) { if (ToCents(c.amount_paid) > 0) ImGui::TextDisabled("μέρος: πληρώθηκαν %s από %s", Eur(c.amount_paid).c_str(), Eur(c.amount_due).c_str());
                                                             else ImGui::TextDisabled("ανοιχτή χρέωση"); }
@@ -527,7 +540,10 @@ static void DrawHomeScoringPreview() {
 }
 
 
+static int g_homeJump = 0;              // 1 the owings, 2 the notes, 3 the figures: the page scrolls there once
+void HomeJumpToNotes() { g_homeJump = 2; }
 void DrawHomeScreen() {
+    const float pageH = ImGui::GetWindowHeight();
     std::string today = CurrentDateString();
     int y = 0, m = 0, d = 0; std::sscanf(today.c_str(), "%d-%d-%d", &y, &m, &d);
     {
@@ -535,7 +551,22 @@ void DrawHomeScreen() {
         const char* hello = tmv.tm_hour < 12 ? "Καλημέρα" : (tmv.tm_hour < 18 ? "Καλό απόγευμα" : "Καλησπέρα");
         ImGui::SetWindowFontScale(1.4f); ImGui::TextColored(ImVec4(0.92f, 0.95f, 1.0f, 1.0f), "%s", hello); ImGui::SetWindowFontScale(1.0f);
         ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("  %s", DateGr(today).c_str());
+        ImGui::SameLine(0, 24); if (ImGui::SmallButton("Οφειλές ▼")) g_homeJump = 1;
+        ImGui::SameLine(); if (ImGui::SmallButton("Σημειώσεις ▼")) g_homeJump = 2;
+        ImGui::SameLine(); if (ImGui::SmallButton("Χρήματα ▼")) g_homeJump = 3;
     }
+    auto jumpHere = [](int k) { if (g_homeJump == k) { ImGui::SetScrollHereY(0.0f); g_homeJump = 0; } };
+    // ---- first the calendar, then who owes, then the notes; the money of a period last
+    ImGui::Spacing();
+    HomeSection("Ημερολόγιο", "εισπράξεις, χρεώσεις, συμβάσεις και υπενθυμίσεις · διπλό κλικ σε μέρα: νέα υπενθύμιση");
+    DrawHomeCalendar(std::max(ImGui::GetFontSize() * 34.0f, pageH * 0.80f));
+    ImGui::Dummy(ImVec2(1, 14)); jumpHere(1);
+    DrawHomeScoringPreview();
+    ImGui::Dummy(ImVec2(1, 14)); jumpHere(2);
+    HomeSection("Σημειώσεις", "κλικ σε μια σημείωση για να τη διαβάσετε ή να την αλλάξετε");
+    DrawHomeNotes();
+    DrawNoteDialog();
+    ImGui::Dummy(ImVec2(1, 14)); jumpHere(3);
     
     // (no quick buttons here: charging has its own page, «Χρέωση»; collecting and paying are in the owings below)
 
@@ -639,7 +670,7 @@ void DrawHomeScreen() {
               "     Από το δικό μας μέρος αφαιρούνται οι κρατήσεις «μετά τη μοιρασιά» (π.χ. δικός μας εργάτης)\n"
               "     Ο συνεργάτης μάς κόβει Τιμολόγιο 48,39 + 24% ΦΠΑ 11,61 = 60,00 €\n"
               "4. Μετά την εκκαθάριση:\n"
-              "     60,00 € φεύγουν από εμάς προς τον συνεργάτη: μπαίνουν στο «Χρωστάμε» και, όταν τον πληρώσουμε, στο «Πληρώσαμε».\n"
+              "     60,00 € φεύγουν από εμάς προς τον συνεργάτη: τα πληρώνουμε από «Χρεώσεις Πληρωμές → Πληρωμές → Συνεργάτες (κόστη μας)».\n"
               "     7,74 € είναι ΦΠΑ προς το κράτος (19,35 που εισπράξαμε − 11,61 που συμψηφίζουμε από το Τιμολόγιό του).\n"
               "     32,26 € μένουν σε εμάς (καθαρό κέρδος προ φόρου).\n"
               "     Έλεγχος: 60,00 + 7,74 + 32,26 = 100,00 €.");
@@ -658,60 +689,37 @@ void DrawHomeScreen() {
             ImGui::EndPopup();
         }
     }
-    if (ImGui::BeginTable("homemoney", kWeOwePartners ? 4 : 2, ImGuiTableFlags_SizingStretchSame)) {
+    // ---- row 1, our money in general: what came in, what is owed to us, what the store cost us (the only money we pay)
+    if (ImGui::BeginTable("homemoney", 3, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); HomeTile("Πληρωθήκαμε (περίοδος)", Eur(gotPaidP), kColIn, "υπηρεσίες " + Eur(gotServices) + " · συμβάσεις " + Eur(sp.contracts),
-                                           "Ό,τι μπήκε μέσα στην περίοδο για υπηρεσίες (και την αμοιβή διαχείρισης) και συμβάσεις, για όποια χρέωση κι αν ήταν, με τον ΦΠΑ μέσα. Χωρίς τα αποθεματικά των πολυκατοικιών.");
-        if (kWeOwePartners) {
-        ImGui::TableNextColumn(); HomeTile("Πληρώσαμε (περίοδος)", Eur(paidOutP), kColOut, "σε συνεργάτες για τις δουλειές μας",
-                                           "Ό,τι πληρώσαμε σε συνεργάτες για δουλειές της περιόδου (και όσα τους δώσαμε από εκκαθαρίσεις).");
-        }
-        
+                                           "Ό,τι μπήκε μέσα στην περίοδο για υπηρεσίες (και την αμοιβή διαχείρισης) και συμβάσεις, με τον ΦΠΑ μέσα. Χωρίς τα αποθεματικά των πολυκατοικιών.");
         ImGui::TableNextColumn(); if (HomeTile("Μας χρωστάνε (όλα τα ανοιχτά)", Eur(owedToUs), kColOwed, "υπηρεσίες " + Eur(servicesOwed) + " · συμβάσεις " + Eur(sp.contractsOwed),
-                                               "Όλα τα ανοιχτά τιμολόγια που δεν έχουν εξοφληθεί ακόμα — ανεξάρτητα από την περίοδο. Όταν πληρωθούν, εμφανίζονται στα έσοδα της περιόδου πληρωμής.")) GoToPage(PAGE_SCORING);
-                                               
-        if (kWeOwePartners) {
-        ImGui::TableNextColumn(); if (HomeTile("Χρωστάμε (όλα τα ανοιχτά)", Eur(weOwe), kColWeOwe, "όλες οι ημερομηνίες · ανοιχτές οφειλές",
-                                               "Όλα τα ανοιχτά κόστη προς συνεργάτες (και όσα τους αναλογούν από εκκαθαρίσεις) — ανεξάρτητα από την περίοδο. Κλικ: η λίστα.")) g_showOwed = true;
-        }
+                                               "Όλες οι χρεώσεις που δεν έχουν εξοφληθεί ακόμα, ανεξάρτητα από την περίοδο. Κλικ: η λίστα.")) GoToPage(PAGE_SCORING);
+        ImGui::TableNextColumn(); HomeTile("Αγορές αποθήκης (περίοδος)", Eur(paidOutP), kColOut, "προϊόντα που αγοράσαμε",
+                                           "Ό,τι πληρώσαμε μέσα στην περίοδο για να γεμίσει η αποθήκη. Ο προμηθευτής είναι πληροφορία: δεν του χρωστάμε τίποτα άλλο.");
         ImGui::EndTable();
-    }
-    {   // what really stays with us from the money that moved: in − out − the ΦΠΑ of the settled jobs (never ours)
-        const long long keep = ToCents(gotPaidP) - ToCents(paidOutP) - ToCents(stt.vatToState);
-        ImGui::TextColored(keep >= 0 ? kColIn : kColOwed, "Μένουν σε εμάς (περίοδος): %s", Eur(FromCents(keep)).c_str());
-        ImGui::SameLine(); ImGui::TextDisabled("= πληρωθήκαμε %s − πληρώσαμε %s − ΦΠΑ εκκαθαρίσεων %s · πριν τον φόρο εισοδήματος",
-                                               Eur(gotPaidP).c_str(), Eur(paidOutP).c_str(), Eur(stt.vatToState).c_str());
     }
     if (ToCents(sp.contractsScheduled) > 0) ImGui::TextDisabled("Μελλοντικές δόσεις συμβάσεων (δεν οφείλονται ακόμα): %s", Eur(sp.contractsScheduled).c_str());
 
-    // ---- Εκκαθαρίσεις: a job charged «χωρίς κόστος τώρα» is first all ours (gross, ΦΠΑ inside = «πριν την εκκαθάριση»);
-    // once settled it is split: the partner's part leaves us (owed, then paid), the ΦΠΑ goes to its own label, the rest is ours.
-    if (stt.settled > 0 || stt.waiting > 0) {
-        ImGui::Spacing();
-        HomeSection("Εκκαθαρίσεις με συνεργάτες", (std::to_string(stt.settled) + " δουλειές εκκαθαρίστηκαν στην περίοδο · " +
-                                                    std::to_string(stt.waiting) + " περιμένουν").c_str());
-        if (ImGui::BeginTable("homesettle", 4, ImGuiTableFlags_SizingStretchSame)) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn(); HomeTile("Πριν την εκκαθάριση", Eur(stt.waitingGross), kColMuted,
-                                               std::to_string(stt.waiting) + " δουλειές · εισπράχθηκαν " + Eur(stt.waitingPaid),
-                                               "Δουλειές με συνεργάτη «χωρίς κόστος τώρα» που δεν έχουν εκκαθαριστεί: μέχρι τότε όλο το ποσό (με τον ΦΠΑ μέσα) είναι προσωρινά δικό μας. Όλες οι ημερομηνίες.");
-            ImGui::TableNextColumn(); HomeTile("Στον συνεργάτη", Eur(stt.payable), kColOut,
-                                               "μερίδιο " + Eur(stt.partnerShare) + " + ΦΠΑ Τιμολογίου " + Eur(stt.partnerVat),
-                                               "Φεύγουν από εμάς προς τον συνεργάτη. Μπαίνουν στα «Χρωστάμε» μέχρι να πληρωθεί, μετά στα «Πληρώσαμε».");
-            ImGui::TableNextColumn(); HomeTile("ΦΠΑ", Eur(stt.vatToState), kColWeOwe,
-                                               "εισπράξαμε " + Eur(stt.vat) + " − συμψηφίζουμε " + Eur(stt.partnerVat),
-                                               "Ανήκει στο κράτος, δεν είναι χαμένα χρήματα: ο ΦΠΑ μέσα στην τιμή του πελάτη, μείον τον ΦΠΑ στο Τιμολόγιο του συνεργάτη.");
-            ImGui::TableNextColumn(); HomeTile("Καθαρό κέρδος (προ φόρου)", Eur(stt.profit), kColIn,
-                                               "μετά από ΦΠΑ, συνεργάτη και κρατήσεις",
-                                               "Όσα μένουν σε εμάς από τις εκκαθαρισμένες δουλειές. Ο φόρος εισοδήματος υπολογίζεται ετήσια στο σύνολο.");
-            ImGui::EndTable();
-        }
-        if (stt.settled > 0)
-            ImGui::TextDisabled("Πού πήγαν: χρεώσαμε %s = ΦΠΑ %s + συνεργάτης %s + κρατήσεις %s + δικά μας %s",
-                                Eur(stt.gross).c_str(), Eur(stt.vatToState).c_str(), Eur(stt.payable).c_str(), Eur(stt.deductions).c_str(), Eur(stt.profit).c_str());
-    }
+    // ---- row 2, the Εκκαθαρίσεις: what was cleared leaves «ours»: the partners' part goes to them, the ΦΠΑ to the state,
+    // the rest is clean income. Period = settle date.
     ImGui::Spacing();
-    DrawHomeScoringPreview();
-
-    DrawNoteDialog();
+    HomeSection("Εκκαθαρίσεις με συνεργάτες", (std::to_string(stt.settled) + " δουλειές εκκαθαρίστηκαν στην περίοδο · " +
+                                                std::to_string(stt.waiting) + " περιμένουν (" + Eur(stt.waitingGross) + ")").c_str());
+    if (ImGui::BeginTable("homesettle", 4, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); HomeTile("Εκκαθαρίστηκαν", Eur(stt.gross), ImVec4(0.55f, 0.80f, 1.0f, 1), std::to_string(stt.settled) + " δουλειές, όπως τις πλήρωσε ο πελάτης",
+                                           "Οι δουλειές της περιόδου που εκκαθαρίστηκαν: φεύγουν από τα «δικά μας» και μοιράζονται στα επόμενα τρία.");
+        ImGui::TableNextColumn(); HomeTile("Στους συνεργάτες", Eur(stt.payable), kColOut, "μερίδιο " + Eur(stt.partnerShare) + " + ΦΠΑ Τιμολογίου " + Eur(stt.partnerVat),
+                                           "Όσα πήραν οι συνεργάτες από τις εκκαθαρίσεις της περιόδου.");
+        ImGui::TableNextColumn(); HomeTile("ΦΠΑ", Eur(stt.vatToState), kColWeOwe, "εισπράξαμε " + Eur(stt.vat) + " − συμψηφίζουμε " + Eur(stt.partnerVat),
+                                           "Ανήκει στο κράτος: ο ΦΠΑ μέσα στην τιμή του πελάτη, μείον τον ΦΠΑ στο Τιμολόγιο του συνεργάτη.");
+        ImGui::TableNextColumn(); HomeTile("Καθαρό έσοδο (προ φόρου)", Eur(stt.profit), kColIn, "μετά από ΦΠΑ, συνεργάτες και κρατήσεις",
+                                           "Όσα μένουν καθαρά σε εμάς από τις εκκαθαρισμένες δουλειές. Ο φόρος εισοδήματος υπολογίζεται ετήσια στο σύνολο.");
+        ImGui::EndTable();
+    }
+    if (stt.settled > 0)
+        ImGui::TextDisabled("Πού πήγαν: %s = ΦΠΑ %s + συνεργάτες %s + κρατήσεις %s + καθαρό %s",
+                            Eur(stt.gross).c_str(), Eur(stt.vatToState).c_str(), Eur(stt.payable).c_str(), Eur(stt.deductions).c_str(), Eur(stt.profit).c_str());
 }

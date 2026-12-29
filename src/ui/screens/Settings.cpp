@@ -489,7 +489,7 @@ static void DrawArchiveWindow() {
     ImGui::TextWrapped("Ό,τι διαγράφεται δεν σβήνεται από τη βάση: οι υπηρεσίες, οι συνεργάτες, οι σημειώσεις και οι πελάτες απλώς κρύβονται· οι χρεώσεις, τα κτίρια και τα διαμερίσματα κρατούν πλήρες αντίγραφο εδώ. Τα κρυμμένα μπορούν να επανέλθουν.");
     ImGui::SetNextItemWidth(320);
     if (UiInputTextWithHint("##arq", "Αναζήτηση σε τίτλο, είδος ή περιεχόμενο...", q, sizeof(q))) m.g.pager.Reset();
-    if (!msg.empty()) { ImGui::SameLine(); ImGui::TextColored(kColIn, "%s", msg.c_str()); }
+    if (!msg.empty()) { ImGui::SameLine(); ImGui::TextColored(kColIn, "%s", ShowDate(msg).c_str()); }
     m.g.DrawClearFilters();
     const auto& pg = m.LoadT(q, [&](const SortSpec& s, int off, int lim) { return g_app.conn->pageDeletions(q, MapSort(s, { { AR_DATE, 0 }, { AR_KIND, 1 }, { AR_TITLE, 2 }, { AR_STATUS, 3 } }), off, lim); },
                                [&] { return g_app.conn->countDeletions(q); },
@@ -632,7 +632,7 @@ void DrawServerLogin() {
             std::memset(pass, 0, sizeof(pass)); std::memset(pass2, 0, sizeof(pass2));
             if (ok) { setup = -1; AfterLogin(); }
         }
-        if (!msg.empty()) ImGui::TextColored(kColOwed, "%s", msg.c_str());
+        if (!msg.empty()) ImGui::TextColored(kColOwed, "%s", ShowDate(msg).c_str());
     }
     ImGui::Separator();
     if (ImGui::SmallButton("Χωρίς server: απευθείας στη βάση")) { setup = -1; msg.clear(); SwitchToDirect(); }
@@ -697,7 +697,7 @@ static void DrawDataConnectionSettings() {
             }
         }
     }
-    if (!msg.empty()) ImGui::TextColored(kColMuted, "%s", msg.c_str());
+    if (!msg.empty()) ImGui::TextColored(kColMuted, "%s", ShowDate(msg).c_str());
     if (srv.role() != "admin") return;
 
     if (ImGui::TreeNode("Λογαριασμοί (μόνο admin)")) {
@@ -729,13 +729,14 @@ static void DrawDataConnectionSettings() {
             else amsg = srv.takeLastError();
             std::memset(np, 0, sizeof(np));
         }
-        if (!amsg.empty()) ImGui::TextColored(kColMuted, "%s", amsg.c_str());
+        if (!amsg.empty()) ImGui::TextColored(kColMuted, "%s", ShowDate(amsg).c_str());
         ImGui::TreePop();
     }
 }
 
 void DrawSettingsScreen() {
     DrawArchiveWindow();
+    DrawBackupsWindow();
     {   bool w = WinterDecor();      // the winter decorations: Santa hat on «Αρχική», lights along the menu
         if (ImGui::Checkbox("Χειμερινός στολισμός (σκούφος και λαμπάκια στο μενού)", &w)) SetWinterDecor(w);
         ImGui::Separator(); }
@@ -780,15 +781,9 @@ void DrawSettingsScreen() {
     }
     DrawDataConnectionSettings();
     ImGui::Separator();
-    if (ImGui::Button("Αντίγραφο ασφαλείας (CSV)")) {
-#ifdef _WIN32
-        std::string folder = PickFolderDialogWin32();
-        if (!folder.empty()) g_app.conn->exportAllTablesToCSV(folder);
-#else
-        std::string folder = CurrentTimestampFolder();
-        g_app.conn->exportAllTablesToCSV(folder);
-#endif
-    }
+    if (ImGui::Button("Εξαγωγή όλων σε Excel")) ExportEverything();
+    ImGui::SameLine();
+    if (ImGui::Button("Παλιά αντίγραφα…")) OpenBackupsWindow();
     ImGui::SameLine();
     if (ImGui::Button("Γρήγορη προσθήκη ιδιοκτήτη")) { OpenAddUserKind(0); }     // an owner is a person
     ImGui::SameLine();

@@ -118,7 +118,7 @@ static void DrawUserDialog() {
             ImGui::SetNextItemWidth(300);
             const bool digits = !strcmp(id, "##utk") || !strcmp(id, "##uafm") || !strcmp(id, "##uphone");   // digits only: no Aa / EN-ΕΛ marks
             if (digits) UiInputNumberWithHint(id, hint, b.data, sizeof(b.data)); else UiInputTextWithHint(id, hint, b.data, sizeof(b.data));
-            if (!err.empty()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.3f, 1), "%s", err.c_str()); if (formErr.empty()) formErr = err; }
+            if (!err.empty()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.3f, 1), "%s", ShowDate(err).c_str()); if (formErr.empty()) formErr = err; }
         };
         const int selfId = g_userDialogIsEdit ? g_userDialogId : -1;
         std::string nameErr = VTrim(ub_name.str()).empty() && !isBuilding ? "Υποχρεωτικό." : "";
@@ -278,7 +278,7 @@ static const ListColDef kUserListCols[UCOL_COUNT] = {
     { "ΗΜ/ΝΙΑ ΕΙΣΑΓΩΓΗΣ", ImGuiTableColumnFlags_WidthFixed, 130.0f, true },      // when the client was entered
 };
 // the clients list: the order of its columns, its sort (by name), its page, the filters of its column headers (applied in SQL)
-static ListView UsersListInit() { ListView v; v.order = { 0, 11, 8, 3, 7, 4, 9, 13, 12, 1, 2, 5, 6, 10, 14 }; v.sort.keys = { { 3, true } }; v.freezeCols = 1; return v; }
+static ListView UsersListInit() { ListView v; v.order = { 0, 11, 8, 3, 7, 4, 9, 13, 12, 1, 2, 5, 6, 10, 14 }; v.sort.keys = { { 3, true } }; v.offCols = { UCOL_ID }; return v; }      // (the database's id: not on screen)
 static ListView g_usersList = UsersListInit();
 ListView& UsersList() { return g_usersList; }
 static bool g_usersKindPerson = true, g_usersKindBuilding = true, g_usersKindBusiness = true;   // which kinds the list shows
@@ -357,7 +357,7 @@ static void DrawUsersTable(const std::vector<User>& rows) {
         // closes the previous cell -- so writing a cell is just: if it returns
         // true, draw; if false, skip. No separate visibility lookup needed.
         ImGuiID rowId = 0;
-        if (ImGui::TableSetColumnIndex(P(UCOL_ID))) { char idb[16]; std::snprintf(idb, sizeof(idb), "%d", u.id); rowId = RowSelectable(idb); }
+        g_usersList.FirstShown(); { const ImVec2 at = ImGui::GetCursorPos(); rowId = RowSelectable("##row"); ImGui::SetCursorPos(at); }
         // a client's row only ever opens his profile; the address / apartment lead to that building with the apartment opened; the name opens the profile
         // a building without a name of its own is called by its address (its name column stays empty)
         const bool place = u.kind == "building" && u.full_name == u.address;
@@ -661,10 +661,9 @@ static void DrawUsageStats(const char* id, int focusAx, const std::vector<std::p
         const std::string t = numText(v);
         if (t.empty()) { ImGui::TextDisabled(sum ? "–" : ""); return; }
         const float w = ImGui::CalcTextSize(t.c_str()).x; ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - w));
-        if (sum) ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1), "%s", t.c_str()); else ImGui::TextUnformatted(t.c_str());
+        if (sum) ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1), "%s", ShowDate(t).c_str()); else ImGui::TextUnformatted(ShowDate(t).c_str());
     };
     static std::map<std::string, ListView> views; ListView& g = views[id]; g.rememberOrder = false;
-    g.pager.pageSize = std::max(g.pager.pageSize, 40);
     DrawMiniList((std::string(id) + "_usage").c_str(), g, kd.data(), (int)kd.size(), rowsIdx, text, cell, [](const int&) {});
     ImGui::PopID();
 }
@@ -699,7 +698,7 @@ void DrawLineGraphs(const char* id, const std::vector<DataConn::ClientChargeRow>
         if (daily) return DateGr(IsoFromDays(d0 + i));
         if (unit == 2) return "εβδ. " + DateGr(IsoFromDays(d0 + 7LL * i));
         char s[24];
-        if (unit == 4) { const int q = (ly * 12 + lm - 1) / 3 + i; std::snprintf(s, sizeof s, "Τ%d/%d", q % 4 + 1, q / 4); return s; }
+        if (unit == 4) { const int q = (ly * 12 + lm - 1) / 3 + i; std::snprintf(s, sizeof s, "Τ%d %d", q % 4 + 1, q / 4); return s; }
         if (unit == 5) { std::snprintf(s, sizeof s, "%d", ly + i); return s; }
         const int mm = ly * 12 + (lm - 1) + i; std::snprintf(s, sizeof s, "%02d.%d", mm % 12 + 1, mm / 12); return s; };
     struct Ser { int k; ImVec4 col; const char* name; };
@@ -991,14 +990,14 @@ void DrawAnalysis(const std::string& id, int userId, const std::vector<int>& svc
     auto text = [&](const DataConn::ClientChargeRow& r, int c) -> std::string { return c == 3 ? r.from : c == 4 ? r.fromName : text0(r, old(c)); };
     auto cell = [&](const DataConn::ClientChargeRow& r, int c0) {
         const std::string s = text(r, c0);
-        if (c0 == 3) { ImGui::TextColored(r.from == "Υπηρεσία" ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : r.from == "Μέρος πακέτου" ? ImVec4(0.75f, 0.65f, 1.0f, 1) : kColSched, "%s", s.c_str()); return; }
+        if (c0 == 3) { ImGui::TextColored(r.from == "Υπηρεσία" ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : r.from == "Μέρος πακέτου" ? ImVec4(0.75f, 0.65f, 1.0f, 1) : kColSched, "%s", ShowDate(s).c_str()); return; }
         if (c0 == 4) { if (s.empty()) ImGui::TextDisabled("—"); else CellText(s.c_str()); return; }
         const int c = old(c0);
         switch (c) {
-            case 4: ImGui::TextColored(kColIn, "%s", s.c_str()); break;
-            case 5: if (r.balance > 0.005) ImGui::TextColored(kColOwed, "%s", s.c_str()); else ImGui::TextDisabled("%s", s.c_str()); break;
-            case 6: case 7: if (r.cost > 0.005) ImGui::TextColored(kColOut, "%s", s.c_str()); else ImGui::TextDisabled("%s", s.c_str()); break;
-            case 8: if (ToCents(r.cost) - ToCents(r.costPaid) > 0) ImGui::TextColored(kColWeOwe, "%s", s.c_str()); else ImGui::TextDisabled("%s", s.c_str()); break;
+            case 4: ImGui::TextColored(kColIn, "%s", ShowDate(s).c_str()); break;
+            case 5: if (r.balance > 0.005) ImGui::TextColored(kColOwed, "%s", ShowDate(s).c_str()); else ImGui::TextDisabled("%s", ShowDate(s).c_str()); break;
+            case 6: case 7: if (r.cost > 0.005) ImGui::TextColored(kColOut, "%s", ShowDate(s).c_str()); else ImGui::TextDisabled("%s", ShowDate(s).c_str()); break;
+            case 8: if (ToCents(r.cost) - ToCents(r.costPaid) > 0) ImGui::TextColored(kColWeOwe, "%s", ShowDate(s).c_str()); else ImGui::TextDisabled("%s", ShowDate(s).c_str()); break;
             default: CellText(s.c_str()); } };
     static std::vector<DataConn::ClientChargeRow> boxRows;            // the charges of the chosen box (rebuilt each frame: a period's rows)
     if (sf >= 0) { boxRows.clear(); for (auto& r : d.rows) if (ProfitSplitBox(r) == sf) boxRows.push_back(r); }
@@ -1109,11 +1108,8 @@ void DrawUserProfileWindow() {
             }
         }
         // 4. his score (Αξιολόγηση)
-        {   static std::map<int, QualityView> qv;
-            ImGui::Spacing(); SectionTitle("Αξιολόγηση");
-            DrawProfileVerdicts(uid);
-            DrawQuality(("q" + std::to_string(uid)).c_str(), qv[uid], uid, 0);
-        }
+        ImGui::Spacing(); SectionTitle("Αξιολόγηση");
+        DrawProfileVerdicts(uid);
 
             {   std::string gone = g_app.conn->userDeletedAt(uid);
                 if (!gone.empty()) { ImGui::Spacing(); ImGui::TextColored(kColMuted, "Πρώην από %s. Το ιστορικό και ό,τι χρωστάει μένουν όπως ήταν.", gone.c_str()); } }

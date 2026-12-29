@@ -44,6 +44,7 @@ private:
     // (Re)creates the per-table audit triggers from the tables' current columns. Returns how many were
     // missing or altered (tampering signal once they have been installed).
     int ensureAuditTriggers();
+    void renewAuditTriggers();
     void writeAuditAnchor();
     // background full integrity check (own read-only connection), reported via takeLastError()
     std::thread bgVerify_;
@@ -189,14 +190,17 @@ public:
     bool getServiceSplit(int serviceId, double& partnerPct, double& vatRate) override;
     bool setServiceSplit(int serviceId, double partnerPct, double vatRate) override;
     bool setSettleTerms(const SettleTerms& t) override;
-    SettleTerms getSettleTerms(int chargeId) override;
+    SettleTerms getSettleTerms(int jobId) override;
     std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) override;
-    int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override;
+    int applySettlement(int partnerId, const std::vector<int>& jobIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) override;
     std::vector<Settlement> getSettlements(int partnerId) override;
     std::vector<SettlementLine> getSettlementLines(int settlementId) override;
     std::map<int, std::pair<int, std::string>> settledCostLines(int partnerId) override;
     SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) override;
     std::map<int, std::pair<int, int>> settleOpenCounts() override;
+    void prepareSettleTerms(int partnerId);
+    bool contractPartsKnown(int chargeId);
+    bool undoSettlement(int id) override;
     bool closeSettlement(int id) override;
     std::vector<DeletionRow> pageDeletions(const std::string& text, const SortSpec& sort, int offset, int limit) override;
     int countDeletions(const std::string& text) override;
@@ -210,6 +214,7 @@ public:
     // Once a day: copy the database to <db folder>/backups/ (keeps the newest `keep`).
     void autoBackup(int keep = 14);
     int addApartment(int buildingId, const std::string& label) override;
+    bool setApartmentExtra(int id, const std::string& extraJson) override;
     bool editApartment(int id, const std::string& label) override;
     bool removeApartment(int id) override;
 
@@ -279,8 +284,15 @@ public:
     bool addNote(const Note& note) override;
     bool editNote(int id, const Note& note) override;
     bool removeNote(int id) override;
+    std::vector<CalendarEvent> getCalendarEvents(const std::string& from, const std::string& to) override;
+    void fillFundPayers(int buildingId, std::vector<FundMove>& moves);      // FundMove::payer
 
     bool exportAllTablesToCSV(const std::string& folder) override;
+    std::vector<RewindGroup> rewindGroups(long long afterId) override;
+    RewindResult rewindTo(long long afterId, const std::vector<std::string>& keys, bool tryOnly, const std::string& reason) override;
+    std::vector<BackupInfo> listBackups() override;
+    BackupInfo inspectBackup(const std::string& path) override;
+    bool restoreBackup(const std::string& path, std::string& safetyCopy) override;
 
     std::vector<std::vector<std::string>> getPaginatedData(const std::string& table, int offset, int limit) override;
     std::vector<std::string> getTableColumns(const std::string& table) override;
@@ -307,6 +319,9 @@ public:
     double billCollectedUnspent(int billId) override;
     bool cancelMonthlyBill(int billId) override;
     bool editMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares, double* returned = nullptr) override;
+    bool redoMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) override;
+    bool correctBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& sharesIn, double* returned, bool startOver);
+    bool closeBillIfPaid(int billId, const std::string& date);
     double lastBillFee(int buildingId) override;
     bool checkBillReasons(int buildingId, const std::vector<BillReason>& reasons, long long& total);
     bool insertBillReasons(int billId, const std::vector<BillReason>& reasons);
@@ -332,7 +347,7 @@ public:
     std::vector<PartnerDoc> getPartnerDocs(int partnerId, const std::string& from, const std::string& to) override;
     std::vector<ClientMix> clientMix(const std::string& from, const std::string& to) override;
     std::vector<ProfitRow> profitAnalysis(const std::string& from, const std::string& to) override;
-    std::map<int, std::pair<double, double>> contractPayScores() override;
+    std::vector<ScoreRow> scoreRows(int by, const std::string& from, const std::string& to) override;
     CubeData historyCube(const std::string& from, const std::string& to, int unit, int mode = 0, int sources = 7) override;
     std::vector<CubeHit> cubeCellHits(int mode, int userId, int serviceId, const std::string& serviceName, const std::string& from, const std::string& to, int limit, int sources = 7) override;
     std::vector<ManageScore> manageScores(const std::string& fromYm, const std::string& toYm) override;
@@ -349,6 +364,24 @@ public:
     int ensureContractSumService() override;
     std::vector<ContractItem> getContractSplit(int contractId) override;
     bool assignContractServices(int contractId, const std::vector<std::pair<int, double>>& weights, int packageId, const std::string& newPackageName) override;
+    std::map<int, int> getContractSplitPartners(int contractId) override;
+    bool splitWholeBill(int billId, const std::vector<WholeSplit>& parts) override;
+    std::vector<WholeSplit> getWholeBillPaid(int billId) override;
+    bool distributeContract(int contractId, int packageId, const std::vector<ContractLine>& lines, const std::string& name,
+                            const std::string& code, const std::string& specialCode) override;
+    std::vector<ContractLine> getContractLines(int contractId) override;
+    std::map<int, std::vector<LineItem>> getPackageItems(int packageId) override;
+    bool setContractItems(int contractId, const std::vector<ContractLine>& lines) override;
+    int planFirstCharge(int planId) override;
+    bool savePackage(int id, const std::string& name, const std::string& code, const std::string& specialCode, const std::vector<ContractLine>& lines) override;
+    bool writePackageLine(int packageId, const ContractLine& line);
+    bool checkPackage(const std::string& name, const std::vector<ContractLine>& lines);
+    bool writeContractLines(int contractId, const std::vector<ContractLine>& lines);
+    bool packageHasExactly(int packageId, const std::vector<ContractLine>& lines);
+    std::string packageNameFor(const std::string& contractLabel);
+    int createPackage(const std::string& name, const std::string& code, const std::string& specialCode, const std::vector<ContractLine>& lines) override;
+    void contractsToPackages();          // v65: every contract points to a package, with its own lines
+    bool setContractSplitPartners(int contractId, const std::map<int, int>& svcPartner) override;
     IncomeSplit incomeSplit(const std::string& fromDate, const std::string& toDate) override;
     std::vector<ContractOwing> contractOwings() override;
     std::vector<Contract> contractTemplates(int limit) override;
@@ -389,6 +422,7 @@ public:
     int addPaymentsWithReceipt(const std::vector<Payment>& payments, const std::string& batchLabel, const Receipt* receipt, bool receiptPerLine = false) override;
     int nextReceiptNumber(const std::string& series) override;
     int recordPayment(const MoneyPayment& money, const std::vector<Allocation>& allocations, const Receipt* receipt) override;
+    bool recordPayments(const std::vector<std::pair<MoneyPayment, std::vector<Allocation>>>& list) override;
     std::vector<MoneyPayment> getMoneyForUser(int userId) override;
     std::vector<MoneyPayment> getMoneyForCharge(int chargeId) override;
     std::vector<Allocation> getAllocationsForMoney(int paymentId) override;

@@ -3,82 +3,24 @@
 //
 // The rows written in the same second by the same person are one action (one save = one transaction). Each action is put
 // under the things it was about (a service charge with its cost lines, a contract, a κοινόχρηστο / month's expenses, a fund
-// move, ...), in three tabs: Υπηρεσίες, Διαχείριση, Συμβάσεις. A thing keeps its place by the date it started; clicking it
+// move, ...), in three tabs: Υπηρεσίες, Διαχείριση, Συμβάσεις («Επιστροφή» takes things back in time). A thing keeps its place by the date it started; clicking it
 // shows how it is now, a correction form (new amount + new paid per line, owed follows; reviseCharge / fundAdjust), and its
 // whole history, every change with its before and after (the audit log is never rewritten).
 #include "Ui.h"
+#include "../../FlatJson.h"
+#include "../../DbWords.h"
 
 namespace {
 
-// a flat JSON object as the triggers write it ({"col":value,...}): name -> value as text ("" for null)
-std::vector<std::pair<std::string, std::string>> FlatJson(const std::string& j) {
-    std::vector<std::pair<std::string, std::string>> out;
-    size_t i = 0, n = j.size();
-    auto skip = [&] { while (i < n && (j[i] == ' ' || j[i] == '\n' || j[i] == '\r' || j[i] == '\t')) i++; };
-    auto str = [&]() -> std::string {           // at '"'
-        std::string s; i++;
-        while (i < n && j[i] != '"') {
-            if (j[i] == '\\' && i + 1 < n) {
-                const char e = j[i + 1];
-                if (e == 'n') s += '\n'; else if (e == 't') s += '\t'; else if (e == 'u' && i + 5 < n) {
-                    const unsigned cp = (unsigned)std::strtoul(j.substr(i + 2, 4).c_str(), nullptr, 16);
-                    if (cp < 0x80) s += (char)cp; else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
-                    else { s += (char)(0xE0 | (cp >> 12)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
-                    i += 4;
-                } else s += e;
-                i += 2;
-            } else s += j[i++];
-        }
-        i++; return s; };
-    skip(); if (i >= n || j[i] != '{') return out; i++;
-    while (i < n) {
-        skip(); if (i < n && j[i] == '}') break;
-        if (i >= n || j[i] != '"') break;
-        std::string k = str(); skip(); if (i < n && j[i] == ':') i++; skip();
-        std::string v;
-        if (i < n && j[i] == '"') v = str();
-        else { const size_t a = i; int d = 0; while (i < n && (d > 0 || (j[i] != ',' && j[i] != '}'))) { if (j[i] == '{' || j[i] == '[') d++; if (j[i] == '}' || j[i] == ']') d--; i++; }
-               v = j.substr(a, i - a); while (!v.empty() && v.back() == ' ') v.pop_back(); if (v == "null") v.clear(); }
-        out.push_back({ k, v });
-        skip(); if (i < n && j[i] == ',') i++;
-    }
-    return out;
-}
-std::string Field(const std::vector<std::pair<std::string, std::string>>& f, const char* k) { for (auto& [a, b] : f) if (a == k) return b; return ""; }
+std::string Field(const std::vector<std::pair<std::string, std::string>>& f, const char* k) { return JsonField(f, k); }
 
 // what the records are called on screen
-const char* TableName(const std::string& t) {
-    static const std::map<std::string, const char*> m = {
-        {"charges", "Χρέωση"}, {"payments", "Πληρωμή"}, {"allocations", "Εξόφληση χρέωσης"}, {"receipts", "Απόδειξη"}, {"receipt_lines", "Γραμμή απόδειξης"},
-        {"users", "Πελάτης"}, {"services", "Υπηρεσία"}, {"service_users", "Υπηρεσία πελάτη"}, {"master_services", "Πακέτο"},
-        {"master_service_components", "Υπηρεσία πακέτου"}, {"payment_batches", "Ομάδα χρεώσεων"}, {"payment_plans", "Δόσεις"},
-        {"joint_services", "Κοινόχρηστη υπηρεσία"}, {"joint_ops", "Κοινόχρηστη χρέωση"}, {"joint_shares", "Μερίδιο ενοίκου"},
-        {"partners", "Συνεργάτης"}, {"partner_costs", "Κόστος συνεργάτη"}, {"partner_docs", "Παραστατικό συνεργάτη"},
-        {"service_costs", "Κόστος υπηρεσίας"}, {"offers", "Προσφορά"}, {"offer_uses", "Χρήση προσφοράς"}, {"notes", "Σημείωση"},
-        {"attachments", "Συνημμένο"}, {"buildings", "Πολυκατοικία"}, {"apartments", "Διαμέρισμα"}, {"residencies", "Κατοικία"},
-        {"residents", "Ένοικος"}, {"managed_buildings", "Διαχείριση πολυκατοικίας"}, {"fund_moves", "Κίνηση αποθεματικού"},
-        {"expense_shares", "Μερίδιο εξόδου"}, {"contracts", "Σύμβαση"}, {"contract_items", "Γραμμή σύμβασης"}, {"contract_cancels", "Ακύρωση σύμβασης"},
-        {"monthly_bills", "Μηνιαία έξοδα"}, {"monthly_bill_reasons", "Αιτία εξόδου"}, {"deposit_limits", "Όριο αποθεματικού"},
-        {"building_partners", "Συνεργάτης πολυκατοικίας"}, {"building_expense_shortcuts", "Συντόμευση εξόδου"},
-        {"store_items", "Προϊόν αποθήκης"}, {"store_item_partners", "Προμηθευτής προϊόντος"}, {"store_moves", "Κίνηση αποθήκης"},
-        {"service_items", "Προϊόν υπηρεσίας"}, {"user_deletions", "Διαγραφή πελάτη"}, {"record_deletions", "Διαγραφή εγγραφής"} };
-    auto it = m.find(t); return it == m.end() ? "Εγγραφή" : it->second;
-}
+const char* TableName(const std::string& t) { return DbTableWord(t); }
 const char* ActionWord(const std::string& a) { return a == "INSERT" ? "νέα" : a == "UPDATE" ? "αλλαγή" : a == "DELETE" ? "διαγραφή" : "ενέργεια"; }
 ImVec4 ActionColor(const std::string& a) { return a == "INSERT" ? kColIn : a == "DELETE" ? kColOut : kColOwed; }
 
 // a field's name in Greek (the database's own name when there is none)
-std::string FieldName(const std::string& k) {
-    static const std::map<std::string, const char*> m = {
-        {"user_id", "Πελάτης"}, {"service_id", "Υπηρεσία"}, {"partner_id", "Συνεργάτης"}, {"apartment_id", "Διαμέρισμα"}, {"building_id", "Πολυκατοικία"},
-        {"charge_date", "Ημ/νία"}, {"pay_date", "Ημ/νία πληρωμής"}, {"issue_date", "Ημ/νία έκδοσης"}, {"op_date", "Ημ/νία"}, {"date", "Ημ/νία"},
-        {"amount_due", "Ποσό"}, {"amount_paid", "Πληρώθηκε"}, {"balance", "Υπόλοιπο"}, {"amount", "Ποσό"}, {"total", "Σύνολο"},
-        {"status", "Κατάσταση"}, {"direction", "Είδος (in: από πελάτη · out: κόστος μας)"}, {"notes", "Σημειώσεις"}, {"note", "Σημείωση"},
-        {"label", "Όνομα"}, {"name", "Όνομα"}, {"full_name", "Όνομα"}, {"phone", "Τηλέφωνο"}, {"email", "Email"}, {"method", "Τρόπος"},
-        {"charge_id", "Χρέωση"}, {"receipt_id", "Απόδειξη"}, {"contract_id", "Σύμβαση"}, {"joint_op_id", "Κοινόχρηστη χρέωση"},
-        {"resolution_date", "Πότε οφείλεται"}, {"qty", "Ποσότητα"}, {"item_id", "Προϊόν"}, {"kind", "Είδος"}, {"ym", "Μήνας"} };
-    auto it = m.find(k); return it == m.end() ? k : it->second;
-}
+std::string FieldName(const std::string& k) { return DbFieldWord(k); }
 // fields worth naming in words (ids of clients, services, partners become their names; money shown as money)
 std::string Shown(const std::string& key, const std::string& v) {
     if (v.empty()) return "—";
@@ -246,7 +188,7 @@ std::vector<int> DrawChargeEditor(const std::vector<EditLine>& lines, bool later
         const auto& l = lines[i]; auto& v = g_edit.v[l.chargeId];
         ImGui::PushID(l.chargeId);
         switch (c) {
-        case 0: if (l.out) ImGui::TextColored(kColOut, "%s", l.what.c_str()); else CellText(l.what.c_str()); break;
+        case 0: if (l.out) ImGui::TextColored(kColOut, "%s", ShowDate(l.what).c_str()); else CellText(l.what.c_str()); break;
         case 4: ImGui::SetNextItemWidth(110); ImGui::InputDouble("##due", &v.first, 0, 0, "%.2f"); break;
         case 5: ImGui::SetNextItemWidth(110); ImGui::InputDouble("##paid", &v.second, 0, 0, "%.2f"); break;
         case 6: { const double owed = v.first - v.second;
@@ -302,7 +244,7 @@ void DrawEditSave(const std::vector<EditLine>& lines, const std::vector<int>& ch
     if (ImGui::Button("Ακύρωση αλλαγών")) g_edit.v.clear();
     ImGui::EndDisabled();
     if (blocked) ImGui::TextColored(kColOut, "Κάποια γραμμή έχει πληρωθεί περισσότερο από το νέο της ποσό: μειώστε πρώτα το «Νέο πληρωμένο».");
-    if (!g_edit.msg.empty()) ImGui::TextColored(g_edit.msgErr ? kColOut : kColIn, "%s", g_edit.msg.c_str());
+    if (!g_edit.msg.empty()) ImGui::TextColored(g_edit.msgErr ? kColOut : kColIn, "%s", ShowDate(g_edit.msg).c_str());
 }
 
 EditLine LineOf(int chargeId, const std::string& what) {
@@ -316,7 +258,7 @@ void SectionTitle(const char* t) { ImGui::Spacing(); ImGui::TextColored(ImVec4(0
 // the right side: the thing as it is now, its correction, and everything that happened to it
 void DrawSubject(const Subject& s) {
     if (g_edit.key != s.key) { g_edit = EditState(); g_edit.key = s.key; }
-    ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", s.title.c_str());
+    ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", ShowDate(s.title).c_str());
     ImGui::TextDisabled("Ξεκίνησε %s · τελευταία αλλαγή %s · %d ενέργειες", ShowDate(s.first).c_str(), ShowDate(s.last).c_str(), (int)s.acts.size());
 
     if (s.kind == "charge") {
@@ -384,7 +326,7 @@ void DrawSubject(const Subject& s) {
     } else if (s.kind == "fund") {
         const auto m = g_app.conn->getFundMove(s.id);
         SectionTitle("Τώρα");
-        ImGui::Text("%s · %s%s · %s", ShowDate(m.date).c_str(), m.direction == "out" ? "−" : "+", Eur(m.amount).c_str(), m.description.c_str());
+        ImGui::Text("%s · %s%s · %s", ShowDate(m.date).c_str(), m.direction == "out" ? "−" : "+", Eur(m.amount).c_str(), ShowDate(m.description).c_str());
         ImGui::TextDisabled("Υπόλοιπο αποθεματικού τώρα: %s", Eur(g_app.conn->getFundBalance(m.building_id)).c_str());
         SectionTitle("Διόρθωση");
         ImGui::TextDisabled("Οι κινήσεις του αποθεματικού δεν σβήνονται: η διόρθωση γράφεται ως νέα κίνηση με τη διαφορά (το πριν μένει στο ιστορικό).");
@@ -403,7 +345,7 @@ void DrawSubject(const Subject& s) {
             g_edit.reason[0] = 0; correct = 0;
         }
         ImGui::EndDisabled();
-        if (!g_edit.msg.empty()) ImGui::TextColored(g_edit.msgErr ? kColOut : kColIn, "%s", g_edit.msg.c_str());
+        if (!g_edit.msg.empty()) ImGui::TextColored(g_edit.msgErr ? kColOut : kColIn, "%s", ShowDate(g_edit.msg).c_str());
     }
 
     SectionTitle("Ιστορικό (από την αρχή, κάθε αλλαγή με το πριν και το μετά)");
@@ -415,6 +357,75 @@ void DrawSubject(const Subject& s) {
         if (ImGui::CollapsingHeader(head.c_str(), i + 1 == s.acts.size() ? ImGuiTreeNodeFlags_DefaultOpen : 0)) DrawActionRecords(a);
         ImGui::PopID();
     }
+}
+
+// ---- «Επιστροφή»: things as they were before one of the saves (or at the end of a day); only what is ticked goes back
+std::string GroupName(const DataConn::RewindGroup& g) {
+    return g.kind == "building" ? "Πολυκατοικία · " + g.title : g.kind == "user" ? "Πελάτης · " + g.title : g.kind == "store" ? "Αποθήκη" : g.kind == "partners" ? "Συνεργάτες"
+         : g.kind == "catalog" ? "Υπηρεσίες και πακέτα" : "Σημειώσεις";
+}
+std::string GroupParts(const DataConn::RewindGroup& g) {                     // what goes back, table by table
+    std::string s;
+    for (auto& p : g.parts) { std::string n;
+        if (p.added) n += " " + std::to_string(p.added) + " φεύγουν"; if (p.removed) n += (n.empty() ? " " : ", ") + std::to_string(p.removed) + " επιστρέφουν"; if (p.changed) n += (n.empty() ? " " : ", ") + std::to_string(p.changed) + " αλλάζουν";
+        s += (s.empty() ? "" : "\n") + std::string(TableName(p.table)) + ":" + n; }
+    return s;
+}
+void DrawGoBack(const std::vector<Action>& actions, int& pages) {
+    static long long after = -1; static std::string when; static std::set<std::string> ticked; static std::string msg; static bool msgErr = false;
+    static std::vector<DataConn::RewindGroup> groups; static long long groupsAfter = -2, groupsVer = -1;
+    auto choose = [&](long long id, const std::string& w) { after = id; when = w; ticked.clear(); msg.clear(); };
+    const float leftW = std::floor(ImGui::GetContentRegionAvail().x * 0.45f);
+    ImGui::BeginChild("##backsaves", ImVec2(leftW, 0), ImGuiChildFlags_None);
+    static std::string day;
+    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Όπως ήταν στο τέλος της"); ImGui::SameLine(); ImGui::SetNextItemWidth(130);
+    if (DatePicker("backday", day) && day.size() == 10) {
+        const auto r = g_app.conn->auditRows(0, 1, "", day);
+        if (r.empty()) { after = -1; msg = "Το ιστορικό δεν φτάνει ως τις " + day + "."; msgErr = true; } else choose(r[0].id, "στο τέλος της " + day);
+    }
+    ImGui::TextUnformatted("ή πριν από την ενέργεια:");
+    static ListView lv; static const ListColDef cols[] = { LC("Πότε"), LC("Τι") };
+    auto text = [](const Action& a, int c) -> std::string { return c == 0 ? a.at : (a.rows[0].reason.rfind("Επιστροφή", 0) == 0 ? a.rows[0].reason : a.summary); };
+    DrawMiniList("back_saves", lv, cols, 2, actions, text, [&](const Action& a, int c) {
+        if (a.firstId - 1 == after) ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", ShowDate(text(a, c)).c_str()); else CellText(ShowDate(text(a, c)).c_str()); },
+        [&](const Action& a) { choose(a.firstId - 1, "πριν από " + a.at + " · " + a.summary); });
+    if (ImGui::Button("Παλαιότερες ενέργειες ►")) pages++;
+    ImGui::EndChild(); ImGui::SameLine();
+    ImGui::BeginChild("##backgroups", ImVec2(0, 0), ImGuiChildFlags_Border);
+    if (after >= 0) {
+        if (groupsAfter != after || groupsVer != g_app.conn->dataVersion()) { groups = g_app.conn->rewindGroups(after); groupsAfter = after; groupsVer = g_app.conn->dataVersion(); }
+        ImGui::PushTextWrapPos(); ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", ShowDate("Όπως ήταν " + when).c_str()); ImGui::PopTextWrapPos();
+        if (groups.empty()) ImGui::TextDisabled("Τίποτα δεν έχει αλλάξει από τότε.");
+        else {
+            ImGui::TextUnformatted("Τι γυρίζει πίσω (τα άλλα μένουν όπως είναι):");
+            static ListView gv; static const ListColDef gc[] = { LCA, LC("Τι"), LC("Φεύγουν"), LC("Επιστρέφουν"), LC("Αλλάζουν"), LC("Τελευταία αλλαγή") };
+            auto gt = [](const DataConn::RewindGroup& g, int c) -> std::string { auto n = [](int v) { return v ? std::to_string(v) : std::string(); };
+                switch (c) { case 1: return GroupName(g); case 2: return n(g.added); case 3: return n(g.removed); case 4: return n(g.changed); case 5: return g.last; } return ""; };
+            DrawMiniList("back_groups", gv, gc, 6, groups, gt, [&](const DataConn::RewindGroup& g, int c) {
+                if (c == 0) { bool on = ticked.count(g.key) > 0; ImGui::PushID(g.key.c_str()); if (ImGui::Checkbox("##on", &on)) { if (on) ticked.insert(g.key); else ticked.erase(g.key); } ImGui::PopID(); return; }
+                CellText(ShowDate(gt(g, c)).c_str());
+                if (c == 1 && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", GroupParts(g).c_str()); }, [](const DataConn::RewindGroup&) {});
+            std::vector<std::string> keys; for (auto& g : groups) if (ticked.count(g.key)) keys.push_back(g.key);
+            ImGui::BeginDisabled(keys.empty());
+            if (ImGui::Button("Επιστροφή…")) {
+                const std::string reason = "Επιστροφή: όπως ήταν " + when;
+                const auto t = g_app.conn->rewindTo(after, keys, true, reason);            // tried first, nothing is written
+                if (!t.ok) { msg = "Δεν γίνεται: " + t.error; msgErr = true; g_app.conn->takeLastError(); }
+                else {
+                    std::vector<FieldDiff> d; for (auto& g : groups) if (ticked.count(g.key)) d.push_back({ GroupName(g), "όπως είναι τώρα", "όπως ήταν " + when });
+                    for (auto& [tb, n] : t.kept) d.push_back({ std::string(TableName(tb)) + " · " + n, "", "μένει: τη χρειάζονται όσα δεν γυρίζουν" });
+                    const long long id = after;
+                    RequestConfirm("Επιστροφή", d, [id, keys, reason]() {
+                        const auto r = g_app.conn->rewindTo(id, keys, false, reason); msgErr = !r.ok;
+                        msg = r.ok ? "Έγινε. Για να το πάρεις πίσω, διάλεξε αριστερά την ενέργεια «Επιστροφή»." : "Δεν έγινε: " + r.error;
+                        if (!r.ok) g_app.conn->takeLastError(); ticked.clear(); g_app.reloadAll(); });
+                }
+            }
+            ImGui::EndDisabled();
+        }
+    }
+    if (!msg.empty()) { ImGui::PushTextWrapPos(); ImGui::TextColored(msgErr ? kColOut : kColIn, "%s", ShowDate(msg).c_str()); ImGui::PopTextWrapPos(); }
+    ImGui::EndChild();
 }
 
 }  // namespace
@@ -525,7 +536,7 @@ void DrawStoryScreen() {
                 std::string& sel = selected[cat];
                 DrawMiniList(cat == 0 ? "story_services" : cat == 1 ? "story_manage" : "story_contracts", lv, cols, 4, list, text,
                     [&](const Row& r, int c) {
-                        if (c == 1) { if (r.s->key == sel) ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", r.s->title.c_str()); else CellText(r.s->title.c_str());
+                        if (c == 1) { if (r.s->key == sel) ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1), "%s", ShowDate(r.s->title).c_str()); else CellText(r.s->title.c_str());
                                       UI_NOTE(r.s->title.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); }
                         else if (c == 2 && r.s->acts.size() > 1) ImGui::TextColored(kColOwed, "%d", (int)r.s->acts.size());
                         else CellText(text(r, c).c_str()); },
@@ -541,6 +552,7 @@ void DrawStoryScreen() {
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Επιστροφή")) { DrawGoBack(actions, pages); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
 }

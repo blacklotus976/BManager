@@ -1,4 +1,5 @@
 #pragma once
+#include "Money.h"
 #include "models/User.h"
 #include "models/Building.h"
 #include "models/Service.h"
@@ -59,6 +60,7 @@ public:
     virtual std::vector<Apartment> getApartmentsForBuilding(int buildingId) = 0;
     virtual int addApartment(int buildingId, const std::string& label) = 0;  // new id, or -1
     virtual bool editApartment(int id, const std::string& label) = 0;
+    virtual bool setApartmentExtra(int id, const std::string& extraJson) { (void)id; (void)extraJson; return false; }     // its «Επιπλέον στοιχεία»
     virtual bool removeApartment(int id) = 0;
 
     // --- Apartment history ---
@@ -177,6 +179,8 @@ public:
     // Records money and what it settles, optionally with its receipt, all-or-nothing. Allocations may be fewer
     // than the amount (the rest is the client's credit). Returns the new payment id or -1.
     virtual int recordPayment(const MoneyPayment& money, const std::vector<Allocation>& allocations, const Receipt* receipt) = 0;
+    // several payments at once (each apartment its own): all of them or none
+    virtual bool recordPayments(const std::vector<std::pair<MoneyPayment, std::vector<Allocation>>>& list) { (void)list; return false; }
     virtual std::vector<MoneyPayment> getMoneyForUser(int userId) = 0;
     virtual std::vector<MoneyPayment> getRecentMoney(int limit) = 0;                    // newest entered first                 // newest first
     virtual std::vector<MoneyPayment> getMoneyForCharge(int chargeId) = 0;             // .allocated = the part for this charge
@@ -358,9 +362,26 @@ public:
     virtual bool addNote(const Note& note) = 0;
     virtual bool editNote(int id, const Note& note) = 0;
     virtual bool removeNote(int id) = 0;
+    // --- The calendar: until today what happened (payments and charges), from today on the contracts (installments, start, end).
+    // What anybody owes is never here. The notes' reminders are added by the screen. Both days included. ---
+    struct CalendarEvent { std::string date, kind, title, detail; double amount = 0.0; int ref_id = -1, user_id = -1, bill_id = -1, building_id = -1; };    // bill_id / building_id: a charge that is a building's month
+                           // kind: pay_in, charge, installment, contract_start, contract_end; ref_id: the payment / charge / contract
+    virtual std::vector<CalendarEvent> getCalendarEvents(const std::string& from, const std::string& to) { (void)from; (void)to; return {}; }
 
     // --- Backup ---
     virtual bool exportAllTablesToCSV(const std::string& folder) = 0;
+    // --- Going back in time (Rewind.inc). afterId: an entry of the audit log; «as things were right after it». What changed since
+    // comes in groups that do not depend on each other; only the chosen ones go back, all or nothing, and that is logged too. ---
+    struct RewindPart { std::string table; int added = 0, removed = 0, changed = 0; };
+    struct RewindGroup { std::string key, kind, title, first, last; int added = 0, removed = 0, changed = 0; std::vector<RewindPart> parts; };   // kind: building | user | store | partners | catalog | notes
+    struct RewindResult { bool ok = false; std::string error; int removed = 0, restored = 0, changed = 0; std::vector<std::pair<std::string, std::string>> kept; };   // kept: table, name (still needed by the rest)
+    virtual std::vector<RewindGroup> rewindGroups(long long /*afterId*/) { return {}; }
+    virtual RewindResult rewindTo(long long /*afterId*/, const std::vector<std::string>& /*keys*/, bool /*tryOnly*/, const std::string& /*reason*/) { return {}; }
+    // --- Backups: the copies of this database, and one of them (or any file) made the open database (then start again) ---
+    struct BackupInfo { std::string path, name, lastChange; long long bytes = 0; int version = 0, clients = 0, charges = 0; bool ok = false; };
+    virtual std::vector<BackupInfo> listBackups() { return {}; }
+    virtual BackupInfo inspectBackup(const std::string& /*path*/) { return {}; }
+    virtual bool restoreBackup(const std::string& /*path*/, std::string& /*safetyCopy*/) { return false; }
 
     // --- Raw View (paginated) ---
     virtual std::vector<std::vector<std::string>> getPaginatedData(const std::string& table, int offset, int limit) = 0;
@@ -437,6 +458,9 @@ public:
         // read-only
         std::string who;            // resident / partner / payee
         std::string apartment;      // the apartment's label
+        // «Ποιος»: our own update (added / taken out), the apartment that paid, or the building that paid as one; once that
+        // month is analysed into the apartments, the apartments that had given the money. Worked out on reading, never stored.
+        std::string payer;
         int receipt_id = -1;        // the receipt of the payment, if any
         double balance = 0;         // the fund right after this move
     };
@@ -483,7 +507,7 @@ public:
     virtual ShareTotals shareTotals(int opId, const std::vector<int>& userIds) = 0;
     // Apartments with their CURRENT residents (empty ones too), or the PREVIOUS residents of the building.
     // sort: 0 apartment, 1 name, 2 phone, 3 email, 4 from, 5 until, 6 owes now
-    struct AptResidentRow { int apartment_id = -1; std::string apartment; Resident r; double owed = 0; };
+    struct AptResidentRow { int apartment_id = -1; std::string apartment; Resident r; double owed = 0, owedMonth = 0; std::string extra_json; };      // owedMonth: of it, for the month still active (the rest is owed to the fund)      // extra_json: the apartment's
     virtual std::vector<AptResidentRow> pageAptResidents(int buildingId, bool previous, const std::string& text, const SortSpec& sort, int offset, int limit) = 0;
     virtual int countAptResidents(int buildingId, bool previous, const std::string& text) = 0;
     // Our management fees (every building). sort: 0 date, 1 building, 2 reason, 3 charged, 4 collected, 5 left
@@ -743,31 +767,38 @@ public:
     //     Applying it puts what we owe him in the books (one paid-out line per job, paid as any partner cost); closing
     //     it freezes it for good. The other way (the cost paid to the partner when charging) stays as it is.
     // a deduction (κράτηση): products, our workers, fees... applied at one of three places (src/Settle.h)
-    struct SettleCost { int id = -1; std::string reason; double amount = 0; std::string stage = "before_split"; };   // before_vat | before_split | after_split
-    struct SettleTerms { int charge_id = -1, partner_id = -1; double partner_pct = 0, vat_rate = 24; std::vector<SettleCost> costs; };
+    struct SettleCost { int id = -1; std::string reason; double amount = 0; std::string stage = "before_split"; int item_id = -1; };   // before_vat | before_split | after_split; item_id: the store's product it stands for
+    struct SettleOffer { int item_id = -1; std::string label; };      // a product the job took from the store («Υγρό x 3»): only suggested, it has no price here
+    struct SettleTerms { int charge_id = -1, partner_id = -1; double partner_pct = 0, vat_rate = 24;
+                         int job_id = -1, contract_id = -1, service_id = -1;   // the job (a plain one has its charge's id); contract_id > 0: one service of a contract that is over
+                         std::vector<SettleCost> costs; std::vector<SettleOffer> offers; };
     struct SettleRow {
-        int charge_id = -1, user_id = -1, service_id = -1, contract_id = -1, settlement_id = -1;
+        int job_id = -1, charge_id = -1, user_id = -1, service_id = -1, contract_id = -1, settlement_id = -1;
         std::string service, client, kind, kindLabel;     // kind: service | package | contract | plan (installments)
         std::string charge_date, paid_on, settled_on, status;
         double gross = 0, paid = 0, balance = 0, partner_pct = 0, vat_rate = 24, ded_before_vat = 0, ded_before_split = 0, ded_after_split = 0;
         bool fullyPaid = false;
         std::vector<SettleCost> costs;
+        std::vector<SettleOffer> offers;
     };
+    // the products a job took that no deduction stands for yet
+    static std::vector<SettleOffer> settleOffersLeft(const std::vector<SettleOffer>& offers, const std::vector<SettleCost>& costs) {
+        std::vector<SettleOffer> left; for (auto& o : offers) { bool in = false; for (auto& c : costs) in = in || c.item_id == o.item_id; if (!in) left.push_back(o); } return left; }
     struct Settlement { int id = -1, partner_id = -1, lines = 0; std::string settle_date, cutoff_rule, status, created_at, closed_at, notes;
                         double gross = 0, vat = 0, payable = 0, profit = 0; };
     // suggested split of a service (pct < 0: none set)
     virtual bool getServiceSplit(int serviceId, double& partnerPct, double& vatRate) = 0;
     virtual bool setServiceSplit(int serviceId, double partnerPct, double vatRate) = 0;     // pct < 0 removes it
     virtual bool setSettleTerms(const SettleTerms& t) = 0;        // a charge's partner, split and deductions (refused once settled)
-    virtual SettleTerms getSettleTerms(int chargeId) = 0;         // charge_id -1: the charge has none
+    virtual SettleTerms getSettleTerms(int jobId) = 0;           // job_id -1: there is none
     // the jobs tied to this partner (settled ones too when asked), oldest first
     virtual std::vector<SettleRow> settleRows(int partnerId, bool includeSettled) = 0;
     // cutoffRule "charge" (the charge's date) or "paid" (the day it was paid in full). The new Εκκαθάριση's id, or -1.
-    virtual int applySettlement(int partnerId, const std::vector<int>& chargeIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) = 0;
+    virtual int applySettlement(int partnerId, const std::vector<int>& jobIds, const std::string& settleDate, const std::string& cutoffRule, const std::string& notes) = 0;
     virtual std::vector<Settlement> getSettlements(int partnerId) = 0;
     // one Εκκαθάριση line by line: the job as it was (service, client, charge, what the client paid) and how it was split
     struct SettlementLine { int charge_id = -1, cost_charge_id = -1; std::string service, client, charge_date, cutoff_date;
-                            double charged = 0, client_paid = 0, gross = 0, net = 0, vat = 0, costs_shared = 0, costs_ours = 0, costs_partner = 0,
+                            double charged = 0, client_paid = 0, gross = 0, net = 0, vat = 0, ded_before_vat = 0, ded_before_split = 0, ded_after_split = 0,
                                    partner_pct = 0, vat_rate = 0, partner_share = 0, partner_vat = 0, payable = 0, our_profit = 0; };
     virtual std::vector<SettlementLine> getSettlementLines(int settlementId) { (void)settlementId; return {}; }
     // the partner's cost lines that an Εκκαθάριση put in the books: cost charge id -> (Εκκαθάριση id, its date)
@@ -780,6 +811,8 @@ public:
     virtual SettleTotals settleTotals(const std::string& fromDate, const std::string& toDate) = 0;
     // per partner: jobs not settled yet: first = ready (the client paid in full), second = the client still owes
     virtual std::map<int, std::pair<int, int>> settleOpenCounts() = 0;
+    // takes a wrong Εκκαθάριση back: what we owed for it leaves the books and its jobs wait again. Not once closed or paid (even in part).
+    virtual bool undoSettlement(int id) { (void)id; return false; }
     virtual bool closeSettlement(int id) = 0;                     // for good: its lines and their jobs' terms never change again
 
     // --- Deleted things. Nothing is ever lost: a deleted service / partner / note / client is only HIDDEN (the row stays);
@@ -812,6 +845,16 @@ public:
     // charges (charges.contract_id): scheduled ('future') until their date, then owed, paid with the usual payments and
     // receipts, and counted in every total like any other charge.
     struct ContractItem { int service_id = -1; std::string label; double amount = 0.0, cost = 0.0; };      // yearly price and cost
+    // one service of a contract's package as this contract has it: how many times, the price each time, the partner each time
+    // (total: the line's money when it was given as a final price, not as times × price; -1 = times × price)
+    // a store product of a service line: so many each time, or a final quantity for all its times (total; -1 = each × times)
+    struct LineItem { int item_id = -1; std::string name, code; double each = 1.0, total = -1.0; double qty(int times) const { return total >= 0 ? total : each * times; } };
+    struct ContractLine {
+        int service_id = -1; int qty = 1; double unit = 0.0; std::vector<int> partners; double total = -1.0;
+        std::vector<LineItem> items; bool itemsSet = false;      // its products; not set = the service's own, × times
+        long long cents() const { return total >= 0 ? ToCents(total) : ToCents(unit) * (long long)qty; }
+        long long copyCents(int k) const { const long long all = cents(), each = all / (qty > 0 ? qty : 1); return k + 1 < qty ? each : all - each * (qty - 1); }      // the k-th time; the odd cents on the last
+    };
     struct Contract {
         int id = -1, user_id = -1, source_id = -1, installments = 12, batch_id = -1, partner_id = -1;
         int months = 12;                   // how long it runs
@@ -820,6 +863,8 @@ public:
         double total = 0.0, cost = 0.0, collected = 0.0, owedNow = 0.0, scheduled = 0.0;
         bool open = true;                  // still running, or something is still unpaid
         bool cancelled = false;
+        bool toDistribute = false;         // made with a final sum only: its services (a package) not told yet
+        std::vector<ContractLine> lines;   // when creating from a package: this contract's version (times, price and partner each time)
     };
     struct ContractInstallment { std::string date; std::vector<int> charges; double due = 0.0, paid = 0.0, balance = 0.0; bool future = false; };
     struct ContractTotals { int count = 0; double total = 0.0, collected = 0.0, owedNow = 0.0, scheduled = 0.0; };
@@ -848,8 +893,32 @@ public:
     // that service, several = a new package named newPackageName.
     virtual bool assignContractServices(int contractId, const std::vector<std::pair<int, double>>& weights, int packageId, const std::string& newPackageName) {
         (void)contractId; (void)weights; (void)packageId; (void)newPackageName; return false; }
+    // a final-sum contract gets its package: packageId > 0 an existing one, else a new one made of the lines (name, code, special
+    // code). The lines' prices (times x each) must make the contract's total exactly. Kept per time in contract_lines.
+    // a final-sum contract takes its package's name too; done again later, the new package, prices, partners and name replace the old
+    virtual bool distributeContract(int contractId, int packageId, const std::vector<ContractLine>& lines, const std::string& name,
+                                    const std::string& code, const std::string& specialCode) {
+        (void)contractId; (void)packageId; (void)lines; (void)name; (void)code; (void)specialCode; return false; }
+    virtual std::vector<ContractLine> getContractLines(int contractId) { (void)contractId; return {}; }
+    // service -> the products a package has for it. Only the services whose products were set there; the others use the service's own
+    virtual std::map<int, std::vector<LineItem>> getPackageItems(int packageId) { (void)packageId; return {}; }
+    // what a contract takes out of the store, all its times together: taken once, when it is made. Changed later, the stock follows
+    virtual bool setContractItems(int contractId, const std::vector<ContractLine>& lines) { (void)contractId; (void)lines; return false; }
+    virtual int planFirstCharge(int planId) { (void)planId; return -1; }      // the first instalment of a plan
+    // a package (the blueprint of contracts): its services, how many times each, the price each time, the partner each time
+    virtual int createPackage(const std::string& name, const std::string& code, const std::string& specialCode, const std::vector<ContractLine>& lines) {
+        (void)name; (void)code; (void)specialCode; (void)lines; return -1; }
+    // the whole package in one go, all or nothing: name, codes, services and what each starts with (times, price, partners). A contract
+    // already made keeps its own; only the package's new name is taken along
+    virtual bool savePackage(int id, const std::string& name, const std::string& code, const std::string& specialCode, const std::vector<ContractLine>& lines) {
+        (void)id; (void)name; (void)code; (void)specialCode; (void)lines; return false; }
+    // the partner who did each service of a contract's split (-1: none); the contract's charges are tagged with him when it is one
+    virtual std::map<int, int> getContractSplitPartners(int contractId) { (void)contractId; return {}; }
+    virtual bool setContractSplitPartners(int contractId, const std::map<int, int>& svcPartner) { (void)contractId; (void)svcPartner; return false; }
     virtual IncomeSplit incomeSplit(const std::string& fromDate, const std::string& toDate) = 0;
-    struct ContractOwing { int user_id = -1; std::string name; double owed = 0, late = 0; };      // late: charged 30+ days ago
+    struct ContractOwing { int user_id = -1; std::string name; double owed = 0, late = 0;       // late: charged 30+ days ago
+        double past = 0; int pastMonths = 0;                 // of what is owed: from the months before this one, and how many months
+        double monthly = 0; };                               // one installment of the contracts he owes on (each one's latest)
     virtual std::vector<ContractOwing> contractOwings() = 0;
     virtual std::vector<Contract> contractTemplates(int limit) = 0;     // the different contracts made so far, newest first (shortcuts for a new one)
     virtual bool refreshDueCharges() = 0;                               // scheduled charges whose date has come become owed
@@ -873,12 +942,21 @@ public:
         double paid = 0.0;                // the lines paid so far (a month is paid line by line; resolved when every line is)
         double from_fund = 0.0;           // of what was paid, how much came from the Αποθεματικό
         bool whole = false;               // charged to the whole building as one (no split to the residents): one share, the building itself
+        // logged on the whole building and analysed later into the apartments: in how many, and how much the building had
+        // already paid when it was analysed (the rest of `collected` came from the apartments after)
+        bool analysed = false; int analysed_parts = 0; double building_paid = 0.0;
     };
     struct BillShare { int user_id = -1, apartment_id = -1; std::string name, apartment; std::vector<int> charges; double amount = 0.0, paid = 0.0, balance = 0.0; };
     // shares empty = the whole building as one: a single charge on the building's own client (users.client_building_id), no
     // split to the residents. Each month chooses for itself.
     virtual int addMonthlyBill(int buildingId, const std::string& ym, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) = 0;
     virtual int buildingClientId(int buildingId) = 0;        // the users row that stands for the building (-1 none)
+    // A month logged on the whole building, split later into the apartments: each apartment's share, and of what was already
+    // collected on the building, how much counts as paid by it (together exactly what was collected). The building keeps only
+    // what it collected; each apartment owes its share less what it paid. The month then counts as split (whole = 0).
+    struct WholeSplit { int apartment_id = -1, user_id = -1; double share = 0.0, paid = 0.0; };
+    virtual bool splitWholeBill(int billId, const std::vector<WholeSplit>& parts) { (void)billId; (void)parts; return false; }
+    virtual std::vector<WholeSplit> getWholeBillPaid(int billId) { (void)billId; return {}; }      // who paid what, once split
     // ym "" = every month; openOnly: not resolved, or resolved with residents still owing
     virtual std::vector<MonthlyBill> getMonthlyBills(int buildingId, const std::string& ym, bool openOnly = false) = 0;
     virtual std::vector<BillReason> getBillReasons(int billId) = 0;
@@ -892,11 +970,12 @@ public:
     virtual double billCollectedUnspent(int billId) { (void)billId; return 0; }       // what the residents paid for the month and no line has used yet
     virtual bool cancelMonthlyBill(int billId) = 0;      // a logged mistake: only while nothing was collected and it is not paid; it leaves no debts
     // A building has one active (open) month at a time: a new one is refused until the active one is paid.
-    // Corrects the active month: new lines and new shares (same rules as adding). Shares that grow get one more charge; shares
-    // that shrink lose what is still owed first; money already paid beyond a share's new amount goes to what that person owes
-    // in this month (another apartment, a new line), and what is left is returned to them (an 'out' line in the same month,
-    // paid). Never touches a receipt. *returned = the total given back.
+    // Corrects the active month: new lines and new shares (same rules as adding). What was paid stays: a bigger share owes the
+    // difference, a smaller one owes less. If money would have to go back to someone, nothing changes and *returned = -1:
+    // redoMonthlyBill then does it from the start: the month's collections and line payments are taken out, the Αποθεματικό
+    // gets back what it gave, and the new shares are owed in full.
     virtual bool editMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares, double* returned = nullptr) = 0;
+    virtual bool redoMonthlyBill(int billId, const std::string& note, const std::vector<BillReason>& reasons, const std::vector<JointShare>& shares) { (void)billId; (void)note; (void)reasons; (void)shares; return false; }
     virtual double lastBillFee(int buildingId) = 0;      // the fee line of the building's latest month, -1 = never logged one
     // What residents owe today, by building and by the month it belongs to. to: "cost" an unpaid month's cost, "deposit" the
     // Αποθεματικό that covered it, "fund" an older funding, "us" our fee.
@@ -916,6 +995,7 @@ public:
         double renewed = 0;                                  // added to the deposit after the first time
         double depositMin = 0;                               // the level it should stay above, 0 = none
         double avgRefillDays = -1, avgCollectDays = -1;      // -1 = nothing to measure yet
+        double inTime = 0, inTimeDue = 0;                    // months' expenses paid by the residents themselves before the fund had to, of all that should have been
     };
     // The level a building's Αποθεματικό should stay above (0 = none set). Below it the building is marked as a problem.
     virtual double getDepositMin(int buildingId) = 0;
@@ -940,7 +1020,7 @@ public:
     // one line of a monthly cost that names a building partner: owed while the cost is open, paid on the day the cost was paid
     struct BuildingPartnerLine {
         int reason_id = -1, bill_id = -1, building_id = -1, partner_id = -1;
-        std::string ym, building, partner, reason, status, paid_date, created_at; double amount = 0;
+        std::string ym, building, partner, reason, status, paid_date, created_at; double amount = 0, paid = 0;     // paid: so far (a line can be paid in parts)
     };
     virtual std::vector<BuildingPartnerLine> getBuildingPartnerLines(int buildingId, int partnerId, int state) = 0;   // -1 = all; state 0 all, 1 owed, 2 paid
     // shortcuts for logging a building's monthly costs: a reason, the suggested price (the last one used) and its partner
@@ -975,7 +1055,19 @@ public:
     virtual std::vector<ClientMix> clientMix(const std::string& from, const std::string& to) = 0;
     struct ProfitRow { std::string kind, label; int lines = 0, clients = 0; double charged = 0, cost = 0, collected = 0, owed = 0, costPaid = 0, costOwed = 0, avgDays = -1; };
     virtual std::vector<ProfitRow> profitAnalysis(const std::string& from, const std::string& to) = 0;
-    virtual std::map<int, std::pair<double, double>> contractPayScores() = 0;     // client -> (paid on time, should have been paid)
+    // Αξιολόγηση (src/Score.h). by: 0 clients by their services, 1 clients by their contracts, 2 services, 3 contracts by package (without those
+    // made with a final price only, not distributed yet).
+    // since: charges from that date on ("" = all); what is owed counts whatever its date.
+    struct ScoreRow {
+        int id = -1; std::string name;                     // the client; a service / package: its name only (id of one of its contracts)
+        double kept = 0, cleared = 0, waiting = 0;         // what stayed with us of the money that came in = our part of cleared jobs + what came in and is not cleared
+        double owed = 0, late = 0; int oldestDays = 0;     // owed now; of it, for more than 30 days; days of the oldest
+        int jobs = 0, clients = 0;                         // charges (contracts: how many contracts), and to how many clients
+        // the scores. profit: a client's, all he brought; a service's / contract's, what each time brings. clear: how little is owed of what
+        // was charged; delay: how late the money comes; often: how many times charged (made); both: profit and often as one
+        double profit = 0, clear = 100, delay = -1, often = 0, both = 0;
+    };
+    virtual std::vector<ScoreRow> scoreRows(int by, const std::string& from, const std::string& to) = 0;
 
     // History & analytics cube: what we charged our own clients, per client x service x time step.
     // Only the cells with activity are returned (the cube is mostly empty). heat_* is the cell's colour,
@@ -1050,9 +1142,9 @@ public:
         int id = -1;
         std::string name, code, notes;
         double suggested_cost = 0.0;           // suggested cost per piece (only a suggestion when buying)
-        double min_stock = 0.0;                // warn when the stock falls below this (0 = never warn)
+        double min_stock = 0.0;                // warn when the stock falls below this
         bool active = true;                    // false: deleted (kept, listed under «Παλιά προϊόντα», can come back)
-        bool low() const { return min_stock > 0.0 && stock < min_stock - 1e-9; }
+        bool low() const { return stock < min_stock - 1e-9; }      // (with no limit: only when it went below zero)
         std::vector<int> partner_ids;          // its suppliers (usually one)
         std::string partners;                  // their names, for lists
         std::string services;                  // the services that use it today, for lists ("ΣΥΝΤΗΡΗΣΗ ×2, ΚΑΘΑΡΙΣΜΟΣ")
@@ -1063,6 +1155,7 @@ public:
     struct StoreMove {
         int id = -1, item_id = -1, partner_id = -1, charge_id = -1;
         int service_id = -1, user_id = -1;     // a use: the service charged and its client
+        int contract_id = -1; std::string contract;      // a use by a contract (it has no charge_id then)
         std::string kind;                      // "in" bought, "use" used by a service charge
         std::string date, partner, service, client, notes;
         double qty = 0.0, unit_cost = 0.0, total = 0.0;

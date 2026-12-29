@@ -8,7 +8,17 @@
 // =====================================================================================================
 struct PickerState { char q[128] = ""; int offset = 0; };
 
-static const int kPickPage = 10;
+// rows of one page: what fits comfortably on the screen, 15 at most
+inline int PickRows() { return std::clamp((int)((ImGui::GetIO().DisplaySize.y * 0.65f - 90.0f) / ImGui::GetTextLineHeightWithSpacing()), 5, 15); }
+// ◄ Σελίδα x / y ► under the rows of a picker; everything on one page = nothing at all
+inline void PageArrows(int& page, int pages, int total = -1) {
+    if (pages <= 1) { page = 0; return; }
+    page = std::clamp(page, 0, pages - 1); ImGui::PushID("##pages"); ImGui::Separator();
+    ImGui::BeginDisabled(page <= 0); const bool prev = ImGui::SmallButton("◄ Προηγ."); ImGui::EndDisabled();
+    ImGui::SameLine(); if (total >= 0) ImGui::TextDisabled("Σελίδα %d / %d  ·  %d αποτελέσματα", page + 1, pages, total); else ImGui::TextDisabled("Σελίδα %d / %d", page + 1, pages);
+    ImGui::SameLine(); ImGui::BeginDisabled(page + 1 >= pages); const bool next = ImGui::SmallButton("Επόμ. ►"); ImGui::EndDisabled();
+    page += next ? 1 : prev ? -1 : 0; ImGui::PopID();
+}
 
 // The popup frame shared by the pickers. body(query, offset) draws the rows and returns the total count.
 template <class Body>
@@ -21,16 +31,8 @@ bool PickerPopup(const char* popupId, PickerState& ps, const char* hint, Body&& 
         if (ImGui::InputTextWithHint("##q", hint, ps.q, sizeof(ps.q))) ps.offset = 0;
         ImGui::Separator();
         int total = body(std::string(ps.q), ps.offset, picked);
-        ImGui::Separator();
-        int pages = std::max(1, (total + kPickPage - 1) / kPickPage), page = ps.offset / kPickPage + 1;
-        ImGui::BeginDisabled(ps.offset == 0);
-        if (ImGui::SmallButton("◄ Προηγ.")) ps.offset = std::max(0, ps.offset - kPickPage);
-        ImGui::EndDisabled();
-        ImGui::SameLine(); ImGui::TextDisabled("Σελίδα %d / %d  ·  %d αποτελέσματα", page, pages, total);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(ps.offset + kPickPage >= total);
-        if (ImGui::SmallButton("Επόμ. ►")) ps.offset += kPickPage;
-        ImGui::EndDisabled();
+        const int per = PickRows(); int page = ps.offset / per;
+        PageArrows(page, (total + per - 1) / per, total); ps.offset = page * per;
         if (picked) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -40,7 +42,7 @@ bool PickerPopup(const char* popupId, PickerState& ps, const char* hint, Body&& 
 // ---- Pickers.cpp ---------------------------------------------------------------------------------------------
 bool PickPartner(const char* id, int& partnerId, float width = 300.0f, bool* noCost = nullptr);
 bool PickClient(const char* id, int& userId, float width = 320.0f);
-bool PickService(const char* id, int& serviceId, float width = 320.0f);
+bool PickService(const char* id, int& serviceId, float width = 320.0f, const std::set<int>* taken = nullptr);     // taken: already in the list, shown grey
 bool PickPackage(const char* id, int& pkgId, float width = 320.0f, const char* allLabel = nullptr);
 bool PickBuilding(const char* id, int& buildingId, float width = 320.0f, const char* allLabel = nullptr);
 bool DrawDateRange(const char* id, std::string& from, std::string& to, bool emptyMeansAll = false);

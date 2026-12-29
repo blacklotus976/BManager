@@ -86,7 +86,7 @@ static const ListColDef kClientChargeCols[CC_COUNT] = {
     { "Πληρωμές", ImGuiTableColumnFlags_WidthFixed, 100.0f, true },    { "Κέρδος", ImGuiTableColumnFlags_WidthFixed, 100.0f, true } };
 void OpenRecordPayment(int userId);
 void OpenRecordPaymentApartment(int buildingId, int apartmentId);
-void RecordPaymentPayerLabel(const std::string& label);   // an apartment pays back (apartmentId <= 0: the building as one)      // (screens/Charges.cpp)
+void OpenRecordPaymentBills(const std::map<int, std::set<int>>& byUser, const std::string& payer);      // user -> his bills
 
 
 // =====================================================================================================
@@ -108,13 +108,7 @@ void TextScaleKeys();                               // Ctrl + / Ctrl - / Ctrl 0 
 enum { PJ_DATE, PJ_PARTNER, PJ_SERVICE, PJ_FOR, PJ_AMOUNT, PJ_PAID, PJ_STATUS, PJ_KIND, PJ_ACT, PJ_COUNT };
 
 // =====================================================================================================
-// Αξιολόγηση: our clients, the buildings we manage and their residents. Each one is in one category:
-//   ✓ Εντάξει      no loss, nothing late
-//   ! Καθυστερεί   owes something charged more than 30 days ago
-//   ● Πρόβλημα     a loss even when everything is collected, or pays on time less than 40% of the time
-// and, apart from the category, «χρωστάει τώρα» (blue clock): anything open at all, to keep an eye on.
-// Payment score = 100 x (euros paid within 30 days of their charge) / (euros that should be paid by now:
-// everything paid, plus whatever is open for more than 30 days). Recent open charges do not count yet.
+// Αξιολόγηση: the categories every score ends in (the scores: src/Score.h)
 // =====================================================================================================
 enum { SC_GOOD = 0, SC_OWES = 1, SC_LATE = 2, SC_BAD = 3, SC_N = 4 };
 
@@ -131,6 +125,11 @@ const std::vector<BuildingAgg>& BuildBuildings();
 void DrawBuildingDialogs();
 int BuildingClientId(int buildingId);
 void DrawApartmentsScreen();
+
+// ---- screens/Backup.cpp --------------------------------------------------------------------------------------
+void ExportEverything();                // the whole database in one Excel
+void OpenBackupsWindow();
+void DrawBackupsWindow();
 
 // ---- screens/Charges.cpp -------------------------------------------------------------------------------------
 extern const char* const kReceiptMethodCodes[7];      // receipt payment methods: codes and names (read-only)
@@ -149,25 +148,6 @@ void DrawPayOutDialog();
 
 // ---- screens/Clients.cpp -------------------------------------------------------------------------------------
 std::string ExtraToJson(const ExtraList& v);
-// A package being made: which services, how many times each, the price of one (its own or the service's), or a fixed final price.
-struct PkgDraft {
-    TextBuf label, code, special, find, newSvc; double newPrice = 0;
-    std::map<int, int> qty;              // service -> how many times (absent = not in the package)
-    std::map<int, double> price;         // service -> the price of one in this package
-    std::map<int, bool> lineFinal;       // service -> its line is typed as one final amount (not times × price)
-    std::map<int, double> lineTotal;     // service -> that final amount
-    std::map<int, std::vector<int>> partners;   // service -> a partner per copy (-1 = nobody)
-    std::map<int, DataConn::PackagePayout> payout;   // service -> how its partner gets paid (cost now / later, or an Εκκαθάριση)
-    double lineSum(int sid) const;       // the line's money: its final amount, or times × price
-    bool fixed = false; double fixedPrice = 0;
-    int page = 0;                        // the pick table's page
-    std::string err;
-    void reset() { *this = PkgDraft{}; }
-    double linesTotal() const;
-    double total() const { return fixed ? fixedPrice : linesTotal(); }
-};
-void DrawPkgDraft(PkgDraft& d, const char* id);   // the form (services with count and price, a new service, the price mode)
-int SavePkgDraft(PkgDraft& d);                    // makes the package; its id, or -1 (d.err says why)
 ExtraList ExtraFromJson(const std::string& j);
 std::string ExtraText(const std::string& j);
 void DrawUsersScreen();
@@ -185,6 +165,19 @@ void DrawUserProfileWindow();
 // ---- screens/Contracts.cpp -----------------------------------------------------------------------------------
 void CollectInstallments(int userId, const std::vector<DataConn::ContractInstallment>& parts);
 void DrawContractViewWindows();
+void OpenContractForPackage(int pkgId);
+// one service of a package or of a contract: its times, price and partners
+struct CtLine {
+    int sid = -1, qty = 1; double unit = 0, tot = 0; bool byTot = false; std::vector<int> part;      // byTot: its final price was given, not the price each time
+    std::vector<DataConn::LineItem> items; bool itemsSet = false;      // its store products; not set = the service's own, × times
+    long long cents() const { return byTot ? ToCents(tot) : ToCents(unit) * (long long)qty; }
+};
+std::vector<CtLine> CtOfPackage(int id);                                        // what the package starts a contract with
+std::vector<DataConn::ContractLine> CtOut(const std::vector<CtLine>& v);
+bool CtEditLines(const char* id, std::vector<CtLine>& lines, long long& sum);   // the editor; false = a line is not complete
+std::string CtProducts(const std::vector<CtLine>& lines);                       // «Φίλτρο ×2, Αλάτι ×1», all the services together
+std::map<int, double> CtNeed(const std::vector<CtLine>& lines);                 // product -> how many
+std::vector<std::string> StockShort(const std::map<int, double>& need, const std::map<int, double>& have = {});      // Storage.cpp
 void DrawContractsScreen();
 
 // ---- screens/Dashboard.cpp -----------------------------------------------------------------------------------
@@ -225,17 +218,24 @@ void DrawBuildingPartnersTab(int bid);
 void DrawExpenseShortcutsTab(int bid);
 void DrawBuildingPartnersLedger(const char* id, int defaultState);
 void DrawNewBillPopup(int bid, int editBillId = -1);
-void DrawBillShares(const char* id, const std::vector<DataConn::BillShare>& shares);
+void OpenCalendarEvent(const DataConn::CalendarEvent& e);      // the card behind a calendar entry: the charge, the building's month, the contract, the client
+int* QuickChargeCols();                                        // what the quick charge's table shows under who / what / partner / products (4 bit sets), kept in ui_prefs.ini
+void DrawBillShares(const char* id, const std::vector<DataConn::BillShare>& shares, const DataConn::MonthlyBill* collect = nullptr);     // collect: that month, with «Είσπραξη» on every row that owes
 void DrawBillReasons(const char* id, const std::vector<DataConn::BillReason>& reasons, bool paid = false, const std::string& paidDate = "", int billId = -1);
 // «Πληρωμή»: the window that pays some (or all) of a month's lines; reasonId > 0 starts with only that line ticked
 void OpenPayBillLines(int billId, int reasonId = -1);
+void OpenCollectShare(const DataConn::MonthlyBill& b, const DataConn::BillShare& s);       // how much the building, or one apartment, paid of a month's expenses
 // a month's two bars: what the residents paid of it, and what of it we paid
 void DrawBillBars(const DataConn::MonthlyBill& b);
 void DrawBillWindows();
 
 // ---- screens/Notes.cpp ---------------------------------------------------------------------------------------
 void DrawNoteDialog();
-void DrawNotesScreen();
+void DrawHomeCalendar(float height);      // the calendar and the notes' board: both on the home page
+void DrawHomeNotes();
+void HomeJumpToNotes();
+// a month's shares as the apartments stand: when it was analysed later, each one's whole share and what it had paid through the building
+std::vector<DataConn::BillShare> BillSharesView(const DataConn::MonthlyBill& b);
 
 // ---- screens/Offers.cpp --------------------------------------------------------------------------------------
 std::string OfferValueText(const Offer& o);
@@ -312,6 +312,9 @@ const std::string& AptSaveError();
 void ClearAptSaveError();
 int AptPeriodPref(); bool AptGroupPref(); void SetAptPrefs(int period, bool group);
 void OpenManagedBuilding(int bid);
+void DrawWholeSplitWindow();
+void OpenWholeMonthSplit(int bid, int billId);     // the building on «Ως πολυκατοικία», with that month's analysis open
+void OpenBuildingWholeMonths(int bid);     // the building, on «Ως πολυκατοικία» (months to split)
 void OpenResidentCard(int uid);
 // clients, services, payments (their lists: column order and sort are kept in ui_prefs.ini)
 void OpenAddUserKind(int kind);
@@ -327,11 +330,14 @@ void DrawStoryScreen();
 
 // ---- Εκκαθάριση με συνεργάτη: a job's terms (Charges.cpp), shown when charging «χωρίς κόστος τώρα» and in the partner's
 //      Εκκαθάριση δουλειών. DrawSettleTermsForm: false while something is missing; gross > 0 shows the Εκκαθάριση preview.
-struct SettleCostForm { TextBuf reason, amount; int bearer = 1; };       // where the deduction applies: 0 before ΦΠΑ, 1 before the split, 2 after it
+struct SettleCostForm { TextBuf reason, amount; int bearer = 1, item = -1; };       // where the deduction applies: 0 before ΦΠΑ, 1 before the split, 2 after it
 extern const char* const kDedStageNames[3];
 extern const char* const kDedStageCodes[3];
-bool DrawDeductionsList(std::vector<SettleCostForm>& costs, double& beforeVat, double& beforeSplit, double& afterSplit);
-bool DrawSettleTermsForm(const char* id, int& partner, TextBuf& pct, TextBuf& vat, std::vector<SettleCostForm>& costs, double gross);
+// offers: the products the job took from the store, suggested in a list (picked, it becomes a deduction whose amount the user types)
+bool DrawDeductionsList(std::vector<SettleCostForm>& costs, double& beforeVat, double& beforeSplit, double& afterSplit, const std::vector<DataConn::SettleOffer>& offers = {});
+std::vector<DataConn::SettleCost> SettleCostsFromForm(const std::vector<SettleCostForm>& costs);
+void DrawAttention();        // a small yellow triangle with «!», on the line
+bool DrawSettleTermsForm(const char* id, int& partner, TextBuf& pct, TextBuf& vat, std::vector<SettleCostForm>& costs, double gross, const std::vector<DataConn::SettleOffer>& offers = {});
 DataConn::SettleTerms SettleTermsFromForm(int chargeId, int partner, const TextBuf& pct, const TextBuf& vat, const std::vector<SettleCostForm>& costs);
 void SettleFormFromTerms(const DataConn::SettleTerms& t, int& partner, TextBuf& pct, TextBuf& vat, std::vector<SettleCostForm>& costs);
 std::string FormatPct(double v);        // 60 -> "60", 12.5 -> "12,5"

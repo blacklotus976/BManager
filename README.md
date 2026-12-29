@@ -39,9 +39,9 @@ e.g. 100 €, 24%, 60%:  partner 60.00 + ΦΠΑ 7.74 + ours 32.26 = 100.00
 ```
 
 - One function for the maths: `src/Settle.h` (`ComputeSettle`), used by the screen and by the database.
-- **Εφαρμογή** freezes each job's numbers and adds what we owe him to «Χρωστάμε». **Κλείσιμο οριστικά** freezes the
-  settlement record itself; it cannot be undone.
-- Tables: `settle_terms`, `settle_costs`, `settlements`, `settlement_lines`, `service_split` (migrations v45–v46).
+- **Εφαρμογή** freezes each job's numbers and writes what we owe as our cost (paid from «Πληρωμές» → «Συνεργάτες (κόστη μας)»).
+  **Αναίρεση** takes it back while nothing was paid. **Κλείσιμο οριστικά** freezes the settlement record itself; it cannot be undone.
+- Tables: `settle_terms`, `settle_costs`, `settlements`, `settlement_lines`, `service_split` (migrations v45–v46, v74–v75). Details: `docs/CLEARANCES.md`.
 - The tab has a «(i) Πώς δουλεύει» window that explains all this in Greek.
 
 **Main screen.** The four tiles are unchanged: Πληρωθήκαμε, Πληρώσαμε, Μας χρωστάνε, Χρωστάμε. Below them:
@@ -129,6 +129,58 @@ Every text field (forms, lists' first row, filters, the sheet's formula bar, the
 - Dimmed until you type in the field; very narrow cells show them only while typing. Numbers-only fields have none.
 - In code: `UiInputText`, `UiInputTextWithHint`, `UiInputTextMultiline` (src/ui/TextMarks.h) in place of ImGui's; every screen uses them. On Linux the language is taken from the last letter typed, and Caps Lock is not shown.
 
+## Problems: fixed and still open (2026-12-29)
+
+### Fixed
+
+| Problem | Now |
+|---|---|
+| The history of a clearance was empty | Every job with its numbers and deductions |
+| What we owe partners: 420 € in one place, 290 € in another | One number everywhere. The partner list was counting what the clients owe |
+| After a clearance the app pointed to a hidden screen | It points to «Πληρωμές» → «Συνεργάτες (κόστη μας)» |
+| Contracts with partners never reached clearance | One job per service and partner, ready when the contract is over (paid, or cancelled with nothing owed) |
+| A contract distributed after it was paid | Its jobs are ready at once |
+| No way to take back a wrong clearance | «Αναίρεση», until the partner is paid or the clearance is closed |
+| The products a job took were not shown in the clearance | A «!» and a ready list. The amount is typed by hand |
+| A charge waiting for clearance could not be deleted, nor its contract cancelled | Both work |
+| After «Επιστροφή» the history check could complain for no reason | Fixed, also for databases where it had already happened |
+
+The data side is covered by tests. The new screens still have to be tried by hand.
+
+### Still open
+
+**Clearances**
+- The partner card's «Κινήσεις» and «Στατιστικά» do not show contracts shared by several partners. They are only in «Εκκαθάριση δουλειών».
+- A service with no suggested % starts at 0% for the partner. Check it before clearing.
+
+**Backups**
+- The daily copies are on the same disk as the database, and they do not include `attachments/`.
+- There is no button to copy the database to a folder of your choice (planned).
+
+**Choosing the database**
+- The path is typed by hand and not checked. «Επιλογή βάσης…» is planned.
+- A folder with a Greek name may fail to open. Not tried yet.
+
+**Excel of everything**
+- Links to charges, payments and contracts are bare numbers, and there are many sheets.
+
+**Database**
+- `empty.db` (in `build/Release`) opens with a warning: two old checkpoints do not match its history. It was there before these changes.
+- `cleared_service_costs` and `cleared_cost_lines` are leftovers that no screen reads. `fruits.db` has 42 and 49 rows in them: look before removing them.
+- An upgrade cannot be taken back, and an older copy of the app should not open an upgraded file. Keep a copy first.
+
+**HTTP backend**
+- It does not have everything the app does: some functions only work with the database file.
+
+### To decide
+
+1. Backup to a chosen folder: only with a button, or every day by itself?
+2. One clear Excel, or a second technical one with everything?
+3. When the catalogue goes back in time, a newer service that is still used stays. Is that right?
+4. Is `small.db` only for tests, and does the real database start empty?
+
+Bigger plans (ΦΠΑ, documents, myDATA, logins, server) are in `ROADMAP.md`.
+
 ## Data
 
 - `data.db` (SQLite, WAL mode) next to the executable, plus `data.db-wal` / `data.db-shm` while it runs.
@@ -144,6 +196,9 @@ Every text field (forms, lists' first row, filters, the sheet's formula bar, the
 - `docs/JOINT_CHARGES.md` — Κοινόχρηστα: costs split across a building's apartments; error log
 - `docs/INSTALLMENTS.md` — installment plans and their single receipt
 - `docs/UI_STRUCTURE.md` — the screens, one file each under `src/ui/screens/`
-- `DB_SCHEMA.md` — the database tables
+- `docs/HISTORY_AND_BACKUPS.md` — history, going back, backups, Excel, and what is planned
+- `docs/DATABASE_NOTES.md` — where the database stands, what is not final
+- `docs/CLEARANCES.md` — how clearances with partners work
+- `DB_SCHEMA.md` — the database: how it works, and every table with its columns (picture: `docs/db_schema.png`)
 - `backend/README.md` — the .NET HTTP backend (optional; the app opens the database file by default)
 - `graphify-out/graph.html` — an interactive map of the code (open in a browser; `GRAPH_REPORT.md` summarises it)

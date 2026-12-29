@@ -31,11 +31,12 @@ struct ListColDef { const char* name; ImGuiTableColumnFlags flags; float w; bool
 #define LC(name) { name, ImGuiTableColumnFlags_WidthFixed, 0.0f, true }
 #define LCA { "", ImGuiTableColumnFlags_WidthFixed, 0.0f, false }
 
+constexpr int kListMaxRows = 15;                         // no list shows more rows than this on one page (every row: the full-screen view)
 // ---- paging -------------------------------------------------------------------------------------------------------
 // offset / limit paging; "total" comes from the list's count. A list's pager sizes itself to what fits (autoFit).
 struct Pager {
     int offset   = 0;
-    int pageSize = 50;
+    int pageSize = kListMaxRows;
     bool autoFit = false; float autoKey = -1.0f;      // set by the list header: as many rows as fit, no scrolling
     int autoRows = 0;                                 // what fits (worked out by the list header)
     std::string listId;                               // the list's id: its chosen page size is remembered in lists.ini (id.rows = N; none: what fits)
@@ -51,7 +52,7 @@ struct Pager {
     void Next()        { if (HasNext()) offset += pageSize; }
     void Reset()       { offset = 0; }
 };
-// [<]  Σελίδα X / Y  (a–b από N)  [>]: true when the page changed
+// [<]  Σελίδα X / Y  (a–b από N)  [>]: true when the page changed. Draws nothing when every row fits on one page.
 bool DrawPager(Pager& p, const char* id);
 int ListRowsPref(const std::string& listId);        // the page size the person chose for a list (0: what fits)
 void SetListRowsPref(const std::string& listId, int rows);
@@ -115,7 +116,10 @@ public:
     DataConn::ColFilters cf;                     // each column's filter
     char q[128] = "";                            // the search over every column
     ListData data;                               // where the rows come from (set every frame, cleared by End)
-    bool autoPage = true;                        // a page is as many rows as fit (false: the list sets pager.pageSize itself)
+    // every list pages the same way: as many rows as fit on the screen without scrolling, at most kListMaxRows
+    int footRows = 0;                            // lines the screen draws under the rows (a total of its own): they take room too
+    std::vector<float> colShare;                 // the columns' relative widths, by column (tables that must line up); empty: from their text
+    static float HeightFor(int rows);            // the height a list with this many lines needs (its own top row and header included)
     int freezeCols = 0;
     bool rememberOrder = true;                   // false: the column order is not saved in columns.ini (columns that change all the time)                          // columns that stay in view while the table scrolls sideways
 
@@ -148,7 +152,9 @@ public:
                const ImVec2& size = ImVec2(0.0f, 0.0f));
     void Row(ImGuiTableRowFlags flags = 0, float minHeight = 0.0f);     // the next row of the list
     // The empty first row for a new entry ("–" in the numbers strip, never counted, sorted or summed). Click one of its
-    // cells to write in it; Tab / Shift+Tab go to the next / previous, Esc stops writing (Esc again empties the row). Enter saves: commit(values by column, error)
+    // cells to write in it; Tab / Shift+Tab go to the next / previous. While a cell is being typed in, Enter saves and Esc drops the
+    // row. A click elsewhere or another page only leaves the cell: the row stays as written until the app closes, and from then on
+    // only its own buttons (green: save, red: cancel, at its right end) or typing in it again act on it. commit(values by column, error)
     // creates the entry with the screen's own checks; true = done, the row empties again for the next one; false = nothing was
     // created, what was written stays and the error shows on the row. Call it right after Begin(), before the rows.
     using AddVals = std::map<int, std::string>;
@@ -159,6 +165,9 @@ public:
         int col = -1;
         std::vector<std::string> choices;                                // not empty: a dropdown of these
         std::function<std::vector<std::string>(const std::string&)> search; // set: a dropdown with a search box, asking only for what matches (never the whole list)
+        // optional, with `search`: the dropdown in pages (name + a grey detail line), no text = the recent ones first
+        std::function<std::vector<std::pair<std::string, std::string>>(const std::string&, int offset, int limit)> searchPage;
+        std::function<int(const std::string&)> searchCount;
         std::function<bool(const AddVals&)> required;                    // empty: never
         std::function<std::string(const std::string&)> check;            // empty: anything
         const char* hint = nullptr;                                      // shown in the empty cell («υποχρεωτικό» when needed)
@@ -168,14 +177,18 @@ public:
         bool number = false;                                             // a number (amount, %): no Aa / EN-ΕΛ marks (set by itself for an amount check)
     };
     // the first row can be turned off per list in its «...» menu (kept in lists.ini next to the database)
+    // Several new rows can wait at once: each one written and left stays under the header, to be opened again, saved or dropped later
     static bool AddRowOn(const std::string& listId);
     void AddRow(const std::vector<AddField>& fields, const std::function<bool(const AddVals&, std::string& err)>& commit);
     void AddRow(const std::vector<int>& writable, const std::function<bool(const AddVals&, std::string& err)>& commit);
+    struct Draft;                                                        // one such row
+    bool AddRowOne(const std::shared_ptr<Draft>& draft, const std::vector<AddField>& fields, const std::function<bool(const AddVals&, std::string& err)>& commit);      // true: being written
     static std::function<bool(const AddVals&)> Always() { return [](const AddVals&) { return true; }; }
     // for lists drawn by DrawMiniListN: set before drawing, the list draws its empty first row (once; cleared when drawn)
     std::vector<int> offCols;                                            // columns switched off (fields out of the screen for now): never shown, not exported
     std::vector<int> emptyOff;                                           // columns hidden only because no row has anything in them: the Excel export keeps them
     std::vector<int> offerAddCols; std::vector<AddField> offerAddFields; std::function<bool(const AddVals&, std::string& err)> offerAdd;   // fields: with checks / choices (else just the columns)
+    void FirstShown() { for (int d = 0; d < (int)order.size(); d++) if (ImGui::TableSetColumnIndex(d)) return; }     // the first column on screen (a switched-off one takes no row click)
     int Pos(int logical) const;                                          // where a column is on screen
     bool Col(int logical) { return ImGui::TableSetColumnIndex(Pos(logical)); }
     void End();                                                          // the «Σύνολο» row, the table's end, menu / Excel
@@ -223,11 +236,11 @@ std::string ListFilterKey(const ListView& g);     // the search and column filte
 // ---- templates ----------------------------------------------------------------------------------------------------
 template <class RowT, class TextOf>
 bool ListView::Matches(const RowT& r, const TextOf& textOf, int ncols, int skipCol) const {
-    for (auto& [col, vals] : cf.in) if (col != skipCol && !vals.empty() && !vals.count(textOf(r, col))) return false;
-    for (auto& [col, t] : cf.text) if (col != skipCol && !t.empty() && FoldGreek(textOf(r, col)).find(FoldGreek(t)) == std::string::npos) return false;
+    for (auto& [col, vals] : cf.in) if (col != skipCol && !vals.empty() && !vals.count(ShowDate(textOf(r, col)))) return false;
+    for (auto& [col, t] : cf.text) if (col != skipCol && !t.empty() && FoldGreek(ShowDate(textOf(r, col))).find(FoldGreek(t)) == std::string::npos) return false;
     if (q[0]) {
         const std::string fq = FoldGreek(q); bool any = false;
-        for (int c = 0; c < ncols && !any; c++) any = FoldGreek(textOf(r, c)).find(fq) != std::string::npos;
+        for (int c = 0; c < ncols && !any; c++) any = FoldGreek(ShowDate(textOf(r, c))).find(fq) != std::string::npos;
         if (!any) return false;
     }
     return true;
@@ -235,11 +248,11 @@ bool ListView::Matches(const RowT& r, const TextOf& textOf, int ncols, int skipC
 // a row passes the list's search and column filters (except skipCol's own filter)
 template <class Row, class TextOf>
 bool ListRowMatches(const Row& r, const ListView& g, const TextOf& textOf, int ncols, int skipCol = -1) {
-    for (auto& [col, vals] : g.cf.in) if (col != skipCol && !vals.empty() && !vals.count(textOf(r, col))) return false;
-    for (auto& [col, t] : g.cf.text) if (col != skipCol && !t.empty() && FoldGreek(textOf(r, col)).find(FoldGreek(t)) == std::string::npos) return false;
+    for (auto& [col, vals] : g.cf.in) if (col != skipCol && !vals.empty() && !vals.count(ShowDate(textOf(r, col)))) return false;
+    for (auto& [col, t] : g.cf.text) if (col != skipCol && !t.empty() && FoldGreek(ShowDate(textOf(r, col))).find(FoldGreek(t)) == std::string::npos) return false;
     if (g.q[0]) {
         const std::string fq = FoldGreek(g.q); bool any = false;
-        for (int c = 0; c < ncols && !any; c++) any = FoldGreek(textOf(r, c)).find(fq) != std::string::npos;
+        for (int c = 0; c < ncols && !any; c++) any = FoldGreek(ShowDate(textOf(r, c))).find(fq) != std::string::npos;
         if (!any) return false;
     }
     return true;
@@ -247,14 +260,21 @@ bool ListRowMatches(const Row& r, const ListView& g, const TextOf& textOf, int n
 template <class RowT, class TextOf>
 std::vector<const RowT*> ListView::Shown(const std::vector<RowT>& all, TextOf textOf, int ncols) const {
     std::vector<const RowT*> v; for (auto& r : all) if (ListRowMatches(r, *this, textOf, ncols)) v.push_back(&r);
-    GridSort(v, sort, [&](int c, const RowT& a, const RowT& b) { return CmpShown(textOf(a, c), textOf(b, c)); });
-    return v;
+    if (sort.keys.empty() || v.size() < 2) return v;
+    // the sorted columns' texts are made once per row, not once per comparison
+    std::vector<std::vector<std::string>> t(v.size()); for (size_t i = 0; i < v.size(); i++) for (auto& k : sort.keys) t[i].push_back(textOf(*v[i], k.first));
+    std::vector<size_t> at(v.size()); for (size_t i = 0; i < at.size(); i++) at[i] = i;
+    std::stable_sort(at.begin(), at.end(), [&](size_t a, size_t b) {
+        for (size_t k = 0; k < sort.keys.size(); k++) { const int c = CmpShown(t[a][k], t[b][k]); if (c != 0) return sort.keys[k].second ? c < 0 : c > 0; }
+        return false; });
+    std::vector<const RowT*> out; out.reserve(v.size()); for (size_t i : at) out.push_back(v[i]);
+    return out;
 }
 // rows -> their texts / numbers (helpers of Bind)
 template <class Ptrs, class TextOf>
 std::vector<std::vector<std::string>> ListTexts(const Ptrs& rows, const TextOf& textOf, int ncols) {
     std::vector<std::vector<std::string>> out; out.reserve(rows.size());
-    for (auto* r : rows) { std::vector<std::string> cells(ncols); for (int c = 0; c < ncols; c++) cells[c] = textOf(*r, c); out.push_back(std::move(cells)); }
+    for (auto* r : rows) { std::vector<std::string> cells(ncols); for (int c = 0; c < ncols; c++) cells[c] = ShowDate(textOf(*r, c)); out.push_back(std::move(cells)); }
     return out;
 }
 template <class Ptrs, class NumOf>
@@ -269,8 +289,10 @@ std::vector<std::vector<double>> ListNumbers(const Ptrs& rows, const NumOf& numO
 template <class Rows, class TextOf>
 std::vector<std::pair<std::string, int>> ListValues(const Rows& rows, const ListView& g, const TextOf& textOf, int ncols, int col, const std::string& search) {
     std::map<std::string, int> n; const std::string fq = FoldGreek(search);
-    for (auto& r : rows) if (ListRowMatches(r, g, textOf, ncols, col)) { std::string v = textOf(r, col); if (fq.empty() || FoldGreek(v).find(fq) != std::string::npos) n[v]++; }
-    return std::vector<std::pair<std::string, int>>(n.begin(), n.end());
+    for (auto& r : rows) if (ListRowMatches(r, g, textOf, ncols, col)) { std::string v = ShowDate(textOf(r, col)); if (fq.empty() || FoldGreek(v).find(fq) != std::string::npos) n[v]++; }
+    std::vector<std::pair<std::string, int>> v(n.begin(), n.end());
+    std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return CmpShown(a.first, b.first) < 0; });       // dates in time order, numbers by size
+    return v;
 }
 template <class Rows, class TextOf, class NumOf>
 void ListView::Bind(const Rows& all, TextOf textOf, int ncols, NumOf numOf) {
@@ -315,7 +337,7 @@ template <class Row> struct ListModel {
     void Init(int ncols, SortSpec defaultSort, int pageSize) {
         if (!g.order.empty()) return;
         for (int i = 0; i < ncols; i++) g.order.push_back(i);
-        g.sort.keys = defaultSort; g.pager.pageSize = pageSize;
+        g.sort.keys = defaultSort; g.pager.pageSize = std::min(pageSize, kListMaxRows);
     }
     // fetch(sort, offset, limit) -> rows of that page; count() -> all rows; key = whatever else the query depends on
     template <class Fetch, class Count> const Pg& Load(const std::string& key, Fetch fetch, Count count) {
@@ -415,6 +437,7 @@ void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, c
             for (auto& r : all) { if (++seen > 500) { any = true; break; } if (!text(r, c).empty()) { any = true; break; } }
             if (g.offerAdd && (std::find(g.offerAddCols.begin(), g.offerAddCols.end(), c) != g.offerAddCols.end() || std::any_of(g.offerAddFields.begin(), g.offerAddFields.end(), [c](const ListView::AddField& f) { return f.col == c; }))) any = true;   // a column to write in stays
             if (!any) g.emptyOff.push_back(c);
+            if (std::find(g.offCols.begin(), g.offCols.end(), c) != g.offCols.end()) continue;      // switched off: stays off
             ImGui::TableSetColumnEnabled(g.Pos(c), any && (kReceipts || !ListIsDocCol(cols[c].name)));
         }
         if (g.offerAdd) { auto commit = std::move(g.offerAdd); g.offerAdd = {}; if (!g.offerAddFields.empty()) g.AddRow(g.offerAddFields, commit); else g.AddRow(g.offerAddCols, commit); }
@@ -423,8 +446,8 @@ void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, c
             ImGuiID rowId = 0;
             for (int d = 0; d < n; d++) {
                 ImGui::TableSetColumnIndex(d);
-                if (d == 0) rowId = RowSelectable("##row");
-                if (d == 0) ImGui::SameLine(0, 0);
+                if (std::find(g.offCols.begin(), g.offCols.end(), g.order[d]) != g.offCols.end()) continue;
+                if (rowId == 0) { rowId = RowSelectable("##row"); ImGui::SameLine(0, 0); }
                 cell(*rows[i], g.order[d]);
             }
             if (rowId != 0 && ImGui::IsMouseClicked(0) && ImGui::GetCurrentContext()->HoveredId == rowId) click(*rows[i]);
@@ -432,7 +455,7 @@ void DrawMiniListN(const char* id, ListView& g, const ListColDef* cols, int n, c
         }
         g.End();
     }
-    if (g.pager.total > g.pager.pageSize) DrawPager(g.pager, "pg");
+    DrawPager(g.pager, "pg");
     ImGui::PopID();
 }
 template <class Row, class Text, class Cell, class Click>

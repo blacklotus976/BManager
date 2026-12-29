@@ -9,18 +9,42 @@
 // The database keeps yyyy-mm-dd; anything that is exactly a stored date / time / month is shown this way (table cells do it by
 // themselves through CellText, the rest call ShowDate).
 static bool AllDigits(const std::string& s, size_t a, size_t n) { for (size_t i = a; i < a + n; i++) if (i >= s.size() || s[i] < '0' || s[i] > '9') return false; return true; }
+static bool IsoDayAt(const std::string& s, size_t i) {
+    if (i + 10 > s.size() || s[i + 4] != '-' || s[i + 7] != '-' || !AllDigits(s, i, 4) || !AllDigits(s, i + 5, 2) || !AllDigits(s, i + 8, 2)) return false;
+    const int y = std::atoi(s.substr(i, 4).c_str()), m = std::atoi(s.substr(i + 5, 2).c_str()), d = std::atoi(s.substr(i + 8, 2).c_str());
+    return y >= 1900 && y < 2200 && m >= 1 && m <= 12 && d >= 1 && d <= 31;
+}
+// A stored date / time / month, or any text with stored dates inside it («Έξοδα 2026-12», «από 2026-01-05 …»).
 std::string ShowDate(const std::string& s) {
+    if (s.size() < 7 || s.find('-') == std::string::npos) return s;
     if (s.size() == 7 && s[4] == '-' && AllDigits(s, 0, 4) && AllDigits(s, 5, 2)) return s.substr(5, 2) + "." + s.substr(0, 4);
-    if (s.size() < 10 || s[4] != '-' || s[7] != '-' || !AllDigits(s, 0, 4) || !AllDigits(s, 5, 2) || !AllDigits(s, 8, 2)) return s;
-    std::string d = s.substr(8, 2) + "." + s.substr(5, 2) + "." + s.substr(0, 4);
-    if (s.size() == 10) return d;
-    if (s.size() >= 16 && (s[10] == ' ' || s[10] == 'T') && AllDigits(s, 11, 2) && s[13] == ':' && AllDigits(s, 14, 2)) return d + " " + s.substr(11, 5);
-    return s;
+    auto wordChar = [](char ch) { return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '-' || ch == '_'; };
+    // a month inside a text only after a word that is followed by one: a code like «ΤΙΜ 2024-05» stays as it was written
+    static const char* kBefore[] = { "ξοδα ", "ξόδων ", "κόστους ", "εισπράξεις ", "οινόχρηστα ", "οινοχρήστων ", "ήνα ", "ήνας " };
+    std::string out; size_t i = 0;
+    while (i < s.size()) {
+        const bool start = s[i] >= '0' && s[i] <= '9' && (i == 0 || !wordChar(s[i - 1]));
+        if (start && IsoDayAt(s, i)) {
+            size_t e = i + 10; std::string time;
+            if (e + 6 <= s.size() && (s[e] == ' ' || s[e] == 'T') && AllDigits(s, e + 1, 2) && s[e + 3] == ':' && AllDigits(s, e + 4, 2)) {
+                time = " " + s.substr(e + 1, 5); e += 6;
+                if (e + 3 <= s.size() && s[e] == ':' && AllDigits(s, e + 1, 2)) e += 3;
+                if (e < s.size() && s[e] == 'Z') e++;
+            }
+            if (e == s.size() || !wordChar(s[e])) { out += s.substr(i + 8, 2) + "." + s.substr(i + 5, 2) + "." + s.substr(i, 4) + time; i = e; continue; }
+        }
+        if (start && i + 7 <= s.size() && s[i + 4] == '-' && AllDigits(s, i, 4) && AllDigits(s, i + 5, 2) && (i + 7 == s.size() || !wordChar(s[i + 7]))) {
+            bool month = false; for (const char* w : kBefore) { const size_t n = std::strlen(w); if (i >= n && s.compare(i - n, n, w) == 0) month = true; }
+            if (month) { out += s.substr(i + 5, 2) + "." + s.substr(i, 4); i += 7; continue; }
+        }
+        out += s[i++];
+    }
+    return out;
 }
 void CellText(const char* text, const char* textEnd) {
-    if (!ImGui::GetCurrentTable() || textEnd) { ImGui::TextUnformatted(text, textEnd); return; }
     std::string shownDate;
-    if (text[0] >= '0' && text[0] <= '9' && std::strlen(text) >= 7 && text[4] == '-') { shownDate = ShowDate(text); text = shownDate.c_str(); }     // a stored date in a cell
+    if (!textEnd && std::strchr(text, '-')) { shownDate = ShowDate(text); text = shownDate.c_str(); }      // stored dates in it
+    if (!ImGui::GetCurrentTable() || textEnd) { ImGui::TextUnformatted(text, textEnd); return; }
     const ImVec2 size = ImGui::CalcTextSize(text);
     const float avail = ImGui::GetContentRegionAvail().x;
     if (size.x <= avail + 0.5f || size.y > ImGui::GetTextLineHeight() + 1.0f) { ImGui::TextUnformatted(text); return; }
@@ -283,8 +307,8 @@ bool BeginGuardedModal(const char* name, bool& show, ImGuiWindowFlags flags,
                 for (auto& d : diffs) {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0); CellText(d.field.c_str());
-                    ImGui::TableSetColumnIndex(1); ImGui::TextColored(ImVec4(0.8f,0.4f,0.4f,1), "%s", d.oldVal.c_str());
-                    ImGui::TableSetColumnIndex(2); ImGui::TextColored(ImVec4(0.4f,0.8f,0.4f,1), "%s", d.newVal.c_str());
+                    ImGui::TableSetColumnIndex(1); ImGui::TextColored(ImVec4(0.8f,0.4f,0.4f,1), "%s", ShowDate(d.oldVal).c_str());
+                    ImGui::TableSetColumnIndex(2); ImGui::TextColored(ImVec4(0.4f,0.8f,0.4f,1), "%s", ShowDate(d.newVal).c_str());
                 }
                 ImGui::EndTable();
             }
@@ -316,9 +340,9 @@ static void DrawNoticeModal() {
     if (!g_notice.open) return;
     ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
     if (BeginModalFit("Ειδοποίηση", nullptr, ImGuiWindowFlags_None)) {
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", g_notice.title.c_str());
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", ShowDate(g_notice.title).c_str());
         ImGui::Separator();
-        ImGui::TextWrapped("%s", g_notice.text.c_str());
+        ImGui::TextWrapped("%s", ShowDate(g_notice.text).c_str());
         ImGui::Spacing();
         if (FormButton("OK", ImVec2(150, 0))) { g_notice.open = false; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
@@ -357,7 +381,7 @@ void DrawConfirmModal() {
     if (!g_confirm.open) return;
     ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
     if (BeginGuardedModal("Επιβεβαίωση", g_confirm.open, ImGuiWindowFlags_None)) {
-        ImGui::TextWrapped("%s", g_confirm.title.c_str());
+        ImGui::TextWrapped("%s", ShowDate(g_confirm.title).c_str());
         ImGui::Separator();
         if (ImGui::BeginTable("diff", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("Πεδίο");
@@ -367,8 +391,8 @@ void DrawConfirmModal() {
             for (auto& d : g_confirm.diffs) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0); CellText(d.field.c_str());
-                ImGui::TableSetColumnIndex(1); ImGui::TextColored(ImVec4(0.8f,0.4f,0.4f,1), "%s", d.oldVal.c_str());
-                ImGui::TableSetColumnIndex(2); ImGui::TextColored(ImVec4(0.4f,0.8f,0.4f,1), "%s", d.newVal.c_str());
+                ImGui::TableSetColumnIndex(1); ImGui::TextColored(ImVec4(0.8f,0.4f,0.4f,1), "%s", ShowDate(d.oldVal).c_str());
+                ImGui::TableSetColumnIndex(2); ImGui::TextColored(ImVec4(0.4f,0.8f,0.4f,1), "%s", ShowDate(d.newVal).c_str());
             }
             ImGui::EndTable();
         }
@@ -390,7 +414,7 @@ void DrawConfirmModal() {
 
 
 // ---------------------------------------------------------------------------
-// One look everywhere: money "1.234,56 €", dates "12/10/2026", and colours with a fixed meaning.
+// One look everywhere: money "1.234,56 €", dates "12.10.2026", and colours with a fixed meaning.
 // ---------------------------------------------------------------------------
 std::string Eur(double v) {
     long long c = ToCents(v);
@@ -400,13 +424,7 @@ std::string Eur(double v) {
     char b[48]; std::snprintf(b, sizeof(b), "%s%s,%02lld €", neg ? "-" : "", g.c_str(), c % 100);
     return b;
 }
-// "2026-10-12" -> "12/10/2026"; "2026-10-12 14:05:00" -> "12/10/2026 14:05"; anything else unchanged
-std::string DateGr(const std::string& iso) {
-    if (iso.size() < 10 || iso[4] != '-' || iso[7] != '-') return iso;
-    std::string d = iso.substr(8, 2) + "." + iso.substr(5, 2) + "." + iso.substr(0, 4);
-    if (iso.size() >= 16 && (iso[10] == ' ' || iso[10] == 'T')) d += " " + iso.substr(11, 5);
-    return d;
-}
+std::string DateGr(const std::string& iso) { return ShowDate(iso); }
 std::string DateGr(int y, int m, int d) { char b[16]; std::snprintf(b, sizeof(b), "%02d.%02d.%04d", d, m, y); return b; }
 static GLFWwindow* g_glfwWindow = nullptr;
 GLFWwindow* MainWindow() { return g_glfwWindow; }
@@ -727,7 +745,8 @@ static size_t FindCI(const std::string& hay, const std::string& needle, size_t s
     return std::string::npos;
 }
 
-bool LinkCell(const std::string& text, const std::string& needle) {
+bool LinkCell(const std::string& stored, const std::string& needle) {
+    const std::string text = ShowDate(stored);
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = std::max(8.0f, ImGui::GetContentRegionAvail().x);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.78f, 1.0f, 1.0f));
@@ -746,7 +765,8 @@ bool LinkCell(const std::string& text, const std::string& needle) {
     return false;
 }
 
-void TextHighlighted(const std::string& text, const std::string& needle) {
+void TextHighlighted(const std::string& stored, const std::string& needle) {
+    const std::string text = ShowDate(stored);
     if (needle.empty()) { CellText(text.c_str()); return; }
     if (needle.empty() || text.empty()) { CellText(text.c_str()); return; }
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -776,7 +796,7 @@ void TextHighlighted(const std::string& text, const std::string& needle) {
 
 // Shortens to fit maxW pixels; appends "..." when truncated. Guards the card
 // and table layouts from being stretched/pushed apart by an over-long value.
-std::string TruncToWidth(const std::string& s, float maxW) {
+std::string TruncToWidth(const std::string& stored, float maxW) { const std::string s = ShowDate(stored);
     if (maxW <= 0.0f || ImGui::CalcTextSize(s.c_str()).x <= maxW) return s;
     std::string cur = s;
     while (!cur.empty() && ImGui::CalcTextSize((cur + "...").c_str()).x > maxW) {
@@ -828,7 +848,9 @@ ImVec4 StatusColor(const std::string& status) {
 void StatusCell(const Payment& p) {
     // four words: in = Εξοφλήθηκε (we got paid) / Οφειλή (owed to us); out = Πληρώθηκε (we paid) / Οφειλούμενη (we owe it)
     bool open = p.status == "future" || p.balance > 0.005;
-    if (p.direction == "out") ImGui::TextColored(open ? kColWeOwe : kColOut, open ? "Οφειλούμενη" : "Πληρώθηκε");
+    // (we owe partners nothing any more: the purple «Οφειλούμενη» is out of the screen, kept here for if it comes back)
+    // if (p.direction == "out") ImGui::TextColored(open ? kColWeOwe : kColOut, open ? "Οφειλούμενη" : "Πληρώθηκε");
+    if (p.direction == "out") { if (open) ImGui::TextDisabled("—"); else ImGui::TextColored(kColOut, "Πληρώθηκε"); }
     else ImGui::TextColored(open ? kColOwed : kColIn, open ? "Οφειλή" : "Εξοφλήθηκε");
 }
 
@@ -857,6 +879,15 @@ void StatusCell(const Payment& p) {
 // "Οφείλονται να εισπραχθούν" or a wide value like "12345.67 €" never
 // overflows when the containing window gets narrow -- the tile stays legible
 // at every size, React-flex-style.
+void TickMark(bool on, bool done) {
+    const float s = std::floor(ImGui::GetTextLineHeight() * 0.92f); const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + s, a.y + s);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (!done) { dl->AddRectFilled(a, b, on ? IM_COL32(40, 125, 215, 255) : IM_COL32(50, 56, 70, 255), 3.0f);
+                 dl->AddRect(a, b, on ? IM_COL32(150, 205, 255, 255) : IM_COL32(150, 158, 175, 255), 3.0f, 0, 1.5f); }
+    if (on || done) { const ImVec2 p[3] = { ImVec2(a.x + s * 0.22f, a.y + s * 0.52f), ImVec2(a.x + s * 0.42f, a.y + s * 0.73f), ImVec2(a.x + s * 0.79f, a.y + s * 0.28f) };
+                      dl->AddPolyline(p, 3, done ? IM_COL32(95, 190, 125, 150) : IM_COL32(255, 255, 255, 255), 0, std::max(2.0f, s * 0.13f)); }
+    ImGui::Dummy(ImVec2(s, s));
+}
 void StatTile(const char* label, const std::string& value, ImVec4 accent, const char* sub, ImVec2 size) {
     if (size.y > 0.0f) size.y = std::floor(size.y * std::max(1.0f, ImGui::GetFontSize() / 18.0f));      // heights are for 18 px letters: bigger letters, taller tiles
     BeginCard(label, size, true);          // a tile never scrolls inside
@@ -954,7 +985,7 @@ void DrawErrorBanner() {
     if (ImGui::Begin("##dberror", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                                            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing)) {
         CellText("Σφάλμα βάσης δεδομένων:");
-        ImGui::SameLine(); ImGui::TextWrapped("%s", g_errorText.c_str());
+        ImGui::SameLine(); ImGui::TextWrapped("%s", ShowDate(g_errorText).c_str());
         ImGui::SameLine(); if (ImGui::SmallButton("Κλείσιμο")) g_errorText.clear();
     }
     ImGui::End();

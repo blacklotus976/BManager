@@ -16,8 +16,8 @@ static bool SqHit(const std::string& hay, const std::string& needle);
 // ---------------------------------------------------------------------------
 static int g_sqCat = 0;   // 0 Όλα, 1 Πελάτες, 2 Πολυκατοικίες, 3 Διαμερίσματα, 4 Υπηρεσίες, 5 Πακέτα, 6 Πληρωμές, 7 Αποδείξεις
 static const char* kSqCats[] = { "Όλα", "Πελάτες", "Διαχείριση", "Διαμερίσματα", "Υπηρεσίες", "Πακέτα", "Πληρωμές", "Αποδείξεις", "Συνεργάτες", "Προσφορές", "Σημειώσεις",
-                                 "Συμβάσεις", "Αποθήκη", "Συνεργάτες πολυκατοικιών" };
-static const int kSqN = 14;                         // categories, «Όλα» included
+                                 "Συμβάσεις", "Αποθήκη", "Συνεργάτες πολυκατοικιών", "Ημερολόγιο" };
+static const int kSqN = 15;                         // categories, «Όλα» included
 static TextBuf sq_all;
 static TextBuf sq_u_name, sq_u_phone, sq_u_code, sq_u_addr, sq_u_area, sq_u_postal, sq_u_apt, sq_u_service;
 static int sq_u_hasApt = 0;                       // 0 any, 1 has apartment, 2 none
@@ -41,10 +41,11 @@ static TextBuf sq_st_name, sq_st_partner;          // Αποθήκη
 static bool sq_st_low = false;
 static TextBuf sq_bp_name, sq_bp_building;         // Συνεργάτες πολυκατοικιών
 static bool sq_bp_owed = false;
+static TextBuf sq_d_text, sq_a_extra;              // Ημερολόγιο; a flat's «Επιπλέον»
+static int sq_d_kind = 0; static std::string sq_d_from, sq_d_to;
 static std::vector<std::string> g_sqRecent;       // last searches (this session)
 static float g_sqAnim = 0.0f;                     // 0 = bar centred (landing), 1 = bar on top (results)
 static int g_sqLastFrame = -10;
-static int g_sqPage[14] = {};                     // pager position per category
 static std::string g_sqSig;                       // search signature: a change resets the pagers
 
 static void ResetSearchForm() {
@@ -53,9 +54,10 @@ static void ResetSearchForm() {
                         &sq_b_addr, &sq_b_area, &sq_b_postal, &sq_b_afm, &sq_a_building, &sq_a_label, &sq_a_resident,
                         &sq_s_label, &sq_s_notes, &sq_s_pkg, &sq_k_name, &sq_k_service,
                         &sq_p_client, &sq_p_service, &sq_p_notes, &sq_p_building, &sq_r_name, &sq_r_trade, &sq_o_name, &sq_o_client,
-                        &sq_n_title, &sq_n_text, &sq_c_client, &sq_c_label, &sq_st_name, &sq_st_partner, &sq_bp_name, &sq_bp_building }) b->set("");
+                        &sq_n_title, &sq_n_text, &sq_c_client, &sq_c_label, &sq_st_name, &sq_st_partner, &sq_bp_name, &sq_bp_building, &sq_d_text, &sq_a_extra }) b->set("");
     sq_m_kind = 0; sq_c_state = 0; sq_c_owed = false; sq_st_low = false; sq_bp_owed = false;
     sq_u_hasApt = 0; sq_a_vacant = 0; sq_s_min = sq_s_max = 0.0; sq_p_min = sq_p_max = 0.0;
+    sq_d_kind = 0; sq_d_from.clear(); sq_d_to.clear();
     sq_p_from.clear(); sq_p_to.clear(); sq_p_dir = 0; sq_p_status = 0;
 }
 
@@ -119,7 +121,27 @@ struct SqMRow { int kind = 0, bid = -1, key = 0, user = -1; std::string title, l
 static const char* kSqMKind[] = { "Ένοικος", "Έξοδο", "Χρηματοδότηση", "Αμοιβή μας", "Μηνιαία έξοδα" };
 static void OpenSqMRow(const SqMRow& m) {
     if (m.kind == 0) OpenResident(m.user); else if (m.kind == 4) OpenBillWindowById(m.key, m.bid, m.ym); else OpenMgmtAction(m.bid, m.key); }
+// Ημερολόγιο: every entry of every month (payments in, charges, contracts) and the reminders of the notes
+struct SqDRow { DataConn::CalendarEvent e; int kind = 0; const char* what = ""; std::string blob; };
+static const char* kSqDKind[] = { "Όλα", "Εισπράξεις", "Χρεώσεις", "Συμβάσεις", "Υπενθυμίσεις" };
+static const std::vector<SqDRow>& SqCalendar() {
+    static Cached<std::vector<SqDRow>> c;
+    return c.get("", [] {
+        std::vector<SqDRow> v;
+        for (auto& e : g_app.conn->getCalendarEvents("1900-01-01", "2999-12-31")) {
+            SqDRow r; r.e = e;
+            if (e.kind == "pay_in") { r.kind = 1; r.what = "Είσπραξη"; } else if (e.kind == "charge") { r.kind = 2; r.what = "Χρέωση"; }
+            else { r.kind = 3; r.what = e.kind == "installment" ? "Δόση σύμβασης" : e.kind == "contract_start" ? "Έναρξη σύμβασης" : "Λήξη σύμβασης"; }
+            v.push_back(std::move(r));
+        }
+        for (auto& n : g_app.notes) if (!n.remind_on.empty()) {
+            SqDRow r; r.kind = 4; r.what = "Υπενθύμιση"; r.e.kind = "note"; r.e.ref_id = n.id; r.e.date = n.remind_on; r.e.title = n.title.empty() ? n.content.substr(0, n.content.find('\n')) : n.title; r.e.detail = n.content; v.push_back(std::move(r)); }
+        for (auto& r : v) r.blob = std::string(r.what) + " " + r.e.title + " " + r.e.detail + " " + DateGr(r.e.date) + " " + r.e.date + (r.kind == 4 ? std::string() : " " + Eur(r.e.amount));
+        std::stable_sort(v.begin(), v.end(), [](const SqDRow& a, const SqDRow& b) { return a.e.date > b.e.date; });
+        return v; });
+}
 struct SqResults {
+    std::vector<const SqDRow*> calendar;        // Ημερολόγιο
     std::vector<const User*> users;
     std::vector<SqBRow> buildings;
     std::vector<const SqMRow*> mgmt;            // Διαχείριση
@@ -141,7 +163,7 @@ struct SqResults {
         switch (cat) { case 1: return (int)users.size(); case 2: return (int)mgmt.size(); case 3: return (int)apartments.size();
                        case 4: return (int)services.size(); case 5: return (int)packages.size(); case 6: return (int)payCount;
                        case 7: return kReceipts ? (int)rcCount : 0; case 8: return (int)partners.size(); case 9: return (int)offers.size(); case 10: return (int)notes.size();
-                       case 11: return (int)contracts.size(); case 12: return (int)store.size(); case 13: return (int)bpartners.size(); default: return 0; }
+                       case 11: return (int)contracts.size(); case 12: return (int)store.size(); case 13: return (int)bpartners.size(); case 14: return (int)calendar.size(); default: return 0; }
     }
     int Total() const { int t = 0; for (int c = 1; c < kSqN; c++) t += Count(c); return t; }
 };
@@ -162,6 +184,14 @@ struct SqContext {
 // Fills ONE category of `out`. `form` = also apply that category's filter form.
 static void SqCompute(int cat, bool form, const std::string& quick, SqResults& out, const SqContext& cx) {
     switch (cat) {
+    case 14:    // the calendar: who, what for, the kind, the day, the amount
+        if (quick.empty() && g_sqCat != 14) break;
+        for (auto& r : SqCalendar()) {
+            if (!SqHit(r.blob, quick)) continue;
+            if (form && (!SqHit(r.blob, sq_d_text) || (sq_d_kind && r.kind != sq_d_kind) || (!sq_d_from.empty() && r.e.date < sq_d_from) || (!sq_d_to.empty() && r.e.date > sq_d_to))) continue;
+            out.calendar.push_back(&r);
+        }
+        break;
     case 13:    // the managed buildings' own partners (ΔΕΗ, the cleaner...): name, trade, details, building
         for (auto& b : g_app.conn->getBuildingPartners(-1, false)) {
             const std::string blob = b.name + " " + b.trade + " " + b.phone + " " + b.email + " " + b.afm + " " + b.iban + " " + b.address + " " + b.notes + " " + b.building + " " + ExtraText(b.extra_json);
@@ -186,7 +216,7 @@ static void SqCompute(int cat, bool form, const std::string& quick, SqResults& o
         break;
     case 10:    // notes: title and text
         for (auto& n : g_app.notes) {
-            if (quick.empty() ? g_sqCat != 10 : !SqHit(n.title + " " + n.content, quick)) continue;
+            if (quick.empty() ? g_sqCat != 10 : !SqHit(n.title + " " + n.content + (n.remind_on.empty() ? "" : " υπενθύμιση " + DateGr(n.remind_on)), quick)) continue;
             if (form && (!SqHit(n.title, sq_n_title) || !SqHit(n.content, sq_n_text))) continue;
             out.notes.push_back(n);
         }
@@ -252,10 +282,10 @@ static void SqCompute(int cat, bool form, const std::string& quick, SqResults& o
                 for (auto& u : g_app.users) if (u.apartment_id == a.id && !u.resident) r.current += (r.current.empty() ? "" : ", ") + u.full_name;
                 if (auto cr = cx.currentResidents.find(a.id); cr != cx.currentResidents.end()) r.current += (r.current.empty() ? "" : ", ") + cr->second;
                 auto pr = cx.pastResidents.find(a.id);
-                std::string blob = b.address + " " + b.area + " " + b.afm + " " + a.label + " " + r.current + " " + (pr != cx.pastResidents.end() ? pr->second : "");
+                std::string blob = b.address + " " + b.area + " " + b.afm + " " + a.label + " " + r.current + " " + (pr != cx.pastResidents.end() ? pr->second : "") + " " + ExtraText(a.extra_json);
             if (!SqHit(blob, quick)) continue;
                 if (form) {
-                    if (!SqHit(b.address, sq_a_building) || !SqHit(a.label, sq_a_label) ||
+                    if (!SqHit(b.address, sq_a_building) || !SqHit(a.label, sq_a_label) || !SqHit(ExtraText(a.extra_json), sq_a_extra) ||
                         !SqHit(r.current + " " + (pr != cx.pastResidents.end() ? pr->second : ""), sq_a_resident)) continue;
                     if (sq_a_vacant == 1 && r.current.empty()) continue;
                     if (sq_a_vacant == 2 && !r.current.empty()) continue;
@@ -317,7 +347,7 @@ static std::vector<std::string> SqNeedles(int cat, const std::string& quick) {
     auto add = [&](const TextBuf& b) { if (!b.str().empty()) v.push_back(b.str()); };
     if (cat == 1) { add(sq_u_name); add(sq_u_phone); add(sq_u_code); add(sq_u_addr); add(sq_u_area); add(sq_u_postal); add(sq_u_apt); }
     if (cat == 2) { add(sq_b_addr); add(sq_b_area); add(sq_b_postal); add(sq_b_afm); }
-    if (cat == 3) { add(sq_a_building); add(sq_a_label); add(sq_a_resident); }
+    if (cat == 3) { add(sq_a_building); add(sq_a_label); add(sq_a_resident); add(sq_a_extra); }
     if (cat == 4) { add(sq_s_label); add(sq_s_notes); add(sq_s_pkg); }
     if (cat == 5) { add(sq_k_name); add(sq_k_service); }
     if (cat == 6) { add(sq_p_client); add(sq_p_service); add(sq_p_notes); add(sq_p_building); }
@@ -327,6 +357,7 @@ static std::vector<std::string> SqNeedles(int cat, const std::string& quick) {
     if (cat == 11) { add(sq_c_client); add(sq_c_label); }
     if (cat == 12) { add(sq_st_name); add(sq_st_partner); }
     if (cat == 13) { add(sq_bp_name); add(sq_bp_building); }
+    if (cat == 14) add(sq_d_text);
     return v;
 }
 
@@ -342,30 +373,6 @@ static void SqSection(const char* title, int count, ImVec4 accent) {
     ImGui::TextDisabled("%d αποτελέσματα", count);
     ImGui::Spacing();
 }
-
-// Pager helpers for a result list: slice [from,to) of `total` rows at pageSize per page.
-static int SqPageRange(int cat, int total, int pageSize, int& from, int& to) {
-    int pages = std::max(1, (total + pageSize - 1) / pageSize);
-    int& pg = g_sqPage[cat];
-    pg = std::max(0, std::min(pg, pages - 1));
-    from = pg * pageSize; to = std::min(total, from + pageSize);
-    return pages;
-}
-static void SqPagerDraw(int cat, int total, int pages, const char* id) {
-    int& pg = g_sqPage[cat];
-    ImGui::PushID(id);
-    if (pg == 0) ImGui::BeginDisabled();
-    if (ImGui::SmallButton("◄##p")) pg--;
-    if (pg == 0) ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextDisabled("%d / %d  ·  %d", pg + 1, pages, total);
-    ImGui::SameLine();
-    if (pg >= pages - 1) ImGui::BeginDisabled();
-    if (ImGui::SmallButton("►##n")) pg++;
-    if (pg >= pages - 1) ImGui::EndDisabled();
-    ImGui::PopID();
-}
-
 // A pill-shaped toggle button; returns true on click.
 static bool SqChip(const char* label, bool active) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 16.0f);
@@ -449,6 +456,8 @@ void DrawSearchScreen() {
                 m.line2 = ba + " — " + x.apartment + "  ·  " + (x.active() ? "από " + DateGr(x.start_date) : "έφυγε " + DateGr(x.end_date)) +
                           (x.phone.empty() ? "" : "  ·  " + x.phone);
                 m.blob = x.full_name + " " + x.phone + " " + x.email + " " + x.apartment + " " + ba + " " + x.note;
+                if (auto it = cx.userById.find(x.user_id); it != cx.userById.end()) m.blob += " " + it->second->afm + " " + it->second->code + " " + ExtraText(it->second->extra_json);    // his «Επιπλέον» too
+                for (auto& a : cx.aptsOf[bid]) if (a.id == x.apartment_id && !a.extra_json.empty()) m.blob += " " + ExtraText(a.extra_json);            // and his apartment's
                 cx.mgmt.push_back(m);
                 if (x.active()) cx.currentResidents[x.apartment_id] += (cx.currentResidents[x.apartment_id].empty() ? "" : ", ") + x.full_name;
                 else cx.pastResidents[x.apartment_id] += (cx.pastResidents[x.apartment_id].empty() ? "" : ", ") + x.full_name;
@@ -556,11 +565,11 @@ void DrawSearchScreen() {
                             &sq_b_addr, &sq_b_area, &sq_b_postal, &sq_b_afm, &sq_a_building, &sq_a_label, &sq_a_resident,
                             &sq_s_label, &sq_s_notes, &sq_s_pkg, &sq_k_name, &sq_k_service,
                             &sq_p_client, &sq_p_service, &sq_p_notes, &sq_p_building, &sq_r_name, &sq_r_trade, &sq_o_name, &sq_o_client,
-                            &sq_n_title, &sq_n_text, &sq_c_client, &sq_c_label, &sq_st_name, &sq_st_partner, &sq_bp_name, &sq_bp_building }) key += '\x1f' + b->str();
+                            &sq_n_title, &sq_n_text, &sq_c_client, &sq_c_label, &sq_st_name, &sq_st_partner, &sq_bp_name, &sq_bp_building, &sq_d_text, &sq_a_extra }) key += '\x1f' + b->str();
         char nums[220];
         std::snprintf(nums, sizeof(nums), "|%d|%d|%d|%d|%.2f|%.2f|%.2f|%.2f|%d|%d|%d|%d|%d|", sq_u_hasApt, sq_a_vacant, sq_p_dir, sq_p_status, sq_s_min, sq_s_max, sq_p_min, sq_p_max,
                       sq_m_kind, sq_c_state, (int)sq_c_owed, (int)sq_st_low, (int)sq_bp_owed);
-        key += nums + sq_p_from + "|" + sq_p_to;
+        key += nums + sq_p_from + "|" + sq_p_to + "|" + std::to_string(sq_d_kind) + sq_d_from + "|" + sq_d_to;
         // Debounce: while the text/form is still changing (typing), keep showing the previous results; search
         // once input has been still for 250 ms. On a large database one search can take a second.
         // Only typing is debounced; a category switch or a quick-search click is answered at once (the old
@@ -716,13 +725,18 @@ void DrawSearchScreen() {
             field("Προϊόν / κωδικός", sq_st_name, 200); ImGui::SameLine(); field("Προμηθευτής", sq_st_partner, 200); ImGui::SameLine();
             ImGui::Checkbox("Μόνο χαμηλό απόθεμα##sqstlow", &sq_st_low);
             break;
+        case 14:
+            DrawDateRange("sqdrange", sq_d_from, sq_d_to, true); ImGui::SameLine();
+            ImGui::SetNextItemWidth(150); ImGui::Combo("##sqdkind", &sq_d_kind, kSqDKind, 5); ImGui::SameLine();
+            field("Ποιος / τι", sq_d_text, 240);
+            break;
         case 13:
             field("Όνομα / ειδικότητα", sq_bp_name, 220); ImGui::SameLine(); field("Πολυκατοικία", sq_bp_building, 220); ImGui::SameLine();
             if (kWeOwePartners) ImGui::Checkbox("Μόνο όσοι τους χρωστάμε##sqbpowed", &sq_bp_owed);
             break;
         case 3:
             field("Πολυκατοικία", sq_a_building, 200); ImGui::SameLine(); field("Διαμέρισμα", sq_a_label, 120); ImGui::SameLine();
-            field("Κάτοικος (τωρινός ή παλιός)", sq_a_resident, 230); ImGui::SameLine();
+            field("Κάτοικος (τωρινός ή παλιός)", sq_a_resident, 230); ImGui::SameLine(); field("Επιπλέον", sq_a_extra, 160); ImGui::SameLine();
             ImGui::SetNextItemWidth(150);
             { const char* names[] = { "Όλα", "Κατοικημένα", "Κενά" }; ImGui::Combo("##sqvacant", &sq_a_vacant, names, 3); }
             break;
@@ -758,6 +772,7 @@ void DrawSearchScreen() {
             case 8: res.partners = again.partners; break;     case 9: res.offers = again.offers; break;
             case 10: res.notes = again.notes; break;          case 11: res.contracts = again.contracts; break;
             case 12: res.store = again.store; break;          case 13: res.bpartners = again.bpartners; break;
+            case 14: res.calendar = again.calendar; break;
         }
     }
 
@@ -766,8 +781,9 @@ void DrawSearchScreen() {
         std::string sig = quick + "|" + std::to_string(g_sqCat) + "|" + std::to_string(res.Total());
         for (int c = 1; c < kSqN; c++) for (auto& n : SqNeedles(c, "")) sig += "|" + n;
         sig += "|" + std::to_string(sq_u_hasApt) + std::to_string(sq_a_vacant) + std::to_string(sq_p_dir) + std::to_string(sq_p_status) + sq_p_from + sq_p_to +
-               std::to_string(sq_m_kind) + std::to_string(sq_c_state) + std::to_string(sq_c_owed) + std::to_string(sq_st_low) + std::to_string(sq_bp_owed);
-        if (sig != g_sqSig) { g_sqSig = sig; for (int& p : g_sqPage) p = 0; }
+               std::to_string(sq_m_kind) + std::to_string(sq_c_state) + std::to_string(sq_c_owed) + std::to_string(sq_st_low) + std::to_string(sq_bp_owed) +
+               std::to_string(sq_d_kind) + sq_d_from + sq_d_to;
+        if (sig != g_sqSig) { g_sqSig = sig; }
     }
 
     const bool all = (g_sqCat == 0);
@@ -776,7 +792,7 @@ void DrawSearchScreen() {
         ImGui::Dummy(ImVec2(0, 40));
         std::string msg = quick.empty() ? std::string("Κανένα αποτέλεσμα με αυτά τα φίλτρα.") : "Δεν βρέθηκαν αποτελέσματα για «" + quick + "».";
         ImGui::SetCursorPosX(std::max(0.0f, (availW - ImGui::CalcTextSize(msg.c_str()).x) * 0.5f));
-        ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 1.0f), "%s", msg.c_str());
+        ImGui::TextColored(ImVec4(0.85f, 0.88f, 0.95f, 1.0f), "%s", ShowDate(msg).c_str());
         const char* tip = "Δοκιμάστε λιγότερες λέξεις, χωρίς τόνους, ή αφαιρέστε φίλτρα.";
         ImGui::SetCursorPosX(std::max(0.0f, (availW - ImGui::CalcTextSize(tip).x) * 0.5f));
         ImGui::TextDisabled("%s", tip);
@@ -787,7 +803,7 @@ void DrawSearchScreen() {
     std::vector<std::string> hl;
 
     // every category is a list on the shared module (its own column search, sort, sums, fitting, Excel); a row click opens it
-    static ListView sqg[14];
+    static ListView sqg[15];
     auto sqListN = [&](const char* id, ListView& g, const ListColDef* cols, int n, const auto& rows, auto text, auto special, auto click, auto num,
                        std::function<std::vector<double>()> db = {}) {
         using R = std::decay_t<decltype(rows[0])>;
@@ -805,11 +821,11 @@ void DrawSearchScreen() {
     if (cat == 1) {
         SqSection("Πελάτες", (int)res.users.size(), ImVec4(0.35f, 0.65f, 1.0f, 1));
         static const ListColDef cols[] = { LC("Πελάτης"), LC("Τηλέφωνο"), LC("ΚΩΔ"), LC("ΕΙΔ.ΚΩΔ"), LC("Διεύθυνση"), LC("Διαμ."), LC("Περιοχή"), LC("Τ.Κ."), LC("Τύπος"),
-                                           LC("Email"), LC("ΑΦΜ"), LC("Διαχειριστής"), LC("Επιπλέον"), LC("DB ID") };
-        sqList("search_users", sqg[1], cols, 14, res.users,
+                                           LC("Email"), LC("ΑΦΜ"), LC("Διαχειριστής"), LC("Επιπλέον") };
+        sqList("search_users", sqg[1], cols, 13, res.users,
             [](const User* const& u, int c) -> std::string { switch (c) { case 0: return u->full_name; case 1: return u->phone; case 2: return u->code; case 3: return u->special_code;
                 case 4: return u->address; case 5: return u->apartment; case 6: return u->area; case 7: return u->postal_code; case 8: return KindLabel(u->kind);
-                case 9: return u->email; case 10: return u->afm; case 11: return u->manager_name; case 12: return ExtraText(u->extra_json); default: return std::to_string(u->id); } },
+                case 9: return u->email; case 10: return u->afm; case 11: return u->manager_name; default: return ExtraText(u->extra_json); } },
             [](const User* const& u, int c) { if (c != 8) return false; ImGui::TextColored(KindColor(u->kind), "%s", KindLabel(u->kind)); return true; },
             [](const User* const& u) { OpenUserProfile(u->id); });
     } else if (cat == 2) {
@@ -828,11 +844,11 @@ void DrawSearchScreen() {
             [NaN](const SqMRow* const& m, int c) -> double { return c == 4 && m->kind != 0 ? m->amount : c == 5 && m->owed > 0.005 ? m->owed : NaN; });
     } else if (cat == 3) {
         SqSection("Διαμερίσματα", (int)res.apartments.size(), ImVec4(0.55f, 0.85f, 0.45f, 1));
-        static const ListColDef cols[] = { LC("Πολυκατοικία"), LC("Διαμέρισμα"), LC("ΑΦΜ"), LC("Κάτοικος σήμερα"), LC("Κινήσεις") };
+        static const ListColDef cols[] = { LC("Πολυκατοικία"), LC("Διαμέρισμα"), LC("ΑΦΜ"), LC("Κάτοικος σήμερα"), LC("Κινήσεις"), LC("Επιπλέον") };
         sqg[3].Numbers({ {4, LN_INT, false} });
-        sqListN("search_apts", sqg[3], cols, 5, res.apartments,
+        sqListN("search_apts", sqg[3], cols, 6, res.apartments,
             [](const SqARow& r, int c) -> std::string { switch (c) { case 0: return r.b.address; case 1: return r.a.label; case 2: return r.b.afm;
-                case 3: return r.current.empty() ? std::string("κενό") : r.current; default: return std::to_string(r.moves); } },
+                case 3: return r.current.empty() ? std::string("κενό") : r.current; case 5: return ExtraText(r.a.extra_json); default: return std::to_string(r.moves); } },
             none, [](const SqARow& r) { GoToApartment(r.a.id); },
             [NaN](const SqARow& r, int c) -> double { return c == 4 ? (double)r.moves : NaN; });
     } else if (cat == 4) {
@@ -843,12 +859,12 @@ void DrawSearchScreen() {
             for (auto& g : g_app.conn->paymentTotalsBy(DataConn::PayGroup::UserService, {}))
                 m[std::atoi(g.key.substr(g.key.find('|') + 1).c_str())]++;
             return m; });
-        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Τιμή"), LC("Πακέτα"), LC("Πελάτες"), LC("Σημειώσεις"), LC("ΚΩΔ"), LC("ID") };
+        static const ListColDef cols[] = { LC("Υπηρεσία"), LC("Τιμή"), LC("Πακέτα"), LC("Πελάτες"), LC("Σημειώσεις"), LC("ΚΩΔ") };
         sqg[4].Numbers({ {1, LN_MONEY, true}, {3, LN_INT, false} });
-        sqListN("search_services", sqg[4], cols, 7, res.services,
+        sqListN("search_services", sqg[4], cols, 6, res.services,
             [&](const Service* const& sv, int c) -> std::string { switch (c) { case 0: return sv->label; case 1: return Eur(sv->suggested_price);
                 case 2: { auto it = cx.pkgsOfService.find(sv->id); return it == cx.pkgsOfService.end() ? std::string() : it->second; }
-                case 3: { auto it = cps.find(sv->id); return std::to_string(it == cps.end() ? 0 : it->second); } case 5: return sv->code; case 6: return std::to_string(sv->id); default: return sv->extra_notes; } },
+                case 3: { auto it = cps.find(sv->id); return std::to_string(it == cps.end() ? 0 : it->second); } case 5: return sv->code; default: return sv->extra_notes; } },
             none, [](const Service* const& sv) { OpenServiceDetail(sv->id); },
             [&](const Service* const& sv, int c) -> double { if (c == 1) return sv->suggested_price; if (c == 3) { auto it = cps.find(sv->id); return it == cps.end() ? 0.0 : (double)it->second; } return NaN; });
     } else if (cat == 5) {
@@ -915,10 +931,10 @@ void DrawSearchScreen() {
             [](const Offer&) { OpenOffersPage(); });
     } else if (cat == 10) {
         SqSection("Σημειώσεις", (int)res.notes.size(), ImVec4(0.90f, 0.85f, 0.45f, 1));
-        static const ListColDef cols[] = { LC("Τίτλος"), LC("Κείμενο"), LC("Ημ/νία") };
-        sqList("search_notes", sqg[10], cols, 3, res.notes,
+        static const ListColDef cols[] = { LC("Τίτλος"), LC("Κείμενο"), LC("Ημ/νία"), LC("Υπενθύμιση") };
+        sqList("search_notes", sqg[10], cols, 4, res.notes,
             [](const Note& n, int c) -> std::string { switch (c) { case 0: return n.title.empty() ? std::string("(χωρίς τίτλο)") : n.title;
-                case 1: return n.content.substr(0, 200); default: return DateGr(n.created_at.substr(0, 10)); } },
+                case 1: return n.content.substr(0, 200); case 3: return n.remind_on.empty() ? std::string() : DateGr(n.remind_on); default: return DateGr(n.created_at.substr(0, 10)); } },
             none, [](const Note& n) { OpenNoteFromSearch(n); });
     } else if (cat == 11) {
         SqSection("Συμβάσεις", (int)res.contracts.size(), ImVec4(0.45f, 0.75f, 0.95f, 1));
@@ -954,11 +970,20 @@ void DrawSearchScreen() {
             [](const P& b, int c) { if (c == 4 && ToCents(b.owed) > 0) { ImGui::TextColored(kColWeOwe, "%s", Eur(b.owed).c_str()); return true; } return false; },
             [](const P& b) { OpenBuildingPartnerCard(b.id); },
             [NaN](const P& b, int c) -> double { return c == 4 ? b.owed : c == 5 ? b.paid : NaN; });
+    } else if (cat == 14) {
+        SqSection("Ημερολόγιο", (int)res.calendar.size(), ImVec4(0.96f, 0.80f, 0.35f, 1));
+        static const ListColDef cols[] = { LC("Ημ/νία"), LC("Είδος"), LC("Ποιος / τίτλος"), LC("Για"), LC("Ποσό") };
+        sqg[14].Numbers({ {4, LN_MONEY, false} });
+        sqListN("search_calendar", sqg[14], cols, 5, res.calendar,
+            [](const SqDRow* const& r, int c) -> std::string { switch (c) { case 0: return DateGr(r->e.date); case 1: return r->what; case 2: return r->e.title; case 3: return r->e.detail.substr(0, r->e.detail.find('\n'));
+                default: return r->kind == 4 ? std::string() : Eur(r->e.amount); } },
+            none, [](const SqDRow* const& r) { if (r->kind == 4) { for (auto& n : g_app.notes) if (n.id == r->e.ref_id) { OpenNoteFromSearch(n); break; } } else OpenCalendarEvent(r->e); },
+            [NaN](const SqDRow* const& r, int c) -> double { return c == 4 && r->kind != 4 ? r->e.amount : NaN; });
     }
     };
     ImGui::BeginChild("searchresults", ImVec2(0, 0), false);
     if (all) {      // every category that found something, one under the other, with its columns; the empty ones are not there at all
-        static const int order[] = { 1, 4, 5, 12, 8, 11, 2, 3, 6, 7, 9, 10, 13 };
+        static const int order[] = { 1, 4, 5, 12, 8, 11, 2, 3, 6, 7, 9, 10, 14, 13 };
         for (int cat : order) {
             if (cat == 7 && !kReceipts) continue;
             if (res.Count(cat) == 0) continue;
